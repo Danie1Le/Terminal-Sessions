@@ -25,3 +25,4 @@ await Promise.all([
   }),
 ]);
 await cp('src/renderer/indicator.html', 'dist/renderer/indicator.html');
+await cp('assets', 'dist/assets', { recursive: true });

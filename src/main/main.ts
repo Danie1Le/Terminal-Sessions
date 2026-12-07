@@ -1,10 +1,18 @@
 import { performance } from 'node:perf_hooks';
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, type Tray } from 'electron';
 import { createOverlay } from '../overlay/overlay';
 import { IPC } from '../shared/ipc';
 import { createIndicatorWindow } from './indicator-window';
+import { createTray } from './tray';
+
+// Module scope keeps the tray alive for the app's lifetime.
+let tray: Tray | undefined;
 
 app.whenReady().then(() => {
+  app.dock?.hide();
+  tray = createTray();
+  app.on('before-quit', () => tray?.destroy());
+
   const indicator = createIndicatorWindow();
   // Monotonic, so a system clock change can't stretch or skip the auto-hide.
   const clock = performance;
