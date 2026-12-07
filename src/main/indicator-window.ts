@@ -1,8 +1,15 @@
 import path from 'node:path';
 import { BrowserWindow, screen } from 'electron';
 
-/** Width of the transparent strip window; the drawn Indicator and hot zone sit at its left. */
-const WINDOW_WIDTH = 32;
+/** `#indicator` in renderer/indicator.css: 12 px strip of dots plus 6 px hit padding on each side. */
+const INDICATOR_HIT_AREA_WIDTH = 24;
+/** Room past the hit area for the strip's drop shadow and the dots' glow (`--ts-shadow`, `--ts-dot-glow`). */
+const SHADOW_ALLOWANCE = 8;
+/**
+ * Width of the transparent strip window; the drawn Indicator and hot zone sit at its left.
+ * Must contain the Indicator plus its shadow: widen it if renderer/indicator.css grows.
+ */
+const WINDOW_WIDTH = INDICATOR_HIT_AREA_WIDTH + SHADOW_ALLOWANCE;
 
 /**
  * Creates the Indicator window: a frameless, transparent, always-on-top strip along the primary
