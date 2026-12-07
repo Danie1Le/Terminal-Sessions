@@ -27,4 +27,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build
       # The Electron smoke test (npm run test:smoke) needs a display; it runs locally only.
