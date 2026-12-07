@@ -11,11 +11,12 @@
   --ts-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
 
   /* Status colors (GLOSSARY: Status). Orange and blue are hard to tell apart for some people,
-     so Working also pulses: color is never the only cue (HIG accessibility). */
-  --ts-dot-idle: rgb(245 245 247 / 0.7);
-  --ts-done: #f5f5f7;
-  --ts-working: #ff9f0a;
-  --ts-needs-approval: #0a84ff;
+     so Working also pulses its opacity (never travel or scale, so it stays on under reduced
+     motion): color is never the only cue (HIG accessibility). */
+  --ts-status-idle: rgb(245 245 247 / 0.7);
+  --ts-status-done: #f5f5f7;
+  --ts-status-working: #ff9f0a;
+  --ts-status-needs-approval: #0a84ff;
   --ts-dot-glow: 0 0 6px;
 
   /* Shape */
@@ -38,7 +39,8 @@
   :root {
     --ts-surface: var(--ts-surface-opaque);
     --ts-ring: rgb(255 255 255 / 0.35);
-    --ts-dot-idle: var(--ts-done);
+    /* Opaque but still dimmer than Done, so Idle and Done stay distinguishable. */
+    --ts-status-idle: rgb(160 160 166);
   }
 }
 
@@ -48,10 +50,9 @@
   }
 }
 
-/* Keep fades (they carry state), drop travel and repeating motion. */
+/* Keep fades and the opacity pulse (they carry state), drop travel. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --ts-slide: 0px;
-    --ts-duration-pulse: 0ms;
   }
 }
