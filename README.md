@@ -20,3 +20,5 @@ npm test            # unit tests; runs in CI
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
+- `src/shared/` the IPC contract between the main process and the Indicator page.
+- `src/renderer/` the Indicator page and `tokens.css`, the design tokens every overlay surface shares.
