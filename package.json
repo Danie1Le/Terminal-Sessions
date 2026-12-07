@@ -6,7 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --project unit --passWithNoTests"
+    "test": "vitest run --project unit"
   },
   "license": "UNLICENSED",
   "devDependencies": {

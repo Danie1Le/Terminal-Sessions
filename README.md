@@ -16,3 +16,7 @@ npm install
 npm run typecheck   # TypeScript, no emit
 npm test            # unit tests; runs in CI
 ```
+
+## Layout
+
+- `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
