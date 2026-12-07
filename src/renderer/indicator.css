@@ -65,7 +65,7 @@ body {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  color: var(--ts-dot-idle);
+  color: var(--ts-status-idle);
   background: currentColor;
   box-shadow: var(--ts-dot-glow) color-mix(in srgb, currentColor 40%, transparent);
 }
