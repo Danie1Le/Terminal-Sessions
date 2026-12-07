@@ -1,0 +1,71 @@
+@import './tokens.css';
+
+/* The window is transparent and full-height at the screen's left edge; only the hot zone is drawn. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* The hot zone: the thin edge strip plus the Indicator while it is visible. */
+#hot-zone {
+  position: absolute;
+  inset: 0;
+}
+
+.edge-strip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 4px;
+  pointer-events: auto;
+}
+
+/* Hit area (24 px wide, above the 20 px desktop minimum) around the drawn strip of dots. */
+#indicator {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  padding: 0 6px;
+  pointer-events: auto;
+  transform: translateY(-50%);
+  transition: opacity var(--ts-duration-base) var(--ts-ease);
+}
+
+#indicator[data-state='hidden'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 12px;
+  padding: 8px 0;
+  border-radius: var(--ts-radius-round);
+  background: var(--ts-surface);
+  box-shadow:
+    inset 0 0 0 1px var(--ts-ring),
+    var(--ts-shadow);
+  transition: transform var(--ts-duration-base) var(--ts-ease);
+}
+
+/* Slides in from the edge as it appears; reduced motion sets --ts-slide to 0 (fade only). */
+#indicator[data-state='hidden'] .dots {
+  transform: translateX(calc(-1 * var(--ts-slide)));
+}
+
+.dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  color: var(--ts-status-idle);
+  background: currentColor;
+  box-shadow: var(--ts-dot-glow) color-mix(in srgb, currentColor 40%, transparent);
+}
