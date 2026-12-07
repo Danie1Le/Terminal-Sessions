@@ -1,4 +1,4 @@
-// Bundles the Indicator page into dist/. Type checking is `npm run typecheck`.
+// Bundles the main process, preload and Indicator page into dist/. Type checking is `npm run typecheck`.
 import { cp, rm } from 'node:fs/promises';
 import { build } from 'esbuild';
 
@@ -6,6 +6,15 @@ const common = { bundle: true, sourcemap: true, logLevel: 'warning' };
 
 await rm('dist', { recursive: true, force: true });
 await Promise.all([
+  build({
+    ...common,
+    entryPoints: ['src/main/main.ts', 'src/main/preload.ts'],
+    outdir: 'dist',
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['electron'],
+  }),
   build({
     ...common,
     entryPoints: ['src/renderer/indicator.ts', 'src/renderer/indicator.css'],
