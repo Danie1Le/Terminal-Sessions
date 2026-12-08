@@ -18,13 +18,17 @@ export interface Rect {
 
 /** `#indicator` in renderer/indicator.css: 12 px strip of dots plus 6 px hit padding on each side. */
 const INDICATOR_HIT_AREA_WIDTH = 24;
-/** Room past the hit area for the strip's drop shadow and the dots' glow (`--ts-shadow`, `--ts-dot-glow`). */
-const SHADOW_ALLOWANCE = 8;
+/** `#card` in renderer/indicator.css: the Done card beside the Indicator, toward the screen centre (#6). */
+const CARD_GAP = 8;
+const CARD_WIDTH = 272;
+/** Room past the card for its drop shadow (`--ts-shadow`). */
+const SHADOW_ALLOWANCE = 16;
 /**
- * Width of the transparent Indicator window; the drawn Indicator sits against its screen-edge side.
- * Must contain the Indicator plus its shadow: widen it if renderer/indicator.css grows.
+ * Width of the transparent, click-through Indicator window; the drawn Indicator sits against its
+ * screen-edge side, the Done card beside it. Must contain both plus their shadow: widen it if
+ * renderer/indicator.css grows.
  */
-const INDICATOR_WINDOW_WIDTH = INDICATOR_HIT_AREA_WIDTH + SHADOW_ALLOWANCE;
+const INDICATOR_WINDOW_WIDTH = INDICATOR_HIT_AREA_WIDTH + CARD_GAP + CARD_WIDTH + SHADOW_ALLOWANCE;
 /** Width of the strip along the edge that brings the hidden Indicator back. */
 const EDGE_STRIP_WIDTH = 4;
 /** Spec #1: about 360 x 480. */

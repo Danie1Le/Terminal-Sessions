@@ -9,9 +9,19 @@ declare global {
 // Draws the OverlayView it is sent and reports where the Indicator is; the main process watches the
 // pointer and makes all decisions.
 const indicator = document.getElementById('indicator')!;
+const card = document.getElementById('card')!;
+const cardName = card.querySelector('.card-name')!;
+const cardLine = card.querySelector('.card-line')!;
 
 window.indicator.onView((view) => {
   indicator.dataset.state = view.indicator;
+  indicator.dataset.status = view.status;
+  card.dataset.state = view.card ? 'visible' : 'hidden';
+  // On hide, the old text stays so the card fades out as it was. textContent: hook text is never markup.
+  if (view.card) {
+    cardName.textContent = view.card.name;
+    cardLine.textContent = view.card.firstLine ?? '';
+  }
 });
 
 function reportRect() {
