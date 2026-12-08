@@ -24,6 +24,37 @@ export const PEEK_OPEN_DELAY_MS = 300;
  */
 export const PEEK_CLOSE_GRACE_MS = 250;
 
+/** How long the Done card stays up, with the Indicator beside it (spec #1: about 5 s). */
+export const CARD_MS = 5_000;
+
+/**
+ * How long a Code session's Status lasts with no hook event for it. Closing its terminal fires no
+ * SessionEnd, so without this a waiting Approval would stay blue until restart (#6 ruling).
+ */
+export const CODE_SESSION_EXPIRY_MS = 30 * 60_000;
+
+/**
+ * How many Code sessions are tracked at once. A new one past this evicts the one heard from least
+ * recently, so a local program posting endless distinct ids can't grow the map without bound.
+ */
+export const MAX_CODE_SESSIONS = 64;
+
+/** Where a Chat or Code session stands right now (GLOSSARY: Status). */
+export type Status = 'idle' | 'working' | 'done' | 'needs-approval';
+
+/** A Chat or Code session reporting its Status (spec #1, "Status model"). */
+export interface StatusEvent {
+  /** Stable id of the Chat or Code session, e.g. a Claude Code `session_id`. */
+  id: string;
+  /** What the user calls it, shown on the Done card. */
+  name: string;
+  status: Status;
+  /** The first line of a Done reply, when it is cheaply available. */
+  firstLine?: string;
+  /** Claude Code hooks (this computer's Code sessions) or the embedded claude.ai page. */
+  source: 'hook' | 'page';
+}
+
 /**
  * Something that happened that the overlay may react to. `tick` means "time has passed": the shell
  * sends it at `nextWakeAt()` so timed changes (like auto-hide) take effect.
@@ -42,11 +73,25 @@ export type OverlayEvent =
   | { type: 'escPressed' }
   /** The user moved the Indicator to the other screen edge from the tray (#18). */
   | { type: 'edgeChanged' }
+  /** A Chat or Code session reported its Status (#6: from Claude Code hooks). */
+  | ({ type: 'status' } & StatusEvent)
+  /** A Code session ended (closed, cleared or switched away from): its Status no longer counts. */
+  | { type: 'codeSessionEnded'; id: string }
   | { type: 'tick' };
+
+/** Statuses from least to most important: the Indicator shows the most important one (spec #1). */
+const PRIORITY: readonly Status[] = ['idle', 'working', 'done', 'needs-approval'];
+
+/** The Done card: which Chat or Code session finished, and how its reply starts. */
+export type Card = Pick<StatusEvent, 'name' | 'firstLine'>;
 
 /** What the overlay shows right now. The window shell renders exactly this. */
 export interface OverlayView {
   indicator: 'hidden' | 'visible';
+  /** The most important Status across Chats and Code sessions; colors the Indicator. */
+  status: Status;
+  /** Shown beside the Indicator for CARD_MS when a reply is Done. */
+  card: Card | null;
   /** The Peek only takes keyboard focus once the user clicks into it (#4). */
   peek: 'closed' | 'open-unfocused' | 'open-focused';
   /** Fully opaque while hovered or typed in, slightly see-through otherwise (#4). */
@@ -74,6 +119,46 @@ export function createOverlay(clock: Clock): Overlay {
   let draftHolds = false;
   let openAt: number | null = null;
   let closeAt: number | null = null;
+  /** Each Chat or Code session's latest Status, by id, when it expires (Code sessions only), and the most important. */
+  const statuses = new Map<string, { status: Status; expiresAt: number | null }>();
+  let topStatus: Status = 'idle';
+  /** The Done card on screen, and when it goes. */
+  let card: { shown: Card; until: number } | null = null;
+
+  function rankStatuses() {
+    let top = 0; // A loop, not Math.max(...spread), which throws on a huge map.
+    for (const { status } of statuses.values()) top = Math.max(top, PRIORITY.indexOf(status));
+    topStatus = PRIORITY[top];
+  }
+
+  /** Drops the Code session heard from least recently once more than MAX_CODE_SESSIONS are tracked. */
+  function evictOldestCodeSession() {
+    let count = 0;
+    let oldest: string | null = null;
+    for (const [id, { expiresAt }] of statuses) {
+      if (expiresAt === null) continue; // Chats don't expire and aren't capped.
+      count++;
+      oldest ??= id;
+    }
+    if (count > MAX_CODE_SESSIONS && oldest !== null) statuses.delete(oldest);
+  }
+
+  /**
+   * Done brings the Indicator back with a card; Needs approval brings it back for the usual time.
+   * Working never shows it on its own (spec #1): it only colors the dots when they are shown.
+   */
+  function onStatus({ id, name, status, firstLine, source }: StatusEvent, now: number) {
+    statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
+    statuses.set(id, { status, expiresAt: source === 'hook' ? now + CODE_SESSION_EXPIRY_MS : null });
+    if (source === 'hook') evictOldestCodeSession();
+    rankStatuses();
+    if (status === 'done' && !peekOpen) {
+      // An open Peek is where the user reads replies already; a card would sit over it.
+      card = { shown: { name, firstLine }, until: now + CARD_MS };
+    } else if (status === 'needs-approval' && !pointerInHotZone) {
+      hideAt = Math.max(hideAt ?? 0, now + AUTO_HIDE_MS);
+    }
+  }
 
   /**
    * Starts the close countdown once nothing holds the open Peek: no pointer on it or the
@@ -144,23 +229,41 @@ export function createOverlay(clock: Clock): Overlay {
           // Show where the Indicator went, then hide on the usual schedule.
           if (!pointerInHotZone) hideAt = now + AUTO_HIDE_MS;
           break;
+        case 'status':
+          onStatus(event, now);
+          break;
+        case 'codeSessionEnded':
+          // A card already up for it stays its ~5 s: the reply it announces is still there to read.
+          statuses.delete(event.id);
+          rankStatuses();
+          break;
         case 'tick':
           if (hideAt !== null && now >= hideAt) hideAt = null;
+          if (card && now >= card.until) card = null;
           if (openAt !== null && now >= openAt) {
             openAt = null;
             peekOpen = true;
+            card = null; // The user went for it; the Peek now covers where it was.
           }
           if (closeAt !== null && now >= closeAt) closePeek();
+          for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);
+          rankStatuses();
           break;
       }
     },
     view: () => ({
-      indicator: pointerInHotZone || hideAt !== null || peekOpen ? 'visible' : 'hidden',
+      indicator: pointerInHotZone || hideAt !== null || peekOpen || card !== null ? 'visible' : 'hidden',
+      status: topStatus,
+      card: card?.shown ?? null,
       peek: !peekOpen ? 'closed' : peekFocused ? 'open-focused' : 'open-unfocused',
       // Both are false while closed: they are only set while open, and cleared on close.
       peekOpacity: pointerInPeek || peekFocused ? 'active' : 'idle',
     }),
-    nextWakeAt: () => earliest(hideAt, openAt, closeAt),
+    nextWakeAt: () => {
+      let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);
+      for (const { expiresAt } of statuses.values()) next = earliest(next, expiresAt);
+      return next;
+    },
   };
 }
 
