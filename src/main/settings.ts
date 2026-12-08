@@ -18,6 +18,17 @@ const DEFAULT_EDGE: Edge = 'right';
  */
 export const DEFAULT_HOOK_PORT = 47615;
 
+/**
+ * The global hotkey a fresh install uses (#5): Ctrl+Shift+Space on Windows, Cmd+Shift+Space on
+ * macOS. Neither OS assigns it (Win+…, Alt+Space, Ctrl+Space, Cmd+Space and Option+Space all are,
+ * or are taken by launchers and Claude's own quick entry), it has no Ctrl+Alt, which Windows reads
+ * as AltGr on many keyboard layouts, and Space is in the same place on every layout. README explains.
+ */
+export const DEFAULT_HOTKEY = 'CommandOrControl+Shift+Space';
+
+/** Longer than any real chord; a longer saved value is a mistake, not a hotkey. */
+const MAX_HOTKEY_LENGTH = 64;
+
 /** What is saved across restarts. */
 export interface Settings {
   /** Which edge of the primary display the Indicator lives on. */
@@ -26,6 +37,8 @@ export interface Settings {
   hookPort: number;
   /** Whether the app starts at login (#10): on unless the user turns it off from the tray. */
   launchAtLogin: boolean;
+  /** The global hotkey that opens the Peek focused, as an Electron accelerator (#5). */
+  hotkey: string;
 }
 
 /** The JSON object saved in `file`, or an empty one if there is no file, it is unreadable or it holds no object. */
@@ -40,7 +53,7 @@ function readSaved(file: string): Record<string, unknown> {
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string): Settings {
-  const { edge, hookPort, launchAtLogin } = readSaved(file);
+  const { edge, hookPort, launchAtLogin, hotkey } = readSaved(file);
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     // A fixed, unprivileged port: 0 would make the OS pick one the hooks can't know.
@@ -49,7 +62,16 @@ export function readSettings(file: string): Settings {
         ? hookPort
         : DEFAULT_HOOK_PORT,
     launchAtLogin: launchAtLogin !== false,
+    hotkey: isHotkeyText(hotkey) ? hotkey : DEFAULT_HOTKEY,
   };
+}
+
+/**
+ * True for a string that could be a hotkey: not blank, not absurdly long. Only the shape is checked;
+ * whether it is a chord the OS will give us is known when it is registered (hotkey.ts).
+ */
+export function isHotkeyText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= MAX_HOTKEY_LENGTH;
 }
 
 /**

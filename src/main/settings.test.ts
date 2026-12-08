@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_HOOK_PORT, readSettings, writeSettings, type Settings } from './settings';
+import { DEFAULT_HOOK_PORT, DEFAULT_HOTKEY, readSettings, writeSettings, type Settings } from './settings';
 
 /** Set to make the next `renameSync` fail, as Windows does (EPERM) while something holds the target open. */
 const rename = vi.hoisted(() => ({ fail: false }));
@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true };
+const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space' };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -102,6 +102,20 @@ describe('reading settings', () => {
     expect(readSettings(file).launchAtLogin).toBe(true);
   });
 
+  it('reads back a hotkey changed in Settings, keeping the other settings (#5)', () => {
+    writeFileSync(file, '{"edge": "left", "hookPort": 40000, "futureSetting": 1}');
+
+    writeSettings(file, { hotkey: 'Alt+Shift+K' });
+
+    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000, launchAtLogin: true, hotkey: 'Alt+Shift+K' });
+    expect(JSON.parse(readFileSync(file, 'utf8')).futureSetting).toBe(1);
+  });
+
+  it.each(['""', '"   "', '42', 'null', `"${'K+'.repeat(60)}K"`])('uses the default hotkey when the saved one is %s', (value) => {
+    writeFileSync(file, `{"hotkey": ${value}}`);
+    expect(readSettings(file).hotkey).toBe(DEFAULT_HOTKEY);
+  });
+
   it('falls back to the defaults when the path is not a readable file', () => {
     expect(readSettings(dir)).toEqual(defaults);
   });
@@ -137,7 +151,7 @@ describe('writing settings', () => {
 
     writeSettings(file, { launchAtLogin: false });
 
-    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000, launchAtLogin: false });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, launchAtLogin: false });
   });
 
   it('keeps keys it does not know, so a newer or hand-edited file loses nothing', () => {
