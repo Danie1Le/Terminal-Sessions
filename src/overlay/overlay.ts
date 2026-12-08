@@ -168,7 +168,7 @@ export function createOverlay(clock: Clock): Overlay {
 
   /**
    * Starts the close countdown once nothing holds the open Peek: no pointer on it or the
-   * Indicator, and no unsent draft (a draft holds it until sent or Esc).
+   * Indicator, no unsent draft (a draft holds it until sent or Esc), and no hotkey summon (#5).
    */
   function holdOrRelease() {
     if (!peekOpen) return; // A closed Peek has nothing to hold.
