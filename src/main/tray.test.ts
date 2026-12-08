@@ -15,7 +15,10 @@ vi.mock('electron', async () => {
       super();
       electron.trays.push(this);
     }
-    setToolTip() {}
+    toolTip = '';
+    setToolTip(text: string) {
+      this.toolTip = text;
+    }
     setContextMenu(menu: unknown) {
       this.contextMenu = menu;
     }
@@ -37,11 +40,13 @@ interface MenuItem {
   label?: string;
   type?: string;
   checked?: boolean;
+  enabled?: boolean;
   submenu?: MenuItem[];
   click?(): void;
 }
 
 type FakeTray = EventEmitter & {
+  toolTip: string;
   contextMenu: { items: MenuItem[] };
   poppedUp: unknown[];
 };
@@ -100,5 +105,54 @@ describe('Tray', () => {
     item(position, 'Right').click!();
 
     expect(onEdgeChosen.mock.calls).toEqual([['left'], ['right']]);
+  });
+});
+
+describe('Tray note', () => {
+  /** Starts a tray and shows a note on it. */
+  function trayWithNote(platform: NodeJS.Platform = 'win32') {
+    vi.stubGlobal('process', { ...process, platform });
+    const handle = createTray('right', vi.fn());
+    const tray = electron.trays.at(-1) as FakeTray;
+    handle.showNote('Code session Status off: port 47615 in use');
+    return { handle, tray };
+  }
+
+  it('heads the menu with the note, which cannot be clicked, and keeps the rest', () => {
+    const { tray } = trayWithNote();
+    const [note, separator, ...rest] = tray.contextMenu.items;
+
+    expect(note).toMatchObject({ label: 'Code session Status off: port 47615 in use', enabled: false });
+    expect(separator.type).toBe('separator');
+    expect(rest.map((i) => i.label ?? i.type)).toEqual(['Position', 'separator', 'Quit Terminal-Sessions']);
+  });
+
+  it('puts the note in the tooltip, seen on hover without opening the menu', () => {
+    const { tray } = trayWithNote();
+
+    expect(tray.toolTip).toBe('Terminal-Sessions: Code session Status off: port 47615 in use');
+  });
+
+  it('keeps the edge chosen before the note checked', () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    const handle = createTray('right', vi.fn());
+    const tray = electron.trays.at(-1) as FakeTray;
+    item(item(tray.contextMenu.items, 'Position').submenu!, 'Left').click!();
+
+    handle.showNote('note');
+    const position = item(tray.contextMenu.items, 'Position').submenu!;
+
+    expect(position.map(({ label, checked }) => ({ label, checked }))).toEqual([
+      { label: 'Left', checked: true },
+      { label: 'Right', checked: false },
+    ]);
+  });
+
+  it('opens the menu with the note on left-click on Windows', () => {
+    const { tray } = trayWithNote();
+
+    tray.emit('click');
+
+    expect(tray.poppedUp).toEqual([tray.contextMenu]);
   });
 });

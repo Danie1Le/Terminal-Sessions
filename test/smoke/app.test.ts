@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -343,10 +344,22 @@ describe('Peek window', () => {
   });
 });
 
+/** A port nothing listens on right now, so the relaunched app's hook endpoint can't clash with a running copy. */
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+let hookPort: number;
+
 describe('Position across restarts', () => {
   it('starts on the left edge when left was saved, with the Peek just right of the Indicator', async () => {
     await app.close();
-    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ edge: 'left' }));
+    hookPort = await freePort();
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ edge: 'left', hookPort }));
     await launch();
 
     const placed = await app.evaluate(({ BrowserWindow, screen }, titles) => {
@@ -374,5 +387,45 @@ describe('Position across restarts', () => {
     }
     await inClaudeView({ press: 'Escape' });
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+});
+
+describe('Status from Claude Code hooks (#6)', () => {
+  /** POSTs a hook payload the way Claude Code's http hook does, to the port saved in settings. */
+  const postHook = (payload: object) =>
+    fetch(`http://127.0.0.1:${hookPort}/hooks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cwd: 'C:\\code\\overlay', transcript_path: 'x.jsonl', ...payload }),
+    });
+  const indicator = () => page.locator('#indicator');
+  const card = () => page.locator('#card');
+
+  it('shows the Done card beside the Indicator with the Code session name and first line', async () => {
+    // The test before leaves the cursor on the dots, which holds the Indicator up.
+    await moveCursorAway();
+    await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+
+    const res = await postHook({ session_id: 's1', hook_event_name: 'Stop', last_assistant_message: 'All 42 tests pass.\nMore.' });
+
+    expect(res.status).toBe(204);
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
+    expect(await indicator().getAttribute('data-state')).toBe('visible');
+    expect(await indicator().getAttribute('data-status')).toBe('done');
+    expect(await card().locator('.card-name').textContent()).toBe('overlay');
+    expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass.');
+    // Left edge: the card sits right of the dots, inside the click-through window.
+    const [dots, box] = [await page.locator('#indicator .dots').boundingBox(), await card().boundingBox()];
+    expect(box!.x).toBeGreaterThan(dots!.x + dots!.width);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
+  });
+
+  it('hides the card after about 5 s, and turns the dots blue when another Code session Needs approval', async () => {
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+
+    await postHook({ session_id: 's2', hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+
+    await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
+    expect(await indicator().getAttribute('data-state')).toBe('visible');
   });
 });

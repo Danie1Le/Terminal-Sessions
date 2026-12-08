@@ -2,7 +2,50 @@
 
 A small always-available overlay for Windows and macOS. A strip of dots (the Indicator) sits at the right (or left) edge of the screen and shows whether a Claude Chat or Code session is Working, Done or waiting on an Approval; hovering it will open the Peek, a compact claude.ai panel for reading and replying without switching apps. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary and [docs/adr](docs/adr) for key decisions.
 
-Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts.
+Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts. With the Claude Code hooks below set up, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s card naming the Code session and the first line of the reply when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working.
+
+## Claude Code hooks (manual setup)
+
+Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/docs/en/hooks) on `http://127.0.0.1:47615/hooks`. Until the consent screen arrives (#7), add them yourself: merge this into the `hooks` object of `~/.claude/settings.json` (keep any hooks you already have under the same event names; each event takes a list):
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }]
+      }
+    ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+    ]
+  }
+}
+```
+
+- `UserPromptSubmit` → Working, `Stop` → Done (the card shows the first line of the reply), `StopFailure` (a turn that ended on an API error, such as a rate limit) → Done with no reply line, `Notification` with `permission_prompt` → Needs approval. Claude Code sends this notification once an Approval has waited about 6 s.
+- `PostToolUse` → Working again, so a Code session whose Approval you answered goes from blue back to orange once the tool has run. `SessionEnd` (exit, `/clear`, `/resume`) forgets the Code session, so a closed one no longer colors the dots.
+- Pressing Esc to interrupt the Agent fires no hook, so that Code session stays Working (orange on hover) until its next prompt, reply or end.
+- A Code session that sends no hook for 30 minutes is forgotten, so one whose terminal was closed (no `SessionEnd`, e.g. while an Approval waited) stops coloring the dots.
+- Code sessions are told apart by `session_id` and named after their title, or else the folder they run in.
+- `SessionStart` (discovery) is understood too, but Claude Code only allows command hooks there, and it changes nothing you can see yet, so it is left out.
+- While Terminal-Sessions isn't running, Claude Code reports these hooks as failed (non-blocking) and carries on.
+- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and in the hook URLs, then restart.
+- Only this computer can reach the endpoint (it binds 127.0.0.1, so Windows Firewall has nothing to ask about). It refuses anything with a browser `Origin` header, a host name other than `127.0.0.1` / `localhost`, a non-JSON body or one over 1 MiB, so a web page can't post to it. There is no secret token in the URL: a program running as you could read one from the same settings files (see `src/main/hook-server.ts`).
+- Status for Chats and for Code sessions hosted on other computers comes later from the Peek's page (#9); opening a Done reply doesn't clear it yet (#8).
 
 ## Run
 
@@ -37,12 +80,21 @@ The main process polls the cursor position for hover; the smoke test feeds it a 
 - claude.ai may first show Cloudflare's "Verify you are human" check in the Peek; complete it there yourself.
 - Sign in once with "Continue with Google" (it completes inside the Peek; Apple sign-in opens in your default browser), quit, start again: still signed in. Links to other sites, claude.ai's subdomains included, open in your default browser.
 
+With the hooks set up, in a Code session on this computer:
+
+- Send a prompt, then touch the screen edge: the dots are orange and pulse gently; they did not pop up on their own.
+- When the reply finishes, the Indicator comes back by itself with white dots and a card beside it naming the Code session and the reply's first line; both hide after about 5 s.
+- Ask for something that needs an Approval and wait about 6 s: the Indicator comes back in blue, for about 4 s. Allow it: once the tool has run, touching the edge shows orange again.
+- Exit that Code session (or `/clear` it): its color no longer shows.
+- With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
+- Start a second copy of the app (or anything else on port 47615): the tray menu and tooltip of the second say `Code session Status off: port 47615 is in use`.
+
 The Peek's draft detection reads only whether the text boxes you have had focus in are empty (see `src/main/claude-preload.ts`).
 
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
-- `src/main/` Electron main process: tray, Indicator and Peek windows, the claude.ai lockdown rules (`claude-policy.ts`) and draft preload, cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
+- `src/main/` Electron main process: tray, Indicator and Peek windows, the Claude Code hook endpoint (`hook-server.ts`) and adapter (`hook-adapter.ts`), the claude.ai lockdown rules (`claude-policy.ts`) and draft preload, cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
 - `src/shared/` the IPC contract between the main process and the overlay's pages.
 - `src/renderer/` the Indicator page, the Peek frame and `tokens.css`, the design tokens every overlay surface shares.
 - `test/smoke/` the one end-to-end test that launches the app.
