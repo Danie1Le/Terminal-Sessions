@@ -17,7 +17,7 @@ await Promise.all([
   }),
   build({
     ...common,
-    entryPoints: ['src/renderer/indicator.ts', 'src/renderer/indicator.css'],
+    entryPoints: ['src/renderer/indicator.ts', 'src/renderer/indicator.css', 'src/renderer/peek.css'],
     outdir: 'dist/renderer',
     platform: 'browser',
     format: 'iife',
@@ -25,4 +25,5 @@ await Promise.all([
   }),
 ]);
 await cp('src/renderer/indicator.html', 'dist/renderer/indicator.html');
+await cp('src/renderer/peek.html', 'dist/renderer/peek.html');
 await cp('assets', 'dist/assets', { recursive: true });

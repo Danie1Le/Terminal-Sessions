@@ -9,6 +9,8 @@
   --ts-surface-opaque: rgb(22 22 24);
   --ts-ring: rgb(255 255 255 / 0.1);
   --ts-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+  /* Laid over the OS blur so the Peek's rim reads as the same dark ground as the Indicator. */
+  --ts-frame-tint: rgb(22 22 24 / 0.7);
 
   /* Status colors (GLOSSARY: Status). Orange and blue are hard to tell apart for some people,
      so Working also pulses its opacity (never travel or scale, so it stays on under reduced
@@ -38,6 +40,7 @@
 @media (prefers-contrast: more) {
   :root {
     --ts-surface: var(--ts-surface-opaque);
+    --ts-frame-tint: var(--ts-surface-opaque);
     --ts-ring: rgb(255 255 255 / 0.35);
     /* Opaque but still dimmer than Done, so Idle and Done stay distinguishable. */
     --ts-status-idle: rgb(160 160 166);
@@ -47,6 +50,7 @@
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --ts-surface: var(--ts-surface-opaque);
+    --ts-frame-tint: var(--ts-surface-opaque);
   }
 }
 
