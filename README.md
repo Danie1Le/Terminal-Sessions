@@ -17,6 +17,9 @@ Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/d
     "Stop": [
       { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
     ],
+    "StopFailure": [
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+    ],
     "Notification": [
       {
         "matcher": "permission_prompt",
@@ -33,14 +36,14 @@ Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/d
 }
 ```
 
-- `UserPromptSubmit` → Working, `Stop` → Done (the card shows the first line of the reply), `Notification` with `permission_prompt` → Needs approval. Claude Code sends this notification once an Approval has waited about 6 s.
+- `UserPromptSubmit` → Working, `Stop` → Done (the card shows the first line of the reply), `StopFailure` (a turn that ended on an API error, such as a rate limit) → Done with no reply line, `Notification` with `permission_prompt` → Needs approval. Claude Code sends this notification once an Approval has waited about 6 s.
 - `PostToolUse` → Working again, so a Code session whose Approval you answered goes from blue back to orange once the tool has run. `SessionEnd` (exit, `/clear`, `/resume`) forgets the Code session, so a closed one no longer colors the dots.
 - Pressing Esc to interrupt the Agent fires no hook, so that Code session stays Working (orange on hover) until its next prompt, reply or end.
 - A Code session that sends no hook for 30 minutes is forgotten, so one whose terminal was closed (no `SessionEnd`, e.g. while an Approval waited) stops coloring the dots.
 - Code sessions are told apart by `session_id` and named after their title, or else the folder they run in.
 - `SessionStart` (discovery) is understood too, but Claude Code only allows command hooks there, and it changes nothing you can see yet, so it is left out.
 - While Terminal-Sessions isn't running, Claude Code reports these hooks as failed (non-blocking) and carries on.
-- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; pick another port there and in the hook URLs, then restart.
+- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and in the hook URLs, then restart.
 - Only this computer can reach the endpoint (it binds 127.0.0.1, so Windows Firewall has nothing to ask about). It refuses anything with a browser `Origin` header, a host name other than `127.0.0.1` / `localhost`, a non-JSON body or one over 1 MiB, so a web page can't post to it. There is no secret token in the URL: a program running as you could read one from the same settings files (see `src/main/hook-server.ts`).
 - Status for Chats and for Code sessions hosted on other computers comes later from the Peek's page (#9); opening a Done reply doesn't clear it yet (#8).
 
@@ -84,7 +87,7 @@ With the hooks set up, in a Code session on this computer:
 - Ask for something that needs an Approval and wait about 6 s: the Indicator comes back in blue, for about 4 s. Allow it: once the tool has run, touching the edge shows orange again.
 - Exit that Code session (or `/clear` it): its color no longer shows.
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
-- Start a second copy of the app (or anything else on port 47615): the tray menu and tooltip of the second say Code session Status is off.
+- Start a second copy of the app (or anything else on port 47615): the tray menu and tooltip of the second say `Code session Status off: port 47615 is in use`.
 
 The Peek's draft detection reads only whether the text boxes you have had focus in are empty (see `src/main/claude-preload.ts`).
 
