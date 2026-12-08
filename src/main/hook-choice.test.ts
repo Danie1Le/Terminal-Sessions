@@ -163,6 +163,23 @@ describe('createHookChoice', () => {
     });
   });
 
+  it('on start, moves the port and upgrades the #7 shape together', () => {
+    writeFileSync(file, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } }));
+
+    expect(choice(true, 50000).hooks.refresh()).toMatchObject({ on: true, problem: null });
+
+    expect(JSON.parse(readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0]).toEqual({
+      type: 'http',
+      url: 'http://127.0.0.1:50000/hooks',
+      timeout: 5,
+      headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' },
+      allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'],
+    });
+    const settled = readFileSync(file, 'utf8');
+    choice(true, 50000).hooks.refresh();
+    expect(readFileSync(file, 'utf8')).toBe(settled);
+  });
+
   it('on start, leaves #7-shape hooks alone while the choice is off or unasked', () => {
     const old = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } });
     writeFileSync(file, old);

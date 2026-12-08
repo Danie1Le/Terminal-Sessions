@@ -322,6 +322,33 @@ describe('upgrading the #7 entries to carry the Remote Control session id (#8)',
     });
   });
 
+  it('moves the port and adds the header together, as the first start after a hookPort change does', () => {
+    const moved = changed(updateHooks(JSON.stringify({ hooks: OLD }), 50000));
+
+    expect(moved).toEqual({ hooks: hookEntries(50000) });
+    expect(updateHooks(JSON.stringify(moved), 50000)).toEqual({ kind: 'unchanged' });
+  });
+
+  it.each([
+    ['ours first, then a header of the user', { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID', A: '1' }],
+    ['ours after a header of the user', { A: '1', 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }],
+    ['the ${VAR} form', { 'X-Claude-Bridge-Session': '${CLAUDE_CODE_BRIDGE_SESSION_ID}' }],
+    ['the name in another letter case', { 'x-claude-bridge-session': '$CLAUDE_CODE_BRIDGE_SESSION_ID', A: '1' }],
+  ])('writes nothing to a handler that already carries our header: %s', (_case, headers) => {
+    const handler = { ...ours(47615).hooks[0], headers };
+    const text = JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }, null, 4);
+
+    expect(updateHooks(text, 47615)).toEqual({ kind: 'unchanged' });
+    // Install adds only the events it lacks; this one stays as it was.
+    expect((changed(addHooks(text, 47615)).hooks as { Stop: unknown }).Stop).toEqual([{ hooks: [handler] }]);
+  });
+
+  it('still rebuilds our header when its value is not the variable', () => {
+    const before = { hooks: { Stop: [{ hooks: [{ ...ours(47615).hooks[0], headers: { 'X-Claude-Bridge-Session': 'mine' } }] }] } };
+
+    expect(changed(updateHooks(JSON.stringify(before), 47615))).toEqual({ hooks: { Stop: [ours(47615)] } });
+  });
+
   it('upgrades them on install too, instead of adding them twice', () => {
     expect(changed(addHooks(JSON.stringify({ hooks: OLD }), 47615))).toEqual({ hooks: README_HOOKS });
   });
