@@ -6,8 +6,9 @@ import type { Placement } from './placement';
 /**
  * Creates the Indicator window: a frameless, transparent, always-on-top strip along the chosen edge
  * of the primary display that never takes focus. It starts fully click-through; `setInteractive`
- * turns pointer capture on only while the pointer is over the hot zone or Indicator (spec #1,
- * "Window shell"). `place` moves it to an edge and tells the page which one (#18).
+ * turns pointer capture on only while the pointer is over the shown Indicator. The hot zone stays
+ * click-through, since hover comes from the cursor poll (#18 review, narrowing spec #1 "Window shell").
+ * `place` moves it to an edge and tells the page which one (#18).
  */
 export function createIndicatorWindow(initial: Placement) {
   const win = new BrowserWindow({

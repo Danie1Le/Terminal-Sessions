@@ -7,7 +7,7 @@ import { createIndicatorWindow } from './indicator-window';
 import { onRectFrom } from './ipc-input';
 import { createPeekWindow } from './peek-window';
 import { placement } from './placement';
-import { pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
+import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
 import { readSettings } from './settings';
 import { createTray } from './tray';
 
@@ -87,7 +87,8 @@ app.whenReady().then(() => {
       overlay.view().indicator === 'visible',
     );
     const events = pointerEvents(regions, next);
-    if (next.inHotZone !== regions.inHotZone) indicator.setInteractive(next.inHotZone);
+    const capture = clickCaptureChange(regions, next);
+    if (capture !== null) indicator.setInteractive(capture);
     regions = next;
     events.forEach(dispatch);
   }, POINTER_POLL_MS);
