@@ -6,13 +6,12 @@
  */
 import { join } from 'node:path';
 import type { HookEntries } from '../shared/ipc';
+import { APPROVAL_NOTIFICATION, HTTP_HOOK_EVENTS } from './hook-adapter';
 import { HOOK_PATH } from './hook-server';
+import { isObject } from './is-object';
 
-/** The events the hook endpoint understands (hook-adapter.ts, README "Claude Code hooks"). */
-const EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
-
-/** Notification also fires for idle prompts and sign-in; only an Approval waiting matters (#6). */
-const MATCHERS: Partial<Record<(typeof EVENTS)[number], string>> = { Notification: 'permission_prompt' };
+/** Notification fires for more than Approvals; only the Approval ones are sent (#6). */
+const MATCHERS: Partial<Record<(typeof HTTP_HOOK_EVENTS)[number], string>> = { Notification: APPROVAL_NOTIFICATION };
 
 /**
  * How a hook of ours is told apart from the user's: an http hook to our endpoint on any port, so a
@@ -33,9 +32,9 @@ export type SettingsChange =
 /** The hook entries for `port`, by event: exactly what install adds, and what the consent screen shows. */
 export function hookEntries(port: number): HookEntries {
   return Object.fromEntries(
-    EVENTS.map((event) => {
+    HTTP_HOOK_EVENTS.map((event) => {
       const matcher = MATCHERS[event];
-      const handler = { type: 'http' as const, url: `http://127.0.0.1:${port}${HOOK_PATH}`, timeout: 5 };
+      const handler = { type: 'http' as const, url: urlFor(port), timeout: 5 };
       return [event, [{ ...(matcher && { matcher }), hooks: [handler] }]];
     }),
   );
@@ -49,22 +48,21 @@ export function claudeSettingsFile(env: NodeJS.ProcessEnv, home: string): string
   return join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'settings.json');
 }
 
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
-const isOurs = (handler: unknown) => isObject(handler) && handler.type === 'http' && typeof handler.url === 'string' && OUR_URL.test(handler.url);
+const urlFor = (port: number) => `http://127.0.0.1:${port}${HOOK_PATH}`;
+const isOurs = (handler: unknown): handler is Json => isObject(handler) && handler.type === 'http' && typeof handler.url === 'string' && OUR_URL.test(handler.url);
 const holdsOurs = (group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurs);
 
-/** Adds our hooks for `port` to the settings `text` (null: no file), keeping everything else. Idempotent. */
+/**
+ * Adds our hooks for `port` to the settings `text` (null: no file), keeping everything else.
+ * Idempotent. An event that already holds one of ours keeps it where it is, as the user may have
+ * tuned it (timeout, headers, matcher, a group shared with their own hooks); only its port is set.
+ */
 export function addHooks(text: string | null, port: number): SettingsChange {
   return change(text, (settings, hooks) => {
     for (const [event, [wanted]] of Object.entries(hookEntries(port))) {
       const groups = hooks[event] ?? [];
       if (!Array.isArray(groups)) return `hooks.${event} is not a list`;
-      const at = groups.findIndex(holdsOurs);
-      const others = withoutOurs(groups);
-      // Where the first group that held ours was (just after it, if the user's hooks kept it), so a
-      // port change doesn't reorder anything.
-      others.splice(at === -1 ? others.length : withoutOurs(groups.slice(0, at + 1)).length, 0, wanted);
-      hooks[event] = others;
+      hooks[event] = groups.some(holdsOurs) ? pointedAt(groups, port) : [...groups, wanted];
     }
     settings.hooks = hooks;
   });
@@ -91,11 +89,28 @@ export function removeHooks(text: string | null): SettingsChange {
 
 /**
  * Moves our hooks, where the settings `text` has them, to `port` (#7: a changed `hookPort`, at
- * start). Entries the user took out by hand stay out: only the consent screen and Settings add them.
+ * start): only their URL changes, in place. Entries the user took out by hand stay out (only the
+ * consent screen and Settings add them), and the ones left keep the user's tweaks.
  */
 export function moveHooks(text: string | null, port: number): SettingsChange {
-  const removed = removeHooks(text);
-  return removed.kind === 'changed' ? addHooks(text, port) : removed;
+  if (text === null) return { kind: 'unchanged' };
+  return change(text, (settings, hooks) => {
+    let ours = false;
+    for (const [event, groups] of Object.entries(hooks)) {
+      if (!Array.isArray(groups) || !groups.some(holdsOurs)) continue;
+      hooks[event] = pointedAt(groups, port);
+      ours = true;
+    }
+    if (ours) settings.hooks = hooks;
+  });
+}
+
+/** `groups` with each handler of ours pointed at `port`, and nothing else changed. */
+function pointedAt(groups: Group[], port: number): Group[] {
+  const url = urlFor(port);
+  return groups.map((group) =>
+    holdsOurs(group) ? { ...group, hooks: (group.hooks as unknown[]).map((handler) => (isOurs(handler) ? { ...handler, url } : handler)) } : group,
+  );
 }
 
 /** `groups` with our handlers taken out, and any group left with none dropped. Others are kept as they are. */
@@ -128,13 +143,19 @@ function change(file: string | null, edit: (settings: Json, hooks: Record<string
   const hooks = settings.hooks ?? {};
   if (!isObject(hooks)) return { kind: 'unreadable', reason: '"hooks" is not an object' };
 
-  const before = JSON.stringify(settings);
-  const refused = edit(settings, { ...hooks } as Record<string, Group[]>);
-  if (refused) return { kind: 'unreadable', reason: refused };
-  if (JSON.stringify(settings) === before) return { kind: 'unchanged' };
+  try {
+    const before = JSON.stringify(settings);
+    const refused = edit(settings, { ...hooks } as Record<string, Group[]>);
+    if (refused) return { kind: 'unreadable', reason: refused };
+    if (JSON.stringify(settings) === before) return { kind: 'unchanged' };
 
-  const indent = text?.match(/\n([ \t]+)\S/)?.[1] ?? '  ';
-  const newline = text?.includes('\r\n') ? '\r\n' : '\n';
-  const final = text === null || /\n\s*$/.test(text) ? newline : '';
-  return { kind: 'changed', text: bom + JSON.stringify(settings, null, indent).replace(/\n/g, newline) + final };
+    const indent = text?.match(/\n([ \t]+)\S/)?.[1] ?? '  ';
+    const newline = text?.includes('\r\n') ? '\r\n' : '\n';
+    const final = text === null || /\n\s*$/.test(text) ? newline : '';
+    return { kind: 'changed', text: bom + JSON.stringify(settings, null, indent).replace(/\n/g, newline) + final };
+  } catch (error) {
+    // JSON.parse reads any depth, but JSON.stringify recurses and runs out of stack.
+    if (error instanceof RangeError) return { kind: 'unreadable', reason: 'it is nested too deeply' };
+    throw error;
+  }
 }
