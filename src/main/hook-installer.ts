@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { HookEntries } from '../shared/ipc';
 import { APPROVAL_NOTIFICATION, HTTP_HOOK_EVENTS } from './hook-adapter';
 import { BRIDGE_SESSION_HEADER, BRIDGE_SESSION_HEADER_LOWER, HOOK_PATH } from './hook-server';
-import { isObject } from './is-object';
+import { isObject } from '../shared/is-object';
 
 /** Notification fires for more than Approvals; only the Approval ones are sent (#6). */
 const MATCHERS: Partial<Record<(typeof HTTP_HOOK_EVENTS)[number], string>> = { Notification: APPROVAL_NOTIFICATION };

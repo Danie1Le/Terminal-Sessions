@@ -1,5 +1,6 @@
 import type { HooksStatus, HotkeyStatus, SettingsApi } from '../shared/ipc';
 import { chordFromKey } from './chord';
+import { element } from './element';
 import { drawStatus } from './status-line';
 
 declare global {
@@ -20,7 +21,7 @@ function drawField(text: string | null) {
   field.replaceChildren(
     ...(text === null
       ? [document.createTextNode('None')]
-      : text.split('+').map((key) => Object.assign(document.createElement('kbd'), { textContent: key }))),
+      : text.split('+').map((key) => element('kbd', '', key))),
   );
 }
 
