@@ -22,7 +22,7 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 /** A request must arrive whole this fast; hooks post a small body in one go. Stops a stalled client holding a connection. */
 export const REQUEST_TIMEOUT_MS = 5_000;
 /** How often Node checks for requests past that timeout (its default, 30 s, would let them linger). */
-const TIMEOUT_CHECK_MS = 500;
+export const TIMEOUT_CHECK_MS = 500;
 
 /** A running hook endpoint. */
 export interface HookServer {

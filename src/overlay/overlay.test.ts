@@ -4,7 +4,8 @@ import {
   CARD_MS,
   PEEK_CLOSE_GRACE_MS,
   PEEK_OPEN_DELAY_MS,
-  SESSION_EXPIRY_MS,
+  CODE_SESSION_EXPIRY_MS,
+  MAX_CODE_SESSIONS,
   createOverlay,
   type Clock,
   type Status,
@@ -196,8 +197,7 @@ function openPeek() {
 
 /** Lets every pending timed change run out. */
 function settle(clock: ReturnType<typeof fakeClock>, overlay: ReturnType<typeof createOverlay>) {
-  clock.advance(10_000);
-  overlay.dispatch({ type: 'tick' });
+  after(clock, overlay, 10_000);
 }
 
 describe('Peek close-on-leave', () => {
@@ -603,7 +603,7 @@ describe('Status', () => {
 
     expect(overlay.view()).toMatchObject({ indicator: 'hidden', status: 'working', card: null });
     // The only wake-up is the Code session's expiry.
-    expect(overlay.nextWakeAt()).toBe(clock.now() + SESSION_EXPIRY_MS);
+    expect(overlay.nextWakeAt()).toBe(clock.now() + CODE_SESSION_EXPIRY_MS);
   });
 
   it('shows Working (orange) when the pointer enters the hot zone', () => {
@@ -763,10 +763,10 @@ describe('Status', () => {
     overlay.dispatch(status('a', 'needs-approval'));
     overlay.dispatch(status('b', 'working'));
 
-    overlay.dispatch({ type: 'sessionEnded', id: 'a' });
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
     expect(overlay.view().status).toBe('working');
 
-    overlay.dispatch({ type: 'sessionEnded', id: 'b' });
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'b' });
     expect(overlay.view().status).toBe('idle');
   });
 
@@ -774,7 +774,7 @@ describe('Status', () => {
     const { overlay } = hiddenOverlay();
     overlay.dispatch(status('a', 'done', 'Finished.'));
 
-    overlay.dispatch({ type: 'sessionEnded', id: 'unknown' });
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'unknown' });
 
     expect(overlay.view()).toMatchObject({ status: 'done', card: { name: 'Code session a' } });
   });
@@ -782,7 +782,7 @@ describe('Status', () => {
   it('tracks a Code session again when it reports after ending', () => {
     const { overlay } = hiddenOverlay();
     overlay.dispatch(status('a', 'working'));
-    overlay.dispatch({ type: 'sessionEnded', id: 'a' });
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
 
     overlay.dispatch(status('a', 'working'));
 
@@ -802,7 +802,7 @@ describe('Status', () => {
     after(clock, overlay, 1_000);
     expect(overlay.view().status).toBe('idle');
     expect(overlay.nextWakeAt()).toBeNull();
-    expect(SESSION_EXPIRY_MS).toBe(30 * 60_000);
+    expect(CODE_SESSION_EXPIRY_MS).toBe(30 * 60_000);
   });
 
   it('restarts the 30 minutes on each hook event from that Code session', () => {
@@ -840,7 +840,7 @@ describe('Status', () => {
     const { clock, overlay } = hiddenOverlay();
     overlay.dispatch({ ...status('chat', 'done'), source: 'page' });
 
-    after(clock, overlay, SESSION_EXPIRY_MS);
+    after(clock, overlay, CODE_SESSION_EXPIRY_MS);
 
     expect(overlay.view().status).toBe('done');
   });
@@ -851,5 +851,57 @@ describe('Status', () => {
     overlay.dispatch(status('a', 'done', 'Finished.'));
 
     expect(overlay.view()).toMatchObject({ card: null, status: 'done' });
+  });
+
+  describe('Code session cap', () => {
+    it('keeps 64 Code sessions and evicts the one heard from least recently', () => {
+      const { clock, overlay } = hiddenOverlay();
+      overlay.dispatch(status('s0', 'needs-approval'));
+      for (let i = 1; i <= MAX_CODE_SESSIONS; i++) {
+        clock.advance(1);
+        overlay.dispatch(status(`s${i}`, 'working'));
+      }
+
+      // s0 was the oldest of 65, so it is gone; the other 64 still count.
+      expect(MAX_CODE_SESSIONS).toBe(64);
+      expect(overlay.view().status).toBe('working');
+      for (let i = 1; i <= MAX_CODE_SESSIONS; i++) overlay.dispatch({ type: 'codeSessionEnded', id: `s${i}` });
+      expect(overlay.view().status).toBe('idle');
+    });
+
+    it('counts a repeat event as recent, so the quiet session is the one evicted', () => {
+      const { overlay } = hiddenOverlay();
+      overlay.dispatch(status('s0', 'needs-approval'));
+      for (let i = 1; i < MAX_CODE_SESSIONS; i++) overlay.dispatch(status(`s${i}`, 'working'));
+      overlay.dispatch(status('s0', 'needs-approval'));
+
+      overlay.dispatch(status('new', 'working'));
+
+      expect(overlay.view().status).toBe('needs-approval');
+      overlay.dispatch({ type: 'codeSessionEnded', id: 's0' });
+      // s1 was evicted in s0's place, so 63 of the others remain.
+      for (let i = 2; i < MAX_CODE_SESSIONS; i++) overlay.dispatch({ type: 'codeSessionEnded', id: `s${i}` });
+      overlay.dispatch({ type: 'codeSessionEnded', id: 'new' });
+      expect(overlay.view().status).toBe('idle');
+    });
+
+    it('does not evict Chats to make room for Code sessions', () => {
+      const { overlay } = hiddenOverlay();
+      overlay.dispatch({ ...status('chat', 'needs-approval'), source: 'page' });
+      for (let i = 0; i <= MAX_CODE_SESSIONS; i++) overlay.dispatch(status(`s${i}`, 'working'));
+
+      expect(overlay.view().status).toBe('needs-approval');
+    });
+
+    it('survives a flood of distinct ids without a RangeError', () => {
+      const { clock, overlay } = hiddenOverlay();
+
+      for (let i = 0; i < 150_000; i++) overlay.dispatch(status(`flood-${i}`, 'working'));
+
+      expect(overlay.view().status).toBe('working');
+      expect(overlay.nextWakeAt()).not.toBeNull();
+      after(clock, overlay, CODE_SESSION_EXPIRY_MS);
+      expect(overlay.view().status).toBe('idle');
+    });
   });
 });

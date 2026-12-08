@@ -53,6 +53,34 @@ describe('hook adapter', () => {
     expect(status).toMatchObject({ firstLine: 'x'.repeat(200) });
   });
 
+  it('turns StopFailure (a turn that ended on an API error) into Done with no reply line', () => {
+    const payload = { ...common, hook_event_name: 'StopFailure', error: 'rate_limit' };
+
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done', source: 'hook' });
+  });
+
+  it('cuts a very long session_id to 128 characters, so a local poster cannot pin memory', () => {
+    const status = eventFromHook({ ...common, session_id: 'i'.repeat(5_000), hook_event_name: 'Stop' });
+
+    expect(status).toMatchObject({ id: 'i'.repeat(128) });
+    expect(eventFromHook({ ...common, session_id: 'i'.repeat(5_000), hook_event_name: 'SessionEnd' })).toEqual({
+      type: 'codeSessionEnded',
+      id: 'i'.repeat(128),
+    });
+  });
+
+  it('cuts a very long session_title to 200 characters', () => {
+    const payload = { ...common, hook_event_name: 'UserPromptSubmit', session_title: 't'.repeat(5_000) };
+
+    expect(eventFromHook(payload)).toMatchObject({ name: 't'.repeat(200) });
+  });
+
+  it('cuts a very long folder name to 200 characters', () => {
+    const payload = { ...common, cwd: `/home/${'d'.repeat(5_000)}`, hook_event_name: 'UserPromptSubmit' };
+
+    expect(eventFromHook(payload)).toMatchObject({ name: 'd'.repeat(200) });
+  });
+
   it('turns a permission_prompt Notification into Needs approval', () => {
     const payload = {
       ...common,
@@ -114,7 +142,7 @@ describe('hook adapter', () => {
   });
 
   it.each(['clear', 'resume', 'logout', 'prompt_input_exit', 'other', undefined])('reports the Code session gone on SessionEnd (%s)', (reason) => {
-    expect(eventFromHook({ ...common, hook_event_name: 'SessionEnd', reason })).toEqual({ type: 'sessionEnded', id: 'abc123' });
+    expect(eventFromHook({ ...common, hook_event_name: 'SessionEnd', reason })).toEqual({ type: 'codeSessionEnded', id: 'abc123' });
   });
 
   it.each(['PreToolUse', 'SubagentStop', 'SomethingNew'])('ignores the %s event', (event) => {

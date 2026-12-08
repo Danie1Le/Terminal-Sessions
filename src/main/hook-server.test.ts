@@ -3,7 +3,9 @@ import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookEvent } from './hook-adapter';
-import { HOOK_PATH, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS, startHookServer, type HookServer } from './hook-server';
+import { HOOK_PATH, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS, TIMEOUT_CHECK_MS, startHookServer, type HookServer } from './hook-server';
+
+const CRLF = '\r\n';
 
 let server: HookServer;
 let reported: HookEvent[];
@@ -126,17 +128,31 @@ describe('hook endpoint', () => {
     expect(reported).toHaveLength(1);
   });
 
-  it('drops a client that stalls mid-body after the request timeout, not much later', async () => {
+  /** How long the server leaves a client that sends `partial` and then stalls before it drops it. */
+  async function stallDuration(partial: string): Promise<number> {
     const socket = connect(server.port, '127.0.0.1');
     const started = Date.now();
-    socket.write(`POST ${HOOK_PATH} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"session_id"`);
+    socket.write(partial);
     socket.on('error', () => {});
     socket.resume();
     await new Promise((resolve) => socket.on('close', resolve));
-    const elapsed = Date.now() - started;
+    return Date.now() - started;
+  }
+
+  it('drops a client that stalls mid-body after the request timeout, not much later', async () => {
+    const elapsed = await stallDuration(
+      `POST ${HOOK_PATH} HTTP/1.1${CRLF}Host: 127.0.0.1:${server.port}${CRLF}Content-Type: application/json${CRLF}Content-Length: 100${CRLF}${CRLF}{"session_id"`,
+    );
 
     expect(elapsed).toBeGreaterThanOrEqual(REQUEST_TIMEOUT_MS - 50);
-    expect(elapsed).toBeLessThan(REQUEST_TIMEOUT_MS + 1_500);
+    expect(elapsed).toBeLessThan(REQUEST_TIMEOUT_MS + 2 * TIMEOUT_CHECK_MS);
+  }, REQUEST_TIMEOUT_MS + 5_000);
+
+  it('drops a client that stalls mid-headers after the request timeout, not much later', async () => {
+    const elapsed = await stallDuration(`POST ${HOOK_PATH} HTTP/1.1${CRLF}Host: 127.0.0.1:${server.port}${CRLF}Content-Ty`);
+
+    expect(elapsed).toBeGreaterThanOrEqual(REQUEST_TIMEOUT_MS - 50);
+    expect(elapsed).toBeLessThan(REQUEST_TIMEOUT_MS + 2 * TIMEOUT_CHECK_MS);
   }, REQUEST_TIMEOUT_MS + 5_000);
 
   it('listens on the loopback address only', () => {
