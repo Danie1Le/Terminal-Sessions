@@ -1,13 +1,13 @@
 # Terminal-Sessions
 
-A small always-available overlay for reading and replying to Claude conversations without switching to the full Claude app.
+A small always-available overlay for following and replying to this computer's Code sessions, across LLM tools, without switching to each tool's own app.
 
 ## Language
 
 ### Conversations
 
 **Chat**:
-A regular Claude conversation, the same one that appears in the claude.ai website and the Claude desktop app alike.
+A regular Claude conversation, the same one that appears in the claude.ai website and the Claude desktop app alike. Not shown in the Peek yet.
 _Avoid_: thread, session
 
 **Code session**:
@@ -17,6 +17,10 @@ _Avoid_: session (alone), terminal, task
 **Host**:
 The computer a Code session runs on. Other devices can read and write a Code session only while its Host is on.
 _Avoid_: owner, server, machine
+
+**Provider**:
+An LLM tool whose Code sessions the Peek shows, such as Claude Code (later Codex, Grok or Antigravity). Each session belongs to exactly one Provider.
+_Avoid_: backend, integration, plugin
 
 **Agent**:
 The AI on the other end of a Chat or Code session, such as Claude (later Codex or another LLM).
@@ -37,5 +41,13 @@ The small strip of dots at the screen edge that shows Status at a glance and is 
 _Avoid_: button, toggle, pill
 
 **Peek**:
-The compact hover panel that opens from the Indicator, where the user reads a Chat or Code session and types replies without leaving their current app.
+The compact hover panel that opens from the Indicator, where the user sees their Code sessions and replies to them without leaving their current app.
 _Avoid_: sidebar, popup, window
+
+**Session list**:
+The Peek's list of Code sessions from every Provider, one row per session.
+_Avoid_: inbox, feed, history
+
+**Theme**:
+One set of colours and type for the Peek; every Theme shares the same layout, and Status colours mean the same in each.
+_Avoid_: skin, style, mode
