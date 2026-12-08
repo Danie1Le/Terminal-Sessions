@@ -2,6 +2,7 @@ import type { SessionSummary } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
 import { element } from './element';
+import { listState } from './list-state';
 
 declare global {
   interface Window {
@@ -40,11 +41,12 @@ function row(session: SessionSummary, now: number) {
 }
 
 function draw() {
-  if (sessions === null) return; // Nothing heard yet: no empty note for a list still loading.
+  const state = listState(sessions);
+  if (state === null) return; // Nothing heard yet: no empty note for a list still loading.
   const now = Date.now();
-  rows.replaceChildren(...sessions.map((session) => row(session, now)));
-  empty.hidden = sessions.length > 0;
-  scope.textContent = `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'} on this computer`;
+  rows.replaceChildren(...state.rows.map((session) => row(session, now)));
+  empty.hidden = !state.empty;
+  scope.textContent = state.scope;
 }
 
 window.peek.onSessions((next) => {
