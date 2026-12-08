@@ -24,6 +24,8 @@ export interface Settings {
   edge: Edge;
   /** The loopback port the hook endpoint listens on. */
   hookPort: number;
+  /** Whether the app starts at login (#10): on unless the user turns it off from the tray. */
+  launchAtLogin: boolean;
 }
 
 /** The JSON object saved in `file`, or an empty one if there is no file, it is unreadable or it holds no object. */
@@ -38,7 +40,7 @@ function readSaved(file: string): Record<string, unknown> {
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string): Settings {
-  const { edge, hookPort } = readSaved(file);
+  const { edge, hookPort, launchAtLogin } = readSaved(file);
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     // A fixed, unprivileged port: 0 would make the OS pick one the hooks can't know.
@@ -46,6 +48,7 @@ export function readSettings(file: string): Settings {
       typeof hookPort === 'number' && Number.isInteger(hookPort) && hookPort >= 1024 && hookPort <= 65535
         ? hookPort
         : DEFAULT_HOOK_PORT,
+    launchAtLogin: launchAtLogin !== false,
   };
 }
 
