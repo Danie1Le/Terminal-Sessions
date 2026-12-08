@@ -1,6 +1,6 @@
 # Research 0002: Status sources
 
-Spike for [#2](https://github.com/Danie1Le/Terminal-Sessions/issues/2) (parent spec #1). Run on 2026-12-08, Windows 11, Electron 45.6.1, Claude Code 2.1.302, against Daniel's signed-in claude.ai in the Peek. Status: **runs (a) and (b) done; (c) and the 360x480 fit not run** (see Outcome).
+Spike for [#2](https://github.com/Danie1Le/Terminal-Sessions/issues/2) (parent spec #1). Run on 2026-12-08, Windows 11, Electron 45.6.1, Claude Code 2.1.302, against Daniel's signed-in claude.ai in the Peek. Status: **runs (a) and (b) done; run (c) and the 360x480 fit not run** (see Outcome).
 
 ## Questions
 
@@ -19,7 +19,9 @@ A debug-only harness, on the unmerged branch `spike/2-status-sources`, logged on
 - claude.ai request method, path and timing
 - redacted Claude Code hook payloads (event, key names, the Remote Control header)
 
-It never recorded message text, bodies, headers, cookies or keys other than Enter. The raw logs hold Chat titles, so they stay on Daniel's PC and are not committed.
+It never recorded message text, bodies, headers, cookies or keys other than Enter. All timings below come from these local logs. They are not committed, because they hold Chat titles.
+
+Run labels: (a) is the Chats run, (b) the Remote Control Code run, and (c) the desktop-app Code sessions with the app's own consent hooks, which was not run.
 
 - **(a) Chats.** Daniel typed every prompt; the orchestrator only watched. He sent:
   - a one-word reply, then a reply with the Peek kept open
@@ -28,7 +30,7 @@ It never recorded message text, bodies, headers, cookies or keys other than Ente
   - a reply after which he opened another Chat
 
   The last two were also redone with a 700-word story, because counting to 150 finished in about 2 s.
-- **(b) Remote Control Code session.** `claude --remote-control spike-2 --setting-sources project --permission-mode default` ran in a test folder whose project hooks posted every event to the app. Daniel used the Peek:
+- **(b) Remote Control Code session.** `claude --remote-control spike-2 --setting-sources project --permission-mode default` ran in a test folder whose project hooks file posted every event to the app. The extra events seen below (`PreToolUse`, `PermissionRequest`, `SubagentStop` and others) came from that project hooks file, not from the hooks the app's consent screen installs. Daniel used the Peek:
   - a Bash approval, allowed after about 10 s
   - a second one sent with the Peek closed, then denied
   - a plain reply
@@ -47,7 +49,7 @@ It never recorded message text, bodies, headers, cookies or keys other than Ente
 
   The favicon also starts alternating between two icons once a second.
 - **Done.** Those markers go away, `data-state=done` and `Retry` (`button#action-bar-retry`) appear, and the send button returns. When a reply ended while the page was hidden, the favicon switched to a third icon, seen only then.
-- **While the Peek is closed.** Unlike the stand-in, the real page reported `visibilityState=hidden` whenever the Peek closed. The markers still flipped:
+- **While the Peek is closed.** The offline stand-in reported `visibilityState=visible` while the Peek was closed, but the real claude.ai page reported `hidden`. The markers kept updating anyway:
   - in one run, Done arrived 2 s after the Peek closed
   - in the 700-word run, 16 s after
   - the favicon kept animating once a second while hidden, so timers were not throttled away
@@ -74,7 +76,7 @@ It never recorded message text, bodies, headers, cookies or keys other than Ente
 
 ### Q2: desktop-app hooks
 
-Not run. The app's consent screen added the six hooks to Daniel's real `~/.claude/settings.json`, with its backup. `--remove-hooks` took them out again, and the file's hash matched the original afterwards. The desktop-app session steps were not done (see Outcome).
+Not run. The app's consent screen added six hooks (`UserPromptSubmit`, `Stop`, `StopFailure`, `Notification` with `permission_prompt`, `PostToolUse`, `SessionEnd`) to Daniel's real `~/.claude/settings.json`, with its backup. `--remove-hooks` took them out again, and the file's hash matched the original afterwards. The desktop-app session steps (run (c)) were not done (see Outcome). Of the six, only `UserPromptSubmit`, `Stop` and `Notification` were seen firing, through the project hooks in run (b). `PostToolUse`, `StopFailure` and `SessionEnd` were never observed.
 
 ### Q3: 360x480 fit
 
@@ -82,10 +84,11 @@ Not run (see Outcome).
 
 ## Findings
 
-1. **Page signals work** for the Chat or Code session on screen. The DOM markers above flip within about a second and keep flipping while the Peek is closed. Nothing was seen for a Chat that isn't on screen.
-2. **`PermissionRequest` is the better Needs-approval source.** It is immediate, while `Notification permission_prompt` is 6 s late.
+1. **Page signals work** for the Chat or Code session on screen. The DOM markers above flip within about a second and keep flipping while the Peek is closed. Nothing was seen for a Chat that isn't on screen. A stopped reply shows the same markers as Done, so only the earlier click on Stop tells them apart.
+   **Verdict:** page signals are a technical GO for the Chat or Code session on screen, and moot after the direction change (see Outcome). They are no-go for a Chat that isn't on screen.
+2. **`PermissionRequest` is the better Needs-approval source.** It is immediate, while `Notification permission_prompt` is 6 s late. `PermissionRequest` is not one of the six hooks the consent screen installs, so using it means adding it.
 3. **A denied Approval ends with `Stop` alone.** A subagent's `PreToolUse` that comes after `Stop`, with an `agent_id`, must not turn the dots orange.
-4. **Bug in the consent screen (#7).** Stopping the dev app with Ctrl-C while the consent window is open saves `claudeHooks: false`. That should count as no answer, as a normal quit does.
+4. **Bug in the consent screen (#7).** Stopping the dev app with Ctrl-C while the consent window is open saves `claudeHooks: false`. That should count as no answer, as a normal quit does. Evidence: after runs (a) and (b), where Daniel never answered the consent window, the app's real `settings.json` (read from a terminal tab) held `"claudeHooks": false`. The window was open each time the app was stopped with Ctrl-C in its terminal. Seen in both runs.
 5. **Testing note.** In this setup, shells started by the Claude desktop app see their own copy of `%APPDATA%`. The dev app, started from a terminal tab, uses the real one. Read or restore the app's `settings.json` from a terminal tab.
 
 ## Outcome
@@ -95,4 +98,4 @@ On 2026-12-08, partway through, Daniel changed direction:
 - It connects to several providers (Claude Code first, then Codex, Grok and Antigravity) through each one's local command-line agent, on his own subscriptions.
 - The list shows only sessions that are active or touched in the last 48 hours.
 
-So page signals (#9), the desktop-app hook question and the 360x480 fit no longer gate anything, and were stopped there. Findings 2–4 carry over to the new design. The harness stays on `spike/2-status-sources` and is not merged.
+So page signals (#9), the desktop-app hook question and the 360x480 fit no longer gate anything, and were stopped there. Findings 2 and 3 apply wherever Claude Code hook or permission events are still used. Finding 4 applies while the consent screen exists. Under #2's acceptance criteria, the remaining items (desktop-app hooks, 360x480 fit, the fallback noted on #9) are waived by this direction change. The harness stays on `spike/2-status-sources` and is not merged.
