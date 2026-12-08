@@ -62,7 +62,7 @@ void window.settings.hotkeyStatus().then((next) => draw(next));
 // Claude Code hooks on/off (#7). The switch shows whether our entries are in the Claude Code
 // settings file, read again whenever this window gains focus (they may have been taken out by hand
 // or by --remove-hooks). A change that couldn't be written leaves the file as it was, and the
-// status line says why; so does a start-up move to a new hook port that failed.
+// status line says why; so does a start-up update (new hook port, Remote Control header) that failed.
 const hooks = document.getElementById('hooks') as HTMLButtonElement;
 const hooksStatus = document.getElementById('hooks-status')!;
 

@@ -45,7 +45,10 @@ export interface HotkeyStatus {
 }
 
 /** Claude Code hook entries by event, in the shape of the `hooks` object of its settings (#7). */
-export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'http'; url: string; timeout: number }[] }[]>;
+export type HookEntries = Record<
+  string,
+  { matcher?: string; hooks: { type: 'http'; url: string; timeout: number; headers?: Record<string, string>; allowedEnvVars?: string[] }[] }[]
+>;
 
 /** Terminal-Sessions' hooks in the user's Claude Code settings, as the consent screen and Settings show them (#7). */
 export interface HooksStatus {

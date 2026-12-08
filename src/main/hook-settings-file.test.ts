@@ -55,7 +55,7 @@ describe('changeSettingsFile', () => {
     const installed = readFileSync(file, 'utf8');
     expect(JSON.parse(installed).hooks.Stop).toEqual([
       { hooks: [{ type: 'command', command: 'say done' }] },
-      { hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] },
+      { hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5, headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }, allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'] }] },
     ]);
 
     expect(install()).toEqual({ ok: true });

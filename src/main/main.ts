@@ -168,8 +168,9 @@ else app.whenReady().then(() => {
     return hotkeyStatus;
   });
   // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added;
-  // changed from Settings after. While on, each start moves them to the current hook port. The file
-  // is the user's global Claude Code settings (CLAUDE_CONFIG_DIR, as Claude Code reads it).
+  // changed from Settings after. While on, each start brings them up to date (the current hook
+  // port, the Remote Control header). The file is the user's global Claude Code settings
+  // (CLAUDE_CONFIG_DIR, as Claude Code reads it).
   const hookChoice = createHookChoice({
     file: claudeSettingsFile(process.env, homedir()),
     port: settings.hookPort,

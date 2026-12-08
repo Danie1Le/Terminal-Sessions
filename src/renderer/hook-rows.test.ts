@@ -14,8 +14,14 @@ describe('hookRows (consent screen)', () => {
       label: 'Notification (permission_prompt)',
       status: 'needs-approval',
       meaning: 'Needs approval',
-      handlers: ['http://127.0.0.1:47615/hooks, at most 5 s'],
+      handlers: ['http://127.0.0.1:47615/hooks, at most 5 s, with header X-Claude-Bridge-Session'],
     });
+  });
+
+  it('names every header a handler sends', () => {
+    const rows = hookRows({ Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:1/hooks', timeout: 5, headers: { A: '1', B: '2' } }] }] });
+
+    expect(rows[0].handlers).toEqual(['http://127.0.0.1:1/hooks, at most 5 s, with headers A, B']);
   });
 
   it("shows each group's own handlers, not the first entry's", () => {
