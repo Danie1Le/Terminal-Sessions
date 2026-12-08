@@ -11,7 +11,8 @@ function onValidFrom<T>(channel: string, sender: WebContents, isValid: (value: u
   });
 }
 
-const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+/** True for a boolean, the shape of a page's yes/no messages. */
+export const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 
 /** True for a plain `{x, y, width, height}` of finite numbers with no negative size. */
 export function isPageRect(value: unknown): value is PageRect {
@@ -19,6 +20,22 @@ export function isPageRect(value: unknown): value is PageRect {
   const { x, y, width, height } = value as Record<string, unknown>;
   const finite = [x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n));
   return finite && (width as number) >= 0 && (height as number) >= 0;
+}
+
+/**
+ * Answers `invoke`s on `channel` from the page `isSender` accepts, with a value `isValid` accepts.
+ * Any other call is refused (the page's promise rejects) without reaching `handler`.
+ */
+export function handleFrom<T, R>(
+  channel: string,
+  isSender: (sender: WebContents) => boolean,
+  isValid: (value: unknown) => value is T,
+  handler: (value: T) => R,
+) {
+  ipcMain.handle(channel, (event, value: unknown) => {
+    if (!isSender(event.sender) || !isValid(value)) throw new Error(`refused ${channel}`);
+    return handler(value);
+  });
 }
 
 /** Listens for a boolean from one known page. */

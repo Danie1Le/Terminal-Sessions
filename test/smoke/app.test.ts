@@ -517,3 +517,169 @@ describe('Background behaviour (#10)', () => {
     expect(await app.evaluate(({ app }) => app.getLoginItemSettings().openAtLogin)).toBe(false);
   });
 });
+
+/** Presses keys on the real keyboard, by Windows virtual-key code: all down in order, then all up. */
+function pressRealKeys(...virtualKeys: number[]) {
+  const down = virtualKeys.map((vk) => `[K.B]::keybd_event(${vk}, 0, 0, 0)`);
+  const up = virtualKeys.toReversed().map((vk) => `[K.B]::keybd_event(${vk}, 0, 2, 0)`);
+  execFileSync('powershell', [
+    '-NoProfile',
+    '-Command',
+    `Add-Type -Namespace K -Name B -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, int f, int e);'; ${[...down, ...up].join('; ')}`,
+  ]);
+}
+
+const CTRL = 0x11;
+const SHIFT = 0x10;
+const SPACE = 0x20;
+
+describe('Global hotkey (#5)', () => {
+  it('holds the default hotkey, Ctrl+Shift+Space (Cmd+Shift+Space on macOS)', async () => {
+    expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('CommandOrControl+Shift+Space'))).toBe(true);
+  });
+
+  // Real key presses: Windows hands a registered hotkey to its owner only, so no other app sees them.
+  it.runIf(process.platform === 'win32')('opens the Peek focused from another app, and closes it on a second press', async () => {
+    await moveCursorAway();
+    expect(await peekVisible()).toBe(false);
+
+    pressRealKeys(CTRL, SHIFT, SPACE);
+    await expect.poll(() => windowState(PEEK), { timeout: 3_000 }).toEqual({ visible: true, focused: true });
+    const claudeFocused = await app.evaluate(({ session, webContents }) =>
+      webContents.getAllWebContents().find((c) => c.session === session.fromPartition('persist:claude'))!.isFocused(),
+    );
+    expect(claudeFocused).toBe(true);
+
+    pressRealKeys(CTRL, SHIFT, SPACE);
+    await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
+    // Focus went back out of the app, to whatever was active before.
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() === null)).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')('closes the Peek it opened on Esc', async () => {
+    pressRealKeys(CTRL, SHIFT, SPACE);
+    await expect.poll(peekVisible, { timeout: 3_000 }).toBe(true);
+
+    await inClaudeView({ press: 'Escape' });
+
+    await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
+  });
+});
+
+/**
+ * Runs `app`'s main-process handler for `channel` as if the page whose URL ends with `page` had
+ * invoked it with `value` (pages here can't name a channel themselves). 'refused' if it threw.
+ */
+function invokeAs(app: ElectronApplication, page: string, channel: string, value: unknown) {
+  return app.evaluate(
+    async ({ ipcMain, webContents }, [page, channel, value]) => {
+      const sender = webContents.getAllWebContents().find((c) => c.getURL().endsWith(page as string));
+      // Electron's internal table of the functions given to ipcMain.handle.
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, value: unknown) => unknown> })._invokeHandlers;
+      try {
+        return await handlers.get(channel as string)!({ sender }, value);
+      } catch {
+        return 'refused';
+      }
+    },
+    [page, channel, value] as const,
+  );
+}
+
+describe('Hotkey in Settings (#5)', () => {
+  // A second copy with a userData folder of its own runs beside the first, which holds the default
+  // hotkey, so this copy finds it taken, as if another app held it.
+  const otherUserData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+  let other: ElectronApplication;
+  type MenuItem = { label?: string; click?(): void };
+
+  const launchOther = () =>
+    electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${otherUserData}`] });
+
+  /** The latest tray menu the other copy built. */
+  const trayLabels = () =>
+    other.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!.map((item) => item.label));
+
+  afterAll(async () => {
+    await other?.close();
+    rmSync(otherUserData, { recursive: true, force: true });
+  });
+
+  it('keeps working without a hotkey when another app holds it, and says so in the tray', async () => {
+    other = await launchOther();
+
+    await expect
+      .poll(trayLabels, { timeout: 5_000 })
+      .toContain(`Hotkey off: ${process.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+Shift+Space is in use by another app`);
+    expect(await other.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(2);
+  });
+
+  it('changes the hotkey from Settings, saves it, and drops the tray note', async () => {
+    await other.evaluate(() => {
+      const menu = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
+      menu.find((item) => item.label === 'Settings…')!.click!();
+    });
+    const settings = await vi.waitFor(
+      () => {
+        const page = other.windows().find((p) => p.url().endsWith('settings.html'));
+        if (!page) throw new Error('Settings window not open yet');
+        return page;
+      },
+      { timeout: 5_000 },
+    );
+    await expect.poll(() => settings.locator('#hotkey').textContent()).toBe('None');
+
+    // The first copy holds this one: refused, with the reason, and nothing saved.
+    await settings.locator('#hotkey').click();
+    await settings.keyboard.press('Control+Shift+Space');
+    await expect.poll(() => settings.locator('#hotkey-status').textContent()).toMatch(/Space is in use by another app$/);
+
+    await settings.locator('#hotkey').click();
+    await settings.keyboard.press('Control+Alt+Shift+F9');
+    await expect.poll(() => settings.locator('#hotkey-status').textContent()).toBe('Saved');
+    expect(await settings.locator('#hotkey kbd').allTextContents()).toEqual(
+      process.platform === 'darwin' ? ['Control', 'Option', 'Shift', 'F9'] : ['Ctrl', 'Alt', 'Shift', 'F9'],
+    );
+    expect((await trayLabels()).some((label) => label?.startsWith('Hotkey off'))).toBe(false);
+
+    // While recording, the chord is let go, so pressing it reaches the field, not the hotkey; Esc takes it back.
+    const holdsF9 = () => other.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+F9'));
+    await settings.locator('#hotkey').click();
+    await expect.poll(holdsF9).toBe(false);
+    await settings.keyboard.press('Escape');
+    await expect.poll(holdsF9).toBe(true);
+
+    // Only the Settings page may change the hotkey, and main refuses a chord the recorder would not make.
+    expect(await invokeAs(other, 'settings.html', 'settings:hotkey-status', undefined)).toMatchObject({ problem: null });
+    expect(await invokeAs(other, 'indicator.html', 'settings:choose-hotkey', 'Control+Alt+Shift+F8')).toBe('refused');
+    expect(await invokeAs(other, 'peek.html', 'settings:recording-hotkey', true)).toBe('refused');
+    expect(await invokeAs(other, 'settings.html', 'settings:choose-hotkey', 'K')).toBe('refused');
+    if (process.platform === 'win32') {
+      expect(await invokeAs(other, 'settings.html', 'settings:choose-hotkey', 'Control+Alt+K')).toBe('refused');
+    }
+    expect(await holdsF9()).toBe(true);
+
+    // Another app takes the chord while it is let go: cancelling says the hotkey is off, here and in the tray.
+    await settings.locator('#hotkey').click();
+    await expect.poll(holdsF9).toBe(false);
+    expect(await app.evaluate(({ globalShortcut }) => globalShortcut.register('Control+Alt+Shift+F9', () => {}))).toBe(true);
+    await settings.keyboard.press('Escape');
+    await expect.poll(() => settings.locator('#hotkey-status').textContent()).toMatch(/F9 is in use by another app$/);
+    expect(await settings.locator('#hotkey').textContent()).toBe('None');
+    expect((await trayLabels()).some((label) => label?.startsWith('Hotkey off'))).toBe(true);
+    await app.evaluate(({ globalShortcut }) => globalShortcut.unregister('Control+Alt+Shift+F9'));
+  });
+
+  it('holds the saved hotkey after a restart, having let it go on quit', async () => {
+    await other.close();
+    // Free once the other copy quit: the first copy can take it, then gives it back.
+    expect(await app.evaluate(({ globalShortcut }) => globalShortcut.register('Control+Alt+Shift+F9', () => {}))).toBe(true);
+    await app.evaluate(({ globalShortcut }) => globalShortcut.unregister('Control+Alt+Shift+F9'));
+
+    other = await launchOther();
+
+    await expect
+      .poll(() => other.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+F9')), { timeout: 5_000 })
+      .toBe(true);
+  });
+});
