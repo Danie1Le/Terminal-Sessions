@@ -52,7 +52,7 @@ function readSaved(file: string): Record<string, unknown> {
 }
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
-export function readSettings(file: string): Settings {
+export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
   const { edge, hookPort, launchAtLogin, hotkey } = readSaved(file);
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
@@ -62,16 +62,31 @@ export function readSettings(file: string): Settings {
         ? hookPort
         : DEFAULT_HOOK_PORT,
     launchAtLogin: launchAtLogin !== false,
-    hotkey: isHotkeyText(hotkey) ? hotkey : DEFAULT_HOTKEY,
+    hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
   };
 }
 
+/** Accelerator modifiers, and those that keep a hotkey from swallowing plain typing in every app. */
+const MODIFIERS = new Set(['Shift', 'AltGr', 'Control', 'Ctrl', 'Alt', 'Option', 'Super', 'Meta', 'Command', 'Cmd', 'CommandOrControl', 'CmdOrCtrl']);
+const TYPING_SAFE = ['Control', 'Ctrl', 'Alt', 'Option', 'Super', 'Meta', 'Command', 'Cmd', 'CommandOrControl', 'CmdOrCtrl'];
+const CONTROL = new Set(['Control', 'Ctrl', 'CommandOrControl', 'CmdOrCtrl']);
+
 /**
- * True for a string that could be a hotkey: not blank, not absurdly long. Only the shape is checked;
- * whether it is a chord the OS will give us is known when it is registered (hotkey.ts).
+ * True for a string that could be a hotkey: not absurdly long, modifiers then one key, with Ctrl,
+ * Alt or Cmd/Win among them, and on Windows not Ctrl+Alt alone (AltGr, which types characters on
+ * many layouts). The same rules as the Settings recorder (renderer/chord.ts), checked again here
+ * for the page's input and a hand-edited settings.json. Whether the OS gives us the chord is known
+ * when it is registered (hotkey.ts).
  */
-export function isHotkeyText(value: unknown): value is string {
-  return typeof value === 'string' && value.trim() !== '' && value.length <= MAX_HOTKEY_LENGTH;
+export function isHotkeyText(value: unknown, platform: NodeJS.Platform = process.platform): value is string {
+  if (typeof value !== 'string' || value.length > MAX_HOTKEY_LENGTH) return false;
+  const modifiers = value.split('+');
+  const key = modifiers.pop()!;
+  if (key.trim() === '' || MODIFIERS.has(key) || !modifiers.every((m) => MODIFIERS.has(m))) return false;
+  if (!modifiers.some((m) => TYPING_SAFE.includes(m))) return false;
+  if (platform === 'darwin') return true;
+  const held = new Set(modifiers.map((m) => (CONTROL.has(m) ? 'Control' : m)));
+  return !(held.size === 2 && held.has('Control') && held.has('Alt'));
 }
 
 /**

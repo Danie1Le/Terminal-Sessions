@@ -125,6 +125,24 @@ describe('reading settings', () => {
     expect(readSettings(file).hotkey).toBe(DEFAULT_HOTKEY);
   });
 
+  it.each(['"A"', '"Shift+K"', '"Control+Shift"', '"Control+"', '"Foo+K"', '"Control+Alt+K"', '"CommandOrControl+Alt+K"'])(
+    'uses the default hotkey on Windows when the saved one is %s, keeping the other settings',
+    (value) => {
+      writeFileSync(file, `{"edge": "left", "hotkey": ${value}}`);
+      expect(readSettings(file, 'win32')).toEqual({ ...defaults, edge: 'left' });
+    },
+  );
+
+  it.each(['Control+Alt+Shift+K', 'Alt+Super+F9', 'Control+num5'])('keeps a saved hotkey of %s on Windows', (hotkey) => {
+    writeFileSync(file, JSON.stringify({ hotkey }));
+    expect(readSettings(file, 'win32').hotkey).toBe(hotkey);
+  });
+
+  it('keeps Ctrl+Alt on macOS, where there is no AltGr', () => {
+    writeFileSync(file, JSON.stringify({ hotkey: 'Control+Alt+K' }));
+    expect(readSettings(file, 'darwin').hotkey).toBe('Control+Alt+K');
+  });
+
   it('falls back to the defaults when the path is not a readable file', () => {
     expect(readSettings(dir)).toEqual(defaults);
   });
