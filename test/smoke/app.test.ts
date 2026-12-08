@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
@@ -862,6 +862,8 @@ describe('Claude Code hooks consent (#7)', () => {
     const notes = await consent.locator('.notes').textContent();
     expect(notes).toMatch(/your prompt, each tool’s input and output, and the reply/);
     expect(notes).toMatch(/keeps only the Code session’s id/);
+    expect(notes).toMatch(/sealed with a key kept where only your account can/);
+    expect(notes).toMatch(/After a crash, until the app starts again, each hook may wait/);
     expect(notes).toMatch(/stay in your Claude Code settings while Terminal-Sessions isn’t running/);
     expect(existsSync(claudeFile)).toBe(false);
 
@@ -1031,5 +1033,45 @@ describe('Claude Code hooks consent (#7)', () => {
     expect(await new Promise((resolve) => forwarder.on('close', resolve))).toBe(0);
     const dots = (await windowOf('indicator.html')).locator('#indicator');
     await expect.poll(() => dots.getAttribute('data-status'), { timeout: 3_000 }).toBe('needs-approval');
+  });
+
+  /** Saves `claudeHooks` in the fresh copy's own settings, as an earlier answer would have. */
+  const saveChoice = (claudeHooks: boolean) =>
+    writeFileSync(join(freshData, 'settings.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')), claudeHooks }));
+  const legacyStop = { hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] };
+
+  it("with hooks off, a start takes an earlier version's http entries out, adds nothing, and Settings shows Off (#65)", async () => {
+    await fresh.close();
+    saveChoice(false);
+    const parsed = JSON.parse(before);
+    writeFileSync(claudeFile, JSON.stringify({ ...parsed, hooks: { Stop: [...parsed.hooks.Stop, legacyStop] } }, null, 2));
+
+    fresh = await launchFresh();
+
+    await expect.poll(() => JSON.parse(readFileSync(claudeFile, 'utf8'))).toEqual(parsed);
+    await openSettings(fresh);
+    const settings = await windowOf('settings.html');
+    await expect.poll(() => settings.locator('#hooks').getAttribute('aria-checked')).toBe('false');
+    expect(consentOpen()).toBe(false);
+  });
+
+  it("with hooks off, an earlier version's http entries that can't be taken out show in the tray and in Settings (#65)", async () => {
+    await fresh.close();
+    saveChoice(false);
+    const legacy = JSON.stringify({ hooks: { Stop: [legacyStop] } });
+    writeFileSync(claudeFile, legacy);
+    chmodSync(claudeFile, 0o444);
+    try {
+      fresh = await launchFresh();
+
+      const labels = () => fresh.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!.map((item) => item.label));
+      await expect.poll(labels).toContain('Code session hooks: couldn’t update your Claude Code settings (see Settings)');
+      await openSettings(fresh);
+      const settings = await windowOf('settings.html');
+      await expect.poll(() => settings.locator('#hooks-status').textContent()).toMatch(/earlier version's hooks.*read-only/);
+      expect(readFileSync(claudeFile, 'utf8')).toBe(legacy);
+    } finally {
+      chmodSync(claudeFile, 0o644);
+    }
   });
 });

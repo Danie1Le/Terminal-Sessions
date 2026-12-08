@@ -196,6 +196,8 @@ else app.whenReady().then(() => {
     forwarder: forwarderCommand(process.execPath, process.defaultApp ? __filename : null, channelFolder),
     saved: settings.claudeHooks,
     save: (changes) => writeSettings(settingsFile, changes),
+    // Settings shows the reason; the tray makes sure it's seen without opening Settings.
+    onStartupProblem: (problem) => tray?.setNote('hookSettings', problem && 'Code session hooks: couldn’t update your Claude Code settings (see Settings)'),
   });
   // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
   // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
@@ -227,11 +229,10 @@ else app.whenReady().then(() => {
     answer();
     return status;
   });
+  // Whatever the choice: with it off or unasked, an earlier version's http hooks still go (#65).
+  const { problem: startupProblem } = hookChoice.refresh();
+  if (startupProblem) console.warn(startupProblem);
   if (settings.claudeHooks === null) consentWindow.open();
-  else {
-    const { problem } = hookChoice.refresh();
-    if (problem) console.warn(problem);
-  }
 
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());
