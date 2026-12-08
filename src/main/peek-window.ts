@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { BrowserWindow, nativeTheme, screen, systemPreferences, type Rectangle } from 'electron';
+import { BrowserWindow, app, nativeTheme, screen, systemPreferences, type Rectangle } from 'electron';
 import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import { IPC } from '../shared/ipc';
 import { createClaudeView } from './claude-view';
@@ -24,10 +24,11 @@ const VIEW_RADIUS = 4;
  */
 const OPACITY = { idle: 0.88, active: 1 } as const;
 /**
- * Slide-out from the Indicator. The main process can't read tokens.css, so the duration mirrors
- * `--ts-duration-base` and the ease-out approximates `--ts-ease`. Reduced motion fades only.
+ * Slide-out from the Indicator. The main process can't read tokens.css, so the distance mirrors
+ * `--ts-slide`, the duration `--ts-duration-base`, and the ease-out approximates `--ts-ease`.
+ * Reduced motion fades only.
  */
-const SLIDE_PX = 12;
+const SLIDE_PX = 6;
 const SLIDE_MS = 200;
 const FRAME_MS = 16;
 
@@ -76,6 +77,15 @@ export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
   claude.setBorderRadius(VIEW_RADIUS);
   win.contentView.addChildView(claude);
 
+  // Alt+F4 (Windows) or Cmd+W (macOS) would destroy the Peek and its claude.ai view for good, so a
+  // close outside quitting hides it the way Esc does, through the state machine.
+  let quitting = false;
+  app.on('before-quit', () => (quitting = true));
+  win.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    dispatch({ type: 'escPressed' });
+  });
   win.on('focus', () => dispatch({ type: 'peekFocused' }));
   win.on('blur', () => dispatch({ type: 'peekBlurred' }));
   // Esc still reaches claude.ai too, so its own menus and dialogs keep closing with it.
@@ -100,6 +110,7 @@ export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
     const travel = systemPreferences.getAnimationSettings().prefersReducedMotion ? 0 : SLIDE_PX;
     const start = performance.now();
     const step = () => {
+      if (win.isDestroyed()) return stopSlide();
       const t = Math.min(1, (performance.now() - start) / SLIDE_MS);
       const eased = 1 - (1 - t) ** 3;
       win.setPosition(Math.round(bounds.x - travel * (1 - eased)), bounds.y);
@@ -113,6 +124,7 @@ export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
 
   /** Shows, hides and fades the Peek as the view says. */
   function render(view: OverlayView) {
+    if (win.isDestroyed()) return; // While the app quits, the pointer poll may still render.
     // Reduce transparency (Windows and macOS accessibility setting) keeps it fully opaque.
     opacity = nativeTheme.prefersReducedTransparency ? OPACITY.active : OPACITY[view.peekOpacity];
     const open = view.peek !== 'closed';

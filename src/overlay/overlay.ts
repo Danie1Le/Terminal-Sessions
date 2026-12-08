@@ -67,8 +67,9 @@ export function createOverlay(clock: Clock): Overlay {
   let pointerInPeek = false;
   let peekOpen = false;
   let peekFocused = false;
-  // Outlives a closed Peek: hiding the Peek keeps claude.ai's text box, and with it the draft.
-  let hasDraft = false;
+  // Whether an unsent draft holds the Peek open. Outlives a closed Peek (hiding it keeps claude.ai's
+  // text box, and the draft), but Esc releases it until the draft next changes (#4: "until send or Esc").
+  let draftHolds = false;
   let openAt: number | null = null;
   let closeAt: number | null = null;
 
@@ -78,7 +79,7 @@ export function createOverlay(clock: Clock): Overlay {
    */
   function holdOrRelease() {
     if (!peekOpen) return; // A closed Peek has nothing to hold.
-    const held = pointerOnIndicator || pointerInPeek || hasDraft;
+    const held = pointerOnIndicator || pointerInPeek || draftHolds;
     if (held) closeAt = null;
     else closeAt ??= clock.now() + PEEK_CLOSE_GRACE_MS;
   }
@@ -126,11 +127,13 @@ export function createOverlay(clock: Clock): Overlay {
           peekFocused = peekOpen && event.type === 'peekFocused';
           break;
         case 'draftChanged':
-          hasDraft = !event.empty;
+          draftHolds = !event.empty;
           holdOrRelease();
           break;
         case 'escPressed':
-          if (peekOpen) closePeek();
+          if (!peekOpen) break;
+          draftHolds = false;
+          closePeek();
           break;
         case 'tick':
           if (hideAt !== null && now >= hideAt) hideAt = null;
