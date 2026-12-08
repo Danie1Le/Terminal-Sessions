@@ -49,8 +49,8 @@ const PEEK_MARGIN = 16;
 function peekSize(workArea: Rect): { width: number; height: number } {
   const wanted = Math.min(PEEK_MAX_WIDTH, Math.max(PEEK_MIN_WIDTH, Math.round(workArea.width * PEEK_WIDTH_SHARE)));
   return {
-    width: Math.max(0, Math.min(wanted, workArea.width - INDICATOR_HIT_AREA_WIDTH)),
-    height: Math.max(0, workArea.height - 2 * PEEK_MARGIN),
+    width: Math.min(wanted, workArea.width - INDICATOR_HIT_AREA_WIDTH),
+    height: workArea.height - 2 * PEEK_MARGIN,
   };
 }
 
