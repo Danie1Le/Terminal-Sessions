@@ -428,6 +428,73 @@ describe('Peek Esc', () => {
   });
 });
 
+describe('Moving to the other edge (#18)', () => {
+  it('closes the open Peek at once, even with an unsent draft and the pointer inside', () => {
+    const { overlay } = openPeek();
+    overlay.dispatch({ type: 'peekEntered' });
+    overlay.dispatch({ type: 'peekFocused' });
+    overlay.dispatch({ type: 'draftChanged', empty: false });
+
+    overlay.dispatch({ type: 'edgeChanged' });
+
+    expect(overlay.view()).toMatchObject({ peek: 'closed', peekOpacity: 'idle' });
+  });
+
+  it('keeps the unsent draft holding the Peek when it next opens: moving is not Esc', () => {
+    const { clock, overlay } = openPeek();
+    overlay.dispatch({ type: 'draftChanged', empty: false });
+    overlay.dispatch({ type: 'edgeChanged' });
+    overlay.dispatch({ type: 'indicatorLeft' });
+    overlay.dispatch({ type: 'hotZoneLeft' });
+
+    overlay.dispatch({ type: 'hotZoneEntered' });
+    overlay.dispatch({ type: 'indicatorEntered' });
+    clock.advance(PEEK_OPEN_DELAY_MS);
+    overlay.dispatch({ type: 'tick' });
+    overlay.dispatch({ type: 'indicatorLeft' });
+    settle(clock, overlay);
+
+    expect(overlay.view().peek).toBe('open-unfocused');
+  });
+
+  it('shows the hidden Indicator at its new edge, then hides it on the usual schedule', () => {
+    const { clock, overlay } = hiddenOverlay();
+
+    overlay.dispatch({ type: 'edgeChanged' });
+    expect(overlay.view().indicator).toBe('visible');
+    expect(overlay.nextWakeAt()).toBe(clock.now() + AUTO_HIDE_MS);
+
+    clock.advance(AUTO_HIDE_MS - 1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().indicator).toBe('visible');
+
+    clock.advance(1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().indicator).toBe('hidden');
+  });
+
+  it('cancels a hover that was about to open the Peek: the dots moved out from under the pointer', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch({ type: 'indicatorEntered' });
+
+    overlay.dispatch({ type: 'edgeChanged' });
+    clock.advance(PEEK_OPEN_DELAY_MS);
+    overlay.dispatch({ type: 'tick' });
+
+    expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('keeps the Indicator up while the pointer is in the hot zone', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch({ type: 'hotZoneEntered' });
+
+    overlay.dispatch({ type: 'edgeChanged' });
+    settle(clock, overlay);
+
+    expect(overlay.view().indicator).toBe('visible');
+  });
+});
+
 describe('Peek focus', () => {
   it('takes keyboard focus only when the user clicks into it', () => {
     const { overlay } = openPeek();

@@ -6,9 +6,9 @@ import { IPC, type PageRect } from '../shared/ipc';
 import { createIndicatorWindow } from './indicator-window';
 import { onRectFrom } from './ipc-input';
 import { createPeekWindow } from './peek-window';
-import { placement } from './placement';
+import { placement, type Edge } from './placement';
 import { pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
-import { readSettings } from './settings';
+import { readSettings, writeSettings } from './settings';
 import { createTray } from './tray';
 
 /**
@@ -25,10 +25,10 @@ app.whenReady().then(() => {
   app.dock?.hide();
   const settingsFile = path.join(app.getPath('userData'), 'settings.json');
   const { edge } = readSettings(settingsFile);
-  tray = createTray();
+  tray = createTray(edge, moveToEdge);
 
   /** Where the windows are and the pointer is hit-tested: one placement, so they never disagree. */
-  const layout = placement(edge, screen.getPrimaryDisplay().workArea);
+  let layout = placement(edge, screen.getPrimaryDisplay().workArea);
   const indicator = createIndicatorWindow(layout);
   // Monotonic, so a system clock change can't stretch or skip the auto-hide.
   const clock = performance;
@@ -60,6 +60,18 @@ app.whenReady().then(() => {
     const wakeAt = overlay.nextWakeAt();
     if (wakeAt === null) return;
     wakeTimer = setTimeout(() => dispatch({ type: 'tick' }), wakeAt - clock.now());
+  }
+
+  /** Moves the overlay to the edge chosen in the tray, at once, and remembers it (#18). */
+  function moveToEdge(edge: Edge) {
+    if (edge === layout.edge) return;
+    writeSettings(settingsFile, { edge });
+    // Closes the Peek before it moves, so it never jumps across the screen while open.
+    dispatch({ type: 'edgeChanged' });
+    layout = placement(edge, screen.getPrimaryDisplay().workArea);
+    indicatorRect = null; // Stale until the page reports where the dots now are.
+    indicator.place(layout);
+    peek.place(layout);
   }
 
   // Messages sent before the page loads are dropped: once it has, tell it its edge, then draw, so

@@ -34,10 +34,10 @@ const FRAME_MS = 16;
  * toward the screen centre, showing claude.ai. It starts hidden; `render` shows it without taking
  * keyboard focus, so hovering never steals typing from the active app. What happens in it (focus,
  * draft, Esc) is reported to `dispatch` as Overlay events; main.ts hit-tests the pointer against
- * the same placement (#18).
+ * the same placement. `place` moves it to another edge while it is closed (#18).
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
-  const current = initial;
+  let current = initial;
   const { width, height } = initial.peek;
 
   const win = new BrowserWindow({
@@ -135,5 +135,11 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     }
   }
 
-  return { render };
+  /** Moves the Peek to `placement`'s edge. Close it first (main.ts does): an open one would jump. */
+  function place(placement: Placement) {
+    current = placement;
+    if (!win.isDestroyed()) win.setBounds(placement.peek);
+  }
+
+  return { render, place };
 }
