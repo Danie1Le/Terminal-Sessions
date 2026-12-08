@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveOverlay, type EdgeMoveSteps } from './edge-move';
+import { moveOverlay, replaceOverlay, type EdgeMoveSteps } from './edge-move';
 import type { Edge } from './placement';
 
 /** Steps that record what they were asked to do, in order. */
@@ -34,5 +34,15 @@ describe('moving the overlay to another edge', () => {
     moveOverlay(edge, edge, steps);
 
     expect(done).toEqual([]);
+  });
+});
+
+describe('re-placing the overlay on the same edge (display change)', () => {
+  it('moves the Indicator, closes the Peek, then moves the Peek, without saving', () => {
+    const { steps, done } = recordingSteps();
+
+    replaceOverlay('left', steps);
+
+    expect(done).toEqual(['placeIndicator left', 'announce', 'placePeek left']);
   });
 });

@@ -3,7 +3,8 @@ import { performance } from 'node:perf_hooks';
 import { app, screen } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { IPC, type PageRect } from '../shared/ipc';
-import { moveOverlay } from './edge-move';
+import { watchDisplays } from './display-events';
+import { moveOverlay, replaceOverlay } from './edge-move';
 import { startHookServer, type HookServer } from './hook-server';
 import { createIndicatorWindow } from './indicator-window';
 import { onRectFrom } from './ipc-input';
@@ -77,33 +78,28 @@ else app.whenReady().then(() => {
     wakeTimer = setTimeout(() => dispatch({ type: 'tick' }), wakeAt - clock.now());
   }
 
+  /** The steps of re-placing the overlay on an edge of the primary display, shared by both callers. */
+  const replaceSteps = {
+    placeIndicator: (edge: Edge) => {
+      layout = placement(edge, screen.getPrimaryDisplay().workArea);
+      indicatorRect = null; // Stale until the page reports where the dots now are.
+      indicator.place(layout);
+    },
+    announce: () => dispatch({ type: 'edgeChanged' }),
+    placePeek: () => peek.place(layout),
+  };
+
   /** Moves the overlay to the edge chosen in the tray, at once, and remembers it (#18). */
   function moveToEdge(edge: Edge) {
-    moveOverlay(layout.edge, edge, {
-      save: (edge) => writeSettings(settingsFile, { edge }),
-      placeIndicator: (edge) => {
-        layout = placement(edge, screen.getPrimaryDisplay().workArea);
-        indicatorRect = null; // Stale until the page reports where the dots now are.
-        indicator.place(layout);
-      },
-      announce: () => dispatch({ type: 'edgeChanged' }),
-      placePeek: () => peek.place(layout),
-    });
+    moveOverlay(layout.edge, edge, { ...replaceSteps, save: (edge) => writeSettings(settingsFile, { edge }) });
   }
 
-  /**
-   * Keeps the overlay on the primary display's chosen edge when displays change (#10): docking, a
-   * resolution or scaling change, a moved taskbar or a new primary display.
-   */
-  function followDisplays() {
-    if (quitting) return;
-    layout = placement(layout.edge, screen.getPrimaryDisplay().workArea);
-    indicator.place(layout);
-    peek.place(layout);
-  }
-  screen.on('display-added', followDisplays);
-  screen.on('display-removed', followDisplays);
-  screen.on('display-metrics-changed', followDisplays);
+  // Keeps the overlay on the primary display's chosen edge when displays change (#10): docking, a
+  // resolution or scaling change, a moved taskbar or a new primary display. An open Peek closes
+  // first, as on an edge move.
+  watchDisplays(screen, () => {
+    if (!quitting) replaceOverlay(layout.edge, replaceSteps);
+  });
 
   // Messages sent before the page loads are dropped: once it has, tell it its edge, then draw, so
   // it knows which side to draw against before it first shows the Indicator.
