@@ -88,15 +88,6 @@ export function removeHooks(text: string | null): SettingsChange {
 }
 
 /**
- * Whether the settings `text` (null: no file) holds any of our hooks, at any port: exactly what
- * removeHooks would take out. Null when it can't be read as settings.
- */
-export function hasHooks(text: string | null): boolean | null {
-  const result = removeHooks(text);
-  return result.kind === 'unreadable' ? null : result.kind === 'changed';
-}
-
-/**
  * Moves our hooks, where the settings `text` has them, to `port` (#7: a changed `hookPort`, at
  * start): only their URL changes, in place. Entries the user took out by hand stay out (only the
  * consent screen and Settings add them), and the ones left keep the user's tweaks.

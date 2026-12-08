@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -182,11 +182,34 @@ describe('createHookChoice', () => {
     expect(choice(false).hooks.status().on).toBe(true);
   });
 
-  it('shows the saved choice when the file cannot be read', () => {
+  it('says why when the file cannot be parsed, with the saved choice on the switch', () => {
     writeFileSync(file, '{ // mine\n}');
 
-    expect(choice(true).hooks.status().on).toBe(true);
-    expect(choice(null).hooks.status().on).toBeNull();
+    expect(choice(true).hooks.status()).toMatchObject({ on: true, problem: expect.stringMatching(/Couldn't read .*not plain JSON/) });
+    expect(choice(null).hooks.status()).toMatchObject({ on: null, problem: expect.stringMatching(/not plain JSON/) });
+  });
+
+  it('says why when the file cannot be read at all', () => {
+    mkdirSync(file); // A folder where the file should be: reading it fails.
+
+    expect(choice(false).hooks.status()).toMatchObject({ on: false, problem: expect.stringMatching(/^Couldn't read /) });
+  });
+
+  it('drops a failed start-up move once the file, fixed by hand, holds ours at the current port, writing nothing', () => {
+    choice(null, 47615).hooks.turn(true);
+    const atOldPort = readFileSync(file, 'utf8');
+    writeFileSync(file, `// mine\n${atOldPort}`);
+    const { hooks } = choice(true, 50000);
+    expect(hooks.refresh().problem).toMatch(/not plain JSON/);
+
+    writeFileSync(file, atOldPort); // Comment gone, but still at the old port.
+    expect(hooks.status().problem).toMatch(/not plain JSON/);
+    expect(readFileSync(file, 'utf8')).toBe(atOldPort);
+
+    const atNewPort = atOldPort.replaceAll(':47615/', ':50000/');
+    writeFileSync(file, atNewPort);
+    expect(hooks.status()).toMatchObject({ on: true, problem: null });
+    expect(readFileSync(file, 'utf8')).toBe(atNewPort);
   });
 
   it('keeps showing why a start-up move failed, until a change goes through', () => {

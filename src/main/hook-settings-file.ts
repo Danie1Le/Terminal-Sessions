@@ -21,7 +21,7 @@ export function readSettingsFile(file: string): { ok: true; target: string; text
     const target = realpathSync(file); // A symlinked settings.json (dotfiles) stays a link to the changed file.
     return { ok: true, target, text: readFileSync(target, 'utf8') };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return refused(file, error);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { ok: false, problem: `Couldn't read ${file}: ${(error as Error).message}` };
     return { ok: true, target: file, text: null };
   }
 }

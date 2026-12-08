@@ -1,5 +1,5 @@
 import type { HooksStatus } from '../shared/ipc';
-import { addHooks, hasHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
+import { addHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
 import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
 import { clearSetting, type Settings } from './settings';
 
@@ -27,13 +27,31 @@ const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it ap
  */
 export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   let on = saved;
-  /** Why the start-up move failed, shown until a change goes through. */
+  /** Why the start-up move failed, shown until a change goes through or the file is fixed by hand. */
   let standing: string | null = null;
   const entries = hookEntries(port);
-  /** `on` is whether our entries are in the file; the saved choice when the file can't be read. */
-  function status(problem: string | null): HooksStatus {
+
+  /**
+   * What the file holds now, read without writing: whether any of our entries are there (exactly
+   * what removeHooks would take out), or why it can't be read. Ours already at the current port
+   * mean a failed start-up move no longer matters.
+   */
+  function inFile(): { on: boolean | null; problem: string | null } {
     const read = readSettingsFile(file);
-    return { on: (read.ok ? hasHooks(read.text) : null) ?? on, file, entries, problem };
+    if (!read.ok) return { on: null, problem: read.problem };
+    const ours = removeHooks(read.text);
+    if (ours.kind === 'unreadable') return { on: null, problem: `Couldn't read ${file}: ${ours.reason}.` };
+    if (ours.kind === 'changed' && moveHooks(read.text, port).kind === 'unchanged') standing = null;
+    return { on: ours.kind === 'changed', problem: null };
+  }
+
+  /**
+   * `on` is whether our entries are in the file (the saved choice if it can't be read); `problem`
+   * is the one given, else a failed start-up move, else why the file can't be read.
+   */
+  function status(problem: string | null = null): HooksStatus {
+    const seen = inFile();
+    return { on: seen.on ?? on, file, entries, problem: problem ?? standing ?? seen.problem };
   }
 
   /** Notes the choice and saves it; the status says so if it couldn't be saved. */
@@ -51,7 +69,7 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   }
 
   return {
-    status: () => status(standing),
+    status: () => status(),
     turn,
     /**
      * No on the consent screen, or closing it unanswered: takes out any of our entries first (a yes
@@ -64,7 +82,7 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
       if (on !== true) return status(null);
       const result = changeSettingsFile(file, (text) => moveHooks(text, port));
       standing = result.ok ? null : result.problem;
-      return status(standing);
+      return status();
     },
   };
 }
