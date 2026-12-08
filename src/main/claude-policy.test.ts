@@ -26,6 +26,9 @@ describe('claude.ai navigation policy', () => {
     'https://notclaude.ai/',
     'https://anthropic.com.example.net/',
     'http://claude.ai/',
+    // The origin is exact: no other port, no credentials in the address.
+    'https://claude.ai:8443/',
+    'https://user:pass@claude.ai/',
     // Only Google's sign-in host, exactly: no other google.com host and no lookalikes.
     'https://google.com/',
     'https://www.google.com/search?q=claude',
@@ -101,6 +104,17 @@ describe('Pages the Peek opens on and remembers (#8)', () => {
     // Query and fragment are dropped: a sign-in link can carry a token there.
     ['https://claude.ai/chat/abc?token=secret#x', 'https://claude.ai/chat/abc'],
     ['https://CLAUDE.ai/code', 'https://claude.ai/code'],
+    // The Projects list is a page to come back to like its siblings; one trailing slash is dropped.
+    ['https://claude.ai/projects', 'https://claude.ai/projects'],
+    ['https://claude.ai/projects/', 'https://claude.ai/projects'],
+    ['https://claude.ai/code/', 'https://claude.ai/code'],
+    ['https://claude.ai/recents/', 'https://claude.ai/recents'],
+    ['https://claude.ai/chat/abc/', 'https://claude.ai/chat/abc'],
+    // The limits themselves: 128 for a Chat or project id, 8 + 120 for a Code session id.
+    [`https://claude.ai/chat/${'a'.repeat(128)}`, `https://claude.ai/chat/${'a'.repeat(128)}`],
+    [`https://claude.ai/project/${'a'.repeat(128)}`, `https://claude.ai/project/${'a'.repeat(128)}`],
+    [`https://claude.ai/code/session_${'a'.repeat(120)}`, `https://claude.ai/code/session_${'a'.repeat(120)}`],
+    ['https://claude.ai/chat/a', 'https://claude.ai/chat/a'],
   ])('keeps %s as %s', (url, page) => {
     expect(claudePage(url)).toBe(page);
   });
@@ -118,6 +132,13 @@ describe('Pages the Peek opens on and remembers (#8)', () => {
     'https://claude.ai/magic-link',
     'https://claude.ai/settings/billing',
     'https://claude.ai/chat/',
+    'https://claude.ai/chat//',
+    'https://claude.ai//',
+    'https://claude.ai/code//',
+    'https://claude.ai/projects/x',
+    'https://claude.ai/code/abc',
+    `https://claude.ai/code/session_${'a'.repeat(121)}`,
+    `https://claude.ai/project/${'a'.repeat(129)}`,
     'https://claude.ai/chat/a/b',
     'https://claude.ai/chat/..%2Fsettings',
     `https://claude.ai/chat/${'a'.repeat(129)}`,
