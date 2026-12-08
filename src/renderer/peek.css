@@ -1,0 +1,19 @@
+@import './tokens.css';
+
+/* The Peek frame: a dark tint with a hairline ring over the OS blur (Windows acrylic / macOS
+   vibrancy). claude.ai is inset on top of it, so only the rim of the frame shows. No corner radius
+   here: the OS rounds the window itself, and a second curve would leave untinted corners. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+.frame {
+  position: absolute;
+  inset: 0;
+  background: var(--ts-frame-tint);
+  box-shadow: inset 0 0 0 1px var(--ts-ring);
+}
