@@ -1,6 +1,6 @@
 import type { HooksStatus } from '../shared/ipc';
 import { addHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
-import { changeSettingsFile } from './hook-settings-file';
+import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
 import { clearSetting, type Settings } from './settings';
 
 /** What the hook choice works on: the Claude Code settings file, the hook port, and the app's saved choice. */
@@ -22,11 +22,37 @@ const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it ap
  * The user's yes or no to Terminal-Sessions' Claude Code hooks (#7), shared by the first-run consent
  * screen and Settings. The choice is saved only once the Claude Code settings file agrees with it,
  * so a file that can't be changed leaves the choice where it was, with the reason in `problem`.
+ * Its status shows what the file holds, read afresh each time, so Settings is right after entries
+ * were taken out by hand or by `--remove-hooks` (#47 review).
  */
 export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   let on = saved;
+  /** Why the start-up move failed, shown until a change goes through or the file is fixed by hand. */
+  let standing: string | null = null;
   const entries = hookEntries(port);
-  const status = (problem: string | null): HooksStatus => ({ on, file, entries, problem });
+
+  /**
+   * What the file holds now, read without writing: whether any of our entries are there (exactly
+   * what removeHooks would take out), or why it can't be read. Ours already at the current port
+   * mean a failed start-up move no longer matters.
+   */
+  function inFile(): { on: boolean | null; problem: string | null } {
+    const read = readSettingsFile(file);
+    if (!read.ok) return { on: null, problem: read.problem };
+    const ours = removeHooks(read.text);
+    if (ours.kind === 'unreadable') return { on: null, problem: `Couldn't read ${file}: ${ours.reason}.` };
+    if (ours.kind === 'changed' && moveHooks(read.text, port).kind === 'unchanged') standing = null;
+    return { on: ours.kind === 'changed', problem: null };
+  }
+
+  /**
+   * `on` is whether our entries are in the file (the saved choice if it can't be read); `problem`
+   * is the one given, else a failed start-up move, else why the file can't be read.
+   */
+  function status(problem: string | null = null): HooksStatus {
+    const seen = inFile();
+    return { on: seen.on ?? on, file, entries, problem: problem ?? standing ?? seen.problem };
+  }
 
   /** Notes the choice and saves it; the status says so if it couldn't be saved. */
   function record(next: boolean): HooksStatus {
@@ -37,11 +63,13 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   /** Adds (true) or removes (false) exactly our entries, then saves the choice. */
   function turn(next: boolean): HooksStatus {
     const result = changeSettingsFile(file, next ? (text) => addHooks(text, port) : removeHooks);
-    return result.ok ? record(next) : status(result.problem);
+    if (!result.ok) return status(result.problem);
+    standing = null;
+    return record(next);
   }
 
   return {
-    status: () => status(null),
+    status: () => status(),
     turn,
     /**
      * No on the consent screen, or closing it unanswered: takes out any of our entries first (a yes
@@ -53,7 +81,8 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
     refresh(): HooksStatus {
       if (on !== true) return status(null);
       const result = changeSettingsFile(file, (text) => moveHooks(text, port));
-      return status(result.ok ? null : result.problem);
+      standing = result.ok ? null : result.problem;
+      return status();
     },
   };
 }

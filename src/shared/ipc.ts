@@ -28,10 +28,12 @@ export const IPC = {
   chooseHotkey: 'settings:choose-hotkey',
   /** Settings page -> main (invoke): `true` when the field starts recording a chord, `false` when it gives up. */
   recordingHotkey: 'settings:recording-hotkey',
-  /** Consent page -> main (invoke): the HooksStatus to show (#7). */
+  /** Consent or Settings page -> main (invoke): the HooksStatus to show (#7). */
   hooksStatus: 'hooks:status',
   /** Consent page -> main (invoke): `true` adds the hooks, `false` declines; answers a HooksStatus. */
   answerHooks: 'hooks:answer',
+  /** Settings page -> main (invoke): `true` adds the hooks, `false` removes them; answers a HooksStatus. */
+  setHooks: 'hooks:set',
 } as const;
 
 /** The global hotkey as the Settings window shows it (#5). */
@@ -47,7 +49,10 @@ export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'htt
 
 /** Terminal-Sessions' hooks in the user's Claude Code settings, as the consent screen and Settings show them (#7). */
 export interface HooksStatus {
-  /** Whether the user said yes; null until the consent screen is answered. */
+  /**
+   * Whether our entries are in the Claude Code settings file, read when asked. If the file can't
+   * be read, the saved choice instead (null until the consent screen is answered).
+   */
   on: boolean | null;
   /** The Claude Code settings file the hooks go in. */
   file: string;
@@ -70,6 +75,10 @@ export interface ConsentApi {
 
 /** What the Settings window's preload exposes to its page as `window.settings`. */
 export interface SettingsApi {
+  /** Whether Terminal-Sessions' hooks are in the Claude Code settings file now, and any problem to show. */
+  hooksStatus(): Promise<HooksStatus>;
+  /** Adds (true) or removes (false) exactly Terminal-Sessions' hooks. */
+  setHooks(on: boolean): Promise<HooksStatus>;
   hotkeyStatus(): Promise<HotkeyStatus>;
   /** Tries `accelerator` (Electron accelerator syntax) as the hotkey; it is saved only if it works. */
   chooseHotkey(accelerator: string): Promise<HotkeyStatus>;

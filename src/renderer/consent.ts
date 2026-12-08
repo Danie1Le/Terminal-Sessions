@@ -1,5 +1,6 @@
 import type { ConsentApi, HooksStatus } from '../shared/ipc';
 import { hookRows } from './hook-rows';
+import { drawStatus } from './status-line';
 
 declare global {
   interface Window {
@@ -35,8 +36,7 @@ function draw(next: HooksStatus) {
       return item;
     }),
   );
-  status.dataset.tone = next.problem ? 'problem' : 'quiet';
-  status.textContent = next.problem ?? '';
+  drawStatus(status, next.problem);
   // Answerable only now that the entries are drawn; focus starts on the first choice.
   buttons.forEach((button) => (button.disabled = false));
   if (!drawn) buttons[0].focus();

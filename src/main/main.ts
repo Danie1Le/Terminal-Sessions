@@ -53,7 +53,7 @@ else app.whenReady().then(() => {
   syncLoginItem(settings.launchAtLogin, app);
   // Closing Settings mid-recording gives the hotkey back its chord.
   const settingsWindow = createLocalWindow(
-    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 400, height: 240 },
+    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 400 },
     () => endRecording(),
   );
   tray = createTray(settings, {
@@ -167,9 +167,9 @@ else app.whenReady().then(() => {
     hotkey.pause();
     return hotkeyStatus;
   });
-  // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added.
-  // While on, each start moves them to the current hook port. The file is the user's global Claude
-  // Code settings (CLAUDE_CONFIG_DIR, as Claude Code reads it).
+  // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added;
+  // changed from Settings after. While on, each start moves them to the current hook port. The file
+  // is the user's global Claude Code settings (CLAUDE_CONFIG_DIR, as Claude Code reads it).
   const hookChoice = createHookChoice({
     file: claudeSettingsFile(process.env, homedir()),
     port: settings.hookPort,
@@ -179,6 +179,8 @@ else app.whenReady().then(() => {
   // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
   // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
   // Quitting (tray Quit, logoff) is no answer: nothing is written and the next start asks again.
+  // Using the Settings switch while it is open answers it, even if that change fails, so closing
+  // it after can never undo what the user just did there.
   let answered = false;
   const consentWindow = createLocalWindow(
     { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
@@ -188,11 +190,20 @@ else app.whenReady().then(() => {
       if (problem) console.warn(problem);
     },
   );
-  handleFrom(IPC.hooksStatus, consentWindow.isPage, isUndefined, hookChoice.status);
+  const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
+  handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);
+  const answer = () => {
+    answered = true;
+    consentWindow.close();
+  };
   handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
     const status = yes ? hookChoice.turn(true) : hookChoice.decline();
-    answered = status.problem === null;
-    if (answered) consentWindow.close();
+    if (status.problem === null) answer();
+    return status;
+  });
+  handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, (on) => {
+    const status = hookChoice.turn(on);
+    answer();
     return status;
   });
   if (settings.claudeHooks === null) consentWindow.open();

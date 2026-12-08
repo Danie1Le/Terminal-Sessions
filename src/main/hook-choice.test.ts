@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +42,7 @@ describe('createHookChoice', () => {
 
     const status = hooks.status();
 
-    expect(status).toMatchObject({ on: null, file, problem: null });
+    expect(status).toMatchObject({ on: false, file, problem: null });
     expect(status.entries.Notification).toEqual([
       { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] },
     ]);
@@ -154,9 +154,77 @@ describe('createHookChoice', () => {
   it('on start, does not add back hooks the user took out by hand', () => {
     writeFileSync(file, '{"model":"opus"}');
 
-    expect(choice(true).hooks.refresh()).toMatchObject({ on: true, problem: null });
+    expect(choice(true).hooks.refresh()).toMatchObject({ on: false, problem: null });
 
     expect(readFileSync(file, 'utf8')).toBe('{"model":"opus"}');
+  });
+
+  it('shows off when the choice is on but our entries were taken out by hand (or by --remove-hooks)', () => {
+    writeFileSync(file, '{"model":"opus"}');
+
+    expect(choice(true).hooks.status()).toMatchObject({ on: false, problem: null });
+  });
+
+  it('then one yes adds them back and saves it', () => {
+    writeFileSync(file, '{"model":"opus"}');
+    const { hooks, save } = choice(true);
+
+    expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
+
+    expect(ourUrls()).toHaveLength(6);
+    expect(save).toHaveBeenCalledWith({ claudeHooks: true });
+  });
+
+  it('shows on when our entries are in the file, whatever the saved choice', () => {
+    writeFileSync(file, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] }] } }));
+
+    expect(choice(null).hooks.status().on).toBe(true);
+    expect(choice(false).hooks.status().on).toBe(true);
+  });
+
+  it('says why when the file cannot be parsed, with the saved choice on the switch', () => {
+    writeFileSync(file, '{ // mine\n}');
+
+    expect(choice(true).hooks.status()).toMatchObject({ on: true, problem: expect.stringMatching(/Couldn't read .*not plain JSON/) });
+    expect(choice(null).hooks.status()).toMatchObject({ on: null, problem: expect.stringMatching(/not plain JSON/) });
+  });
+
+  it('says why when the file cannot be read at all', () => {
+    mkdirSync(file); // A folder where the file should be: reading it fails.
+
+    expect(choice(false).hooks.status()).toMatchObject({ on: false, problem: expect.stringMatching(/^Couldn't read /) });
+  });
+
+  it('drops a failed start-up move once the file, fixed by hand, holds ours at the current port, writing nothing', () => {
+    choice(null, 47615).hooks.turn(true);
+    const atOldPort = readFileSync(file, 'utf8');
+    writeFileSync(file, `// mine\n${atOldPort}`);
+    const { hooks } = choice(true, 50000);
+    expect(hooks.refresh().problem).toMatch(/not plain JSON/);
+
+    writeFileSync(file, atOldPort); // Comment gone, but still at the old port.
+    expect(hooks.status().problem).toMatch(/not plain JSON/);
+    expect(readFileSync(file, 'utf8')).toBe(atOldPort);
+
+    const atNewPort = atOldPort.replaceAll(':47615/', ':50000/');
+    writeFileSync(file, atNewPort);
+    expect(hooks.status()).toMatchObject({ on: true, problem: null });
+    expect(readFileSync(file, 'utf8')).toBe(atNewPort);
+  });
+
+  it('keeps showing why a start-up move failed, until a change goes through', () => {
+    choice(null, 47615).hooks.turn(true);
+    const withComment = `// mine\n${readFileSync(file, 'utf8')}`;
+    writeFileSync(file, withComment);
+    const { hooks } = choice(true, 50000);
+
+    expect(hooks.refresh().problem).toMatch(/not plain JSON/);
+
+    expect(hooks.status().problem).toMatch(/not plain JSON/);
+    expect(readFileSync(file, 'utf8')).toBe(withComment);
+    writeFileSync(file, withComment.replace('// mine\n', ''));
+    expect(hooks.turn(true).problem).toBeNull();
+    expect(hooks.status().problem).toBeNull();
   });
 
   it('on start, leaves the file alone when hooks are off or not chosen yet', () => {

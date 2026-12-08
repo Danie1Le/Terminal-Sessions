@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,12 +13,31 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 let app: ElectronApplication;
 let page: Page;
 const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+// Every launch gets a temp Claude Code settings folder and home folder, so the hook installer (#7)
+// can never reach the user's real ~/.claude/settings.json.
+const claudeDir = mkdtempSync(join(tmpdir(), 'ts-smoke-claude-'));
+const claudeFile = join(claudeDir, 'settings.json');
+const home = mkdtempSync(join(tmpdir(), 'ts-smoke-home-'));
+const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, HOME: home, USERPROFILE: home };
+/** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
+const answered = { claudeHooks: false };
+writeFileSync(join(userData, 'settings.json'), JSON.stringify(answered));
 
 /** The Electron executable, as the `electron` package exports it to Node. */
 const electronBinary = createRequire(import.meta.url)('electron') as string;
 
 const INDICATOR = 'Terminal-Sessions Indicator';
 const PEEK = 'Terminal-Sessions Peek';
+
+type MenuItem = { label?: string; click?(): void };
+/** Launches another copy, in userData folder `dir`, that keeps each tray menu it builds (menu-entry.cjs). */
+const launchCopy = (dir: string) => electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${dir}`], env });
+/** Clicks Settings… in the latest tray menu `copy` built. */
+const openSettings = (copy: ElectronApplication) =>
+  copy.evaluate(() => {
+    const menu = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
+    menu.find((item) => item.label === 'Settings…')!.click!();
+  });
 
 /** State of the window whose page has this title, read in the main process. */
 function windowState(title: string) {
@@ -137,7 +156,7 @@ async function peekSlideOnOpen(edge: Edge) {
 
 /** Starts the app with the test's userData folder and waits for the Indicator to show. */
 async function launch() {
-  app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`] });
+  app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], env });
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -156,6 +175,8 @@ beforeAll(launch);
 afterAll(async () => {
   await app?.close();
   rmSync(userData, { recursive: true, force: true });
+  rmSync(claudeDir, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
 });
 
 describe('Indicator window', () => {
@@ -380,7 +401,7 @@ describe('Position across restarts', () => {
   it('starts on the left edge when left was saved, with the Peek just right of the Indicator', async () => {
     await app.close();
     hookPort = await freePort();
-    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ edge: 'left', hookPort }));
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ ...answered, edge: 'left', hookPort }));
     await launch();
 
     const placed = await app.evaluate(({ BrowserWindow, screen }, titles) => {
@@ -478,7 +499,7 @@ describe('Background behaviour (#10)', () => {
   });
 
   it('quits a second launch at once, leaving the running copy alone', async () => {
-    const second = spawn(electronBinary, ['.', `--user-data-dir=${userData}`], { stdio: 'ignore' });
+    const second = spawn(electronBinary, ['.', `--user-data-dir=${userData}`], { stdio: 'ignore', env });
     const code = await new Promise<number | null>((resolve, reject) => {
       const timer = setTimeout(() => {
         second.kill();
@@ -591,10 +612,10 @@ describe('Hotkey in Settings (#5)', () => {
   // hotkey, so this copy finds it taken, as if another app held it.
   const otherUserData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
   let other: ElectronApplication;
-  type MenuItem = { label?: string; click?(): void };
 
-  const launchOther = () =>
-    electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${otherUserData}`] });
+  writeFileSync(join(otherUserData, 'settings.json'), JSON.stringify(answered));
+
+  const launchOther = () => launchCopy(otherUserData);
 
   /** The latest tray menu the other copy built. */
   const trayLabels = () =>
@@ -615,10 +636,7 @@ describe('Hotkey in Settings (#5)', () => {
   });
 
   it('changes the hotkey from Settings, saves it, and drops the tray note', async () => {
-    await other.evaluate(() => {
-      const menu = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
-      menu.find((item) => item.label === 'Settings…')!.click!();
-    });
+    await openSettings(other);
     const settings = await vi.waitFor(
       () => {
         const page = other.windows().find((p) => p.url().endsWith('settings.html'));
@@ -681,5 +699,190 @@ describe('Hotkey in Settings (#5)', () => {
     await expect
       .poll(() => other.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+F9')), { timeout: 5_000 })
       .toBe(true);
+  });
+});
+
+describe('Claude Code hooks consent (#7)', () => {
+  // A fresh install of its own beside the first copy; both point at the temp Claude Code settings.
+  const freshData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+  let fresh: ElectronApplication;
+  const before = `${JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }, null, 2)}\n`;
+
+  const launchFresh = () => launchCopy(freshData);
+  /** The open window whose page URL ends with `name`. */
+  const windowOf = (name: string) =>
+    vi.waitFor(
+      () => {
+        const page = fresh.windows().find((p) => p.url().endsWith(name));
+        if (!page) throw new Error(`${name} not open yet`);
+        return page;
+      },
+      { timeout: 5_000 },
+    );
+  const consentOpen = () => fresh.windows().some((p) => p.url().endsWith('consent.html'));
+  const savedChoice = () => JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')).claudeHooks;
+  const ourUrls = () => readFileSync(claudeFile, 'utf8').match(/http:\/\/127\.0\.0\.1:\d+\/hooks/g) ?? [];
+  /** Clicks a consent button that closes the window: in page, as Playwright's click fails if the page closes under it. */
+  const answer = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
+
+  afterAll(async () => {
+    await fresh?.close();
+    rmSync(freshData, { recursive: true, force: true });
+  });
+
+  it('asks on first run with the exact entries, before writing anything; declining writes nothing and the app runs', async () => {
+    rmSync(claudeFile, { force: true });
+    fresh = await launchFresh();
+    const consent = await windowOf('consent.html');
+
+    await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
+    const entries = JSON.parse((await consent.locator('#json').textContent())!);
+    expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
+    expect(entries.hooks.Notification).toEqual([
+      { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] },
+    ]);
+    expect(existsSync(claudeFile)).toBe(false);
+
+    await answer(consent, '#decline');
+
+    await expect.poll(consentOpen).toBe(false);
+    expect(existsSync(claudeFile)).toBe(false);
+    expect(savedChoice()).toBe(false);
+    expect(await fresh.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()))).toEqual(
+      expect.arrayContaining([INDICATOR, PEEK]),
+    );
+  });
+
+  it('turns the hooks on beside the user hooks from Settings, and off again leaving the file as it was', async () => {
+    writeFileSync(claudeFile, before);
+    await openSettings(fresh);
+    const settings = await windowOf('settings.html');
+    const toggle = settings.locator('#hooks');
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
+
+    await toggle.click();
+    await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
+    expect(await toggle.getAttribute('aria-checked')).toBe('true');
+    expect(ourUrls()).toHaveLength(6);
+    expect(JSON.parse(readFileSync(claudeFile, 'utf8')).hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say done' }] });
+    expect(savedChoice()).toBe(true);
+
+    await toggle.click();
+    await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks removed');
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before);
+    expect(savedChoice()).toBe(false);
+
+    // Only the Settings page may switch them, and only the consent page may answer.
+    expect(await invokeAs(fresh, 'indicator.html', 'hooks:set', true)).toBe('refused');
+    expect(await invokeAs(fresh, 'settings.html', 'hooks:answer', true)).toBe('refused');
+    expect(await invokeAs(fresh, 'settings.html', 'hooks:set', 'yes')).toBe('refused');
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before);
+  });
+
+  it('says so and changes nothing when the Claude Code settings are not plain JSON', async () => {
+    await fresh.close();
+    rmSync(join(freshData, 'settings.json'));
+    const commented = '{\n  // mine\n  "model": "opus"\n}\n';
+    writeFileSync(claudeFile, commented);
+    rmSync(`${claudeFile}.terminal-sessions-backup`, { force: true });
+    fresh = await launchFresh();
+    const consent = await windowOf('consent.html');
+
+    await consent.locator('#accept').click();
+
+    await expect.poll(() => consent.locator('#status').textContent()).toMatch(/not plain JSON/);
+    expect(consentOpen()).toBe(true);
+    expect(readFileSync(claudeFile, 'utf8')).toBe(commented);
+    expect(readdirSync(claudeDir)).toEqual(['settings.json']);
+  });
+
+  it('adds them on yes, and --remove-hooks takes exactly them out again, forgets the answer and quits', async () => {
+    writeFileSync(claudeFile, before);
+    const consent = await windowOf('consent.html');
+
+    await answer(consent, '#accept');
+
+    await expect.poll(consentOpen).toBe(false);
+    expect(ourUrls()).toHaveLength(6);
+    expect(savedChoice()).toBe(true);
+    await fresh.close();
+
+    const remover = spawn(electronBinary, ['.', '--remove-hooks', `--user-data-dir=${freshData}`], { stdio: 'ignore', env });
+    const code = await new Promise((resolve) => remover.on('exit', resolve));
+
+    expect(code).toBe(0);
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before);
+    expect(savedChoice()).toBeUndefined(); // Forgotten: a reinstall asks again.
+  });
+
+  it("closing it unanswered (Esc) is Don't add: ours come out, the no is saved, and it isn't asked again", async () => {
+    const ours = { hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] };
+    const parsed = JSON.parse(before);
+    writeFileSync(claudeFile, JSON.stringify({ ...parsed, hooks: { Stop: [...parsed.hooks.Stop, ours] } }, null, 2));
+    fresh = await launchFresh();
+    const consent = await windowOf('consent.html');
+    await expect.poll(() => consent.evaluate(() => document.activeElement?.id)).toBe('decline'); // Answerable once drawn.
+
+    await consent.keyboard.press('Escape').catch(() => {}); // The page closes under Playwright.
+
+    await expect.poll(consentOpen).toBe(false);
+    await expect.poll(savedChoice).toBe(false); // Saved once main has seen the window close.
+    expect(JSON.parse(readFileSync(claudeFile, 'utf8'))).toEqual(parsed);
+    await fresh.close();
+
+    fresh = await launchFresh();
+    const titles = () => fresh.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()));
+    await expect.poll(titles).toContain(INDICATOR);
+    expect(await titles()).not.toContain('Terminal-Sessions: Code session Status');
+  });
+
+  it('quitting while it is open is no answer: nothing is written, and the next start asks again', async () => {
+    await fresh.close();
+    rmSync(join(freshData, 'settings.json'));
+    writeFileSync(claudeFile, before);
+    fresh = await launchFresh();
+    await windowOf('consent.html');
+
+    await fresh.close();
+
+    expect(existsSync(join(freshData, 'settings.json')) ? savedChoice() : undefined).toBeUndefined();
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before);
+    fresh = await launchFresh();
+    await windowOf('consent.html');
+  });
+
+  it('using the Settings switch while it is open answers it, even when the change fails', async () => {
+    const commented = '{\n  // mine\n}\n';
+    writeFileSync(claudeFile, commented);
+    await windowOf('consent.html');
+    await openSettings(fresh);
+    const settings = await windowOf('settings.html');
+
+    await settings.locator('#hooks').click();
+
+    await expect.poll(() => settings.locator('#hooks-status').textContent()).toMatch(/not plain JSON/);
+    await expect.poll(consentOpen).toBe(false);
+    await settings.waitForTimeout(500); // Room for the consent window's closed handler, which must not decline.
+    expect(readFileSync(claudeFile, 'utf8')).toBe(commented);
+    expect(existsSync(join(freshData, 'settings.json')) ? savedChoice() : undefined).toBeUndefined();
+  });
+
+  it('Settings shows what the file holds: after --remove-hooks it reads Off on focus, and one click adds them back', async () => {
+    writeFileSync(claudeFile, before);
+    const settings = await windowOf('settings.html');
+    const toggle = settings.locator('#hooks');
+    await toggle.click();
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true');
+
+    const remover = spawn(electronBinary, ['.', '--remove-hooks', `--user-data-dir=${freshData}`], { stdio: 'ignore', env });
+    expect(await new Promise((resolve) => remover.on('exit', resolve))).toBe(0);
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before);
+    await settings.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
+    await toggle.click();
+    await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
+    expect(ourUrls()).toHaveLength(6);
+    expect(savedChoice()).toBe(true); // A real answer, given after the removal.
   });
 });

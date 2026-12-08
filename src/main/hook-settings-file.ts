@@ -15,17 +15,22 @@ export const BACKUP_SUFFIX = '.terminal-sessions-backup';
 /** Whether the change was made (or wasn't needed), or why the file was left alone. */
 export type FileChangeResult = { ok: true } | { ok: false; problem: string };
 
+/** The settings text (null: no file) and the real path it came from, or why it couldn't be read. Never throws. */
+export function readSettingsFile(file: string): { ok: true; target: string; text: string | null } | { ok: false; problem: string } {
+  try {
+    const target = realpathSync(file); // A symlinked settings.json (dotfiles) stays a link to the changed file.
+    return { ok: true, target, text: readFileSync(target, 'utf8') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { ok: false, problem: `Couldn't read ${file}: ${(error as Error).message}` };
+    return { ok: true, target: file, text: null };
+  }
+}
+
 /** Reads `file` (missing is null), applies `change`, and writes the result if anything changed. Never throws. */
 export function changeSettingsFile(file: string, change: (text: string | null) => SettingsChange): FileChangeResult {
-  let target = file;
-  let text: string | null;
-  try {
-    target = realpathSync(file); // A symlinked settings.json (dotfiles) stays a link to the changed file.
-    text = readFileSync(target, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return refused(file, error);
-    text = null;
-  }
+  const read = readSettingsFile(file);
+  if (!read.ok) return read;
+  const { target, text } = read;
 
   const result = change(text);
   if (result.kind === 'unchanged') return { ok: true };
@@ -42,6 +47,6 @@ export function changeSettingsFile(file: string, change: (text: string | null) =
   }
 }
 
-function refused(file: string, error: unknown): FileChangeResult {
+function refused(file: string, error: unknown): { ok: false; problem: string } {
   return { ok: false, problem: `Couldn't change ${file}: ${(error as Error).message}` };
 }
