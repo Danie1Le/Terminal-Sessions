@@ -54,8 +54,11 @@ async function moveCursorAway() {
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
 
-/** Touches the right screen edge, where a fresh install puts the hot zone. */
-const touchRightEdge = () => app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea.width - 1).then((x) => moveCursor(x, 100));
+type Edge = 'left' | 'right';
+
+/** Touches a screen edge; a fresh install puts the hot zone on the right. */
+const touchEdge = (edge: Edge) =>
+  app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea.width - 1).then((x) => moveCursor(edge === 'left' ? 0 : x, 100));
 
 /** Rests the cursor on the middle of the Indicator's hit area. */
 async function moveCursorOntoIndicator() {
@@ -69,11 +72,50 @@ async function moveCursorOntoIndicator() {
 }
 
 /** Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. */
-async function hoverIndicatorUntilPeekOpens() {
+async function hoverIndicatorUntilPeekOpens(edge: Edge = 'right') {
   await moveCursorAway();
-  await touchRightEdge();
+  await touchEdge(edge);
+  // Wait for a pointer sample to see the edge: the hidden Indicator can't be rested on.
+  await expect.poll(() => page.locator('#indicator').getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
   await moveCursorOntoIndicator();
   await expect.poll(peekVisible, { timeout: 2_000 }).toBe(true);
+}
+
+/**
+ * Which way the hidden Indicator's dots sit off their place, so which side they slide in from:
+ * -1 left, 1 right, 0 in place (reduced motion). Waits for the hide to finish first.
+ */
+async function hiddenDotsSide() {
+  await expect.poll(() => page.locator('#indicator').getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+  return page.evaluate(async () => {
+    const dots = document.querySelector('#indicator .dots')!;
+    await Promise.all(dots.getAnimations().map((a) => a.finished));
+    return Math.sign(new DOMMatrix(getComputedStyle(dots).transform).m41);
+  });
+}
+
+/** Whether the Indicator page asks for reduced motion (the slides then become fades). */
+const reducedMotion = () => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+/** Opens the Peek by hovering, recording every x it passes through on the way (the slide-in). */
+async function peekSlideOnOpen(edge: Edge) {
+  await app.evaluate(({ BrowserWindow }, title) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+    const xs: number[] = [];
+    (globalThis as { peekXs?: number[] }).peekXs = xs;
+    w.on('move', () => xs.push(w.getBounds().x));
+  }, PEEK);
+
+  await hoverIndicatorUntilPeekOpens(edge);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  return app.evaluate(({ BrowserWindow, systemPreferences }, title) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+    return {
+      xs: (globalThis as { peekXs?: number[] }).peekXs!,
+      final: w.getBounds().x,
+      reducedMotion: systemPreferences.getAnimationSettings().prefersReducedMotion,
+    };
+  }, PEEK);
 }
 
 /** Starts the app with the test's userData folder and waits for the Indicator to show. */
@@ -139,11 +181,11 @@ describe('Indicator window', () => {
   });
 
   // The fake cursor covers cursor poll -> state machine -> page, not the real OS cursor (README manual checklist).
-  it('auto-hides, then reappears when the pointer enters the hot zone', async () => {
+  it('auto-hides off to the right, then reappears when the pointer enters the hot zone', async () => {
     const indicator = page.locator('#indicator');
-    await expect.poll(() => indicator.getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+    expect(await hiddenDotsSide()).toBe((await reducedMotion()) ? 0 : 1);
 
-    await touchRightEdge();
+    await touchEdge('right');
 
     await expect.poll(() => indicator.getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
   });
@@ -262,24 +304,7 @@ describe('Peek window', () => {
   });
 
   it('slides out from the right-edge Indicator toward the screen centre (in place under reduced motion)', async () => {
-    // Records every position the Peek passes through while it opens.
-    await app.evaluate(({ BrowserWindow }, title) => {
-      const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
-      const xs: number[] = [];
-      (globalThis as { peekXs?: number[] }).peekXs = xs;
-      w.on('move', () => xs.push(w.getBounds().x));
-    }, PEEK);
-
-    await hoverIndicatorUntilPeekOpens();
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const slide = await app.evaluate(({ BrowserWindow, systemPreferences }, title) => {
-      const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
-      return {
-        xs: (globalThis as { peekXs?: number[] }).peekXs!,
-        final: w.getBounds().x,
-        reducedMotion: systemPreferences.getAnimationSettings().prefersReducedMotion,
-      };
-    }, PEEK);
+    const slide = await peekSlideOnOpen('right');
 
     if (slide.reducedMotion) {
       expect(slide.xs.every((x) => x === slide.final)).toBe(true);
@@ -333,5 +358,21 @@ describe('Position across restarts', () => {
     expect(placed.indicator.x).toBe(placed.workArea.x);
     expect(placed.peek.x).toBe(placed.workArea.x + 24);
     expect(dots.x).toBeLessThan(10);
+  });
+
+  it('mirrors the slides on the left edge: the dots hide off to the left, the Peek slides out rightward', async () => {
+    expect(await hiddenDotsSide()).toBe((await reducedMotion()) ? 0 : -1);
+
+    const slide = await peekSlideOnOpen('left');
+    if (slide.reducedMotion) {
+      expect(slide.xs.every((x) => x === slide.final)).toBe(true);
+    } else {
+      // Starts nearer the left edge and moves right, never past where it settles.
+      expect(slide.xs[0]).toBeLessThan(slide.final);
+      expect(slide.xs.every((x) => x <= slide.final)).toBe(true);
+      expect(slide.xs.at(-1)).toBe(slide.final);
+    }
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 });
