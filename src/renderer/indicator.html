@@ -9,7 +9,7 @@
     <script defer src="indicator.js"></script>
   </head>
   <body>
-    <div id="indicator" data-state="hidden" role="img" aria-label="Terminal-Sessions Indicator">
+    <div id="indicator" data-state="hidden" data-status="idle" role="img" aria-label="Terminal-Sessions Indicator">
       <div class="dots">
         <span class="dot"></span>
         <span class="dot"></span>
@@ -17,6 +17,11 @@
         <span class="dot"></span>
         <span class="dot"></span>
       </div>
+    </div>
+    <!-- The Done card (#6): filled in with text only, never markup, since it comes from hook payloads. -->
+    <div id="card" data-state="hidden" role="status">
+      <p class="card-name"></p>
+      <p class="card-line"></p>
     </div>
   </body>
 </html>

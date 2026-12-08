@@ -7,8 +7,8 @@ const workArea = { x: 1920, y: 0, width: 1920, height: 1040 };
 describe('placement on the left edge', () => {
   const left = placement('left', workArea);
 
-  it('puts the Indicator window against the left edge, full height', () => {
-    expect(left.indicatorWindow).toEqual({ x: 1920, y: 0, width: 32, height: 1040 });
+  it('puts the Indicator window, with room for the Done card, against the left edge, full height', () => {
+    expect(left.indicatorWindow).toEqual({ x: 1920, y: 0, width: 320, height: 1040 });
   });
 
   it('makes the 4 px strip at the left edge the hot zone', () => {
@@ -23,8 +23,8 @@ describe('placement on the left edge', () => {
 describe('placement on the right edge', () => {
   const right = placement('right', workArea);
 
-  it('puts the Indicator window against the right edge, full height', () => {
-    expect(right.indicatorWindow).toEqual({ x: 3808, y: 0, width: 32, height: 1040 });
+  it('puts the Indicator window, with room for the Done card, against the right edge, full height', () => {
+    expect(right.indicatorWindow).toEqual({ x: 3520, y: 0, width: 320, height: 1040 });
   });
 
   it('makes the 4 px strip at the right edge the hot zone', () => {
@@ -45,7 +45,7 @@ describe('placement', () => {
   it('follows a work area that does not start at the top, like one below a macOS menu bar', () => {
     const below = { x: 0, y: 25, width: 1440, height: 875 };
 
-    expect(placement('right', below).indicatorWindow).toEqual({ x: 1408, y: 25, width: 32, height: 875 });
+    expect(placement('right', below).indicatorWindow).toEqual({ x: 1120, y: 25, width: 320, height: 875 });
     expect(placement('right', below).peek).toEqual({ x: 1056, y: 223, width: 360, height: 480 });
   });
 
