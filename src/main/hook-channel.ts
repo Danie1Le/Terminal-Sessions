@@ -9,19 +9,25 @@
  *   write (Node can't narrow it further).
  * - Pipe names are global on Windows and any account can create one first, so the channel can't
  *   prove itself by name. Every message is sealed instead (AES-256-GCM) with a key that only this
- *   account can read, made afresh at each start. A program squatting on the name gets ciphertext it
- *   can't read, and anything not sealed with the key is dropped. The pipe's name comes from the key,
- *   so nobody can create the next one ahead of the app.
+ *   account can read, made afresh at each start. On Windows the folder that holds it gets an ACL of
+ *   its own before the key is written: inheritance removed, this account alone granted (the profile
+ *   folder's inherited entries may let other accounts in). A program squatting on the name gets
+ *   ciphertext it can't read, and anything not sealed with the key is dropped. The pipe's name comes
+ *   from the key, so nobody can create the next one ahead of the app.
+ * - The key is deleted on close (Quit), so a forwarder run while the app is down finds no key and
+ *   sends nothing. Only a crash leaves it behind, until the next start replaces it.
  * - Other programs running as the user can read the key and post fake Status, as before (#6): the
  *   worst they can do is light the Indicator.
  *
  * One connection carries one message from the forwarder, then the app closes it. The connection is
  * two-way, so a later ticket (#63, Approvals from the Peek) can send a sealed decision back on it.
  */
+import { execFile } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { writeFileAtomic } from './atomic-write';
 import { eventFromHook, type HookEvent } from './hook-adapter';
 import { isObject } from '../shared/is-object';
@@ -30,8 +36,8 @@ import { isObject } from '../shared/is-object';
 export const KEY_FILE = 'key';
 /** Largest sealed message read; one Status message is well under 2 KiB. */
 export const MAX_MESSAGE_BYTES = 64 * 1024;
-/** How long a connection may stay open; the forwarder sends one short message at once. */
-const CONNECTION_TIMEOUT_MS = 2_000;
+/** How long a connection may stay open, idle or not; the forwarder sends one short message at once. */
+export const CONNECTION_TIMEOUT_MS = 2_000;
 /** Says what a sealed message is for, so a later reply on the same connection can't be passed off as an event. */
 const EVENT_PURPOSE = Buffer.from('terminal-sessions hook event v1');
 
@@ -106,9 +112,10 @@ export function readKey(dir: string): Buffer | null {
  * the endpoint is taken).
  */
 export async function startHookChannel(dir: string, onEvent: (event: HookEvent) => void): Promise<HookChannel> {
-  privateFolder(dir);
+  await privateFolder(dir);
   const key = randomBytes(32);
-  writeFileAtomic(join(dir, KEY_FILE), key.toString('hex'), 0o600);
+  const keyFile = join(dir, KEY_FILE);
+  writeFileAtomic(keyFile, key.toString('hex'), 0o600);
   const endpoint = channelEndpoint(dir, key);
   // A socket left by a crash would block the bind; nobody else can have put one in this folder.
   if (process.platform !== 'win32') rmSync(endpoint, { force: true });
@@ -116,7 +123,9 @@ export async function startHookChannel(dir: string, onEvent: (event: HookEvent) 
   const server = createServer((socket) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    socket.setTimeout(CONNECTION_TIMEOUT_MS, () => socket.destroy());
+    // A cap, not an idle timeout: a client trickling a byte at a time can't keep it open either.
+    const cap = setTimeout(() => socket.destroy(), CONNECTION_TIMEOUT_MS);
+    socket.on('close', () => clearTimeout(cap));
     socket.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_MESSAGE_BYTES) return void socket.destroy();
@@ -139,27 +148,61 @@ export async function startHookChannel(dir: string, onEvent: (event: HookEvent) 
       resolve();
     });
   });
-  return { endpoint, close: () => server.close() };
+  return {
+    endpoint,
+    close: () => {
+      server.close();
+      // Only this start's key: a forwarder run after Quit then finds none and sends nothing (ADR 0003).
+      try {
+        if (readFileSync(keyFile, 'utf8') === key.toString('hex')) rmSync(keyFile, { force: true });
+      } catch {
+        // Already gone, or held open by a forwarder reading it: the next start replaces it.
+      }
+    },
+  };
 }
 
 /**
- * Whether `dir` is a folder of this account alone. Always true on Windows, where the pipe name
- * comes from the key and the messages are sealed (ADR 0003).
+ * Whether `dir` is a folder of this account alone: a real folder (not a link to one) and, on macOS
+ * and Linux, owned by this account and closed to others. On Windows the forwarder doesn't read the
+ * ACL back: Node has no API for it, and running icacls on every hook would add a process start to
+ * every tool call. The app sets the ACL before it writes each key (privateFolder; ADR 0003).
  */
 function ownFolder(dir: string): boolean {
-  if (process.platform === 'win32') return true;
   const stat = lstatSync(dir);
+  if (process.platform === 'win32') return stat.isDirectory();
   return stat.isDirectory() && stat.uid === process.getuid!() && (stat.mode & 0o077) === 0;
 }
 
 /**
- * Makes `dir` a folder only this account can enter, or throws why it can't be. On Windows the
- * folder sits in the user's profile, which other accounts can't read, and holds only the key.
+ * Makes `dir` a folder only this account can enter, or rejects with why it can't be: a link to a
+ * folder is refused (it may lead somewhere others can reach). macOS and Linux: owned by this
+ * account, mode 0700. Windows: an explicit ACL, below.
  */
-function privateFolder(dir: string) {
+async function privateFolder(dir: string) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform === 'win32') return;
   const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid!()) throw new Error(`${dir} is not a folder of this account`);
-  chmodSync(dir, 0o700); // An older folder may have been made with wider permissions.
+  if (!stat.isDirectory() || (process.platform !== 'win32' && stat.uid !== process.getuid!())) {
+    throw new Error(`${dir} is not a folder of this account`);
+  }
+  if (process.platform === 'win32') await ownerOnlyAcl(dir);
+  else chmodSync(dir, 0o700); // An older folder may have been made with wider permissions.
+}
+
+const run = promisify(execFile);
+
+/**
+ * Gives Windows folder `dir` an ACL that lets in this account alone: inherited entries removed (the
+ * profile folder's may include other accounts), this account's SID granted full control, inherited
+ * by the files made in it. The system tools run from System32 by full path, with an argument list
+ * and no shell; the grant is by SID, never by a name another account could share. Rejects if
+ * either fails.
+ */
+async function ownerOnlyAcl(dir: string) {
+  const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  const options = { windowsHide: true, encoding: 'utf8' } as const;
+  const { stdout } = await run(join(system32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], options);
+  const sid = /"(S-1-\d+(?:-\d+)+)"\s*$/.exec(stdout)?.[1];
+  if (!sid) throw new Error("Couldn't read this account's SID from whoami");
+  await run(join(system32, 'icacls.exe'), [dir, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`, '/q'], options);
 }

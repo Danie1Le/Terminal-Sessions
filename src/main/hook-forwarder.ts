@@ -2,9 +2,11 @@
  * The forwarder our Claude Code command hooks run (#65, ADR 0003): the app's own executable started
  * with HOOK_FLAG. Claude Code hands it the whole hook payload on stdin (the prompt, tool input and
  * output, the reply); it keeps only what Status needs, seals it, and sends it to the running app
- * over its hook channel (hook-channel.ts). It never fails or holds up the Code session: when the
- * app isn't running it finds nothing to connect to and is done at once, and every path ends in exit
- * code 0 within FORWARD_DEADLINE_MS.
+ * over its hook channel (hook-channel.ts). It never fails, and holds up the Code session only
+ * briefly: when the app isn't running (Quit deletes the key) it finds no key and is done at once,
+ * and once stdin has ended every path ends in exit code 0 within FORWARD_DEADLINE_MS. Reading stdin
+ * comes first and has no timer of its own: Claude Code closes it at once, and the hook's own
+ * timeout covers a stdin that never ends.
  */
 import { readSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -17,18 +19,22 @@ import { isObject } from '../shared/is-object';
 export const HOOK_FLAG = '--terminal-sessions-hook';
 /** How long the forwarder waits for the app's channel to answer the connection. */
 export const CONNECT_TIMEOUT_MS = 500;
-/** The forwarder is done by now, sent or not. */
-const FORWARD_DEADLINE_MS = 2_000;
+/**
+ * The forwarder is done by now, sent or not, counted from the end of stdin. Only a channel that
+ * accepts the connection and never takes the message runs into it: another account's pipe on the
+ * name of an app that crashed, whose key was left behind (ADR 0003).
+ */
+export const FORWARD_DEADLINE_MS = 2_000;
 /**
  * The Claude Code environment variable that holds a Code session's Remote Control id while
  * Remote Control is connected (code.claude.com/docs/en/env-vars, v2.1.199+); hook commands get it.
  */
 const BRIDGE_SESSION_ENV = 'CLAUDE_CODE_BRIDGE_SESSION_ID';
 /** Longest text kept from any one field; the adapter cuts names and lines shorter still. */
-const FIELD_MAX = 500;
+export const FIELD_MAX = 500;
 
 /** Largest hook payload read from stdin; PostToolUse carries whole tool output. A larger one is skipped. */
-const MAX_INPUT_BYTES = 16 * 1024 * 1024;
+export const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 
 /** A Claude Code command hook, in exec form: `command` is spawned with `args` directly, with no shell. */
 export interface ForwarderCommand {
@@ -73,7 +79,7 @@ export async function runForwarder(argv: string[], env: NodeJS.ProcessEnv): Prom
  * All of stdin as text, or null if it is over MAX_INPUT_BYTES or can't be read. Synchronous: in
  * Electron's main process on Windows `process.stdin` never sees a piped stdin, reading fd 0 does.
  */
-function readInput(): string | null {
+export function readInput(): string | null {
   const chunks: Buffer[] = [];
   const buffer = Buffer.alloc(64 * 1024);
   let size = 0;
@@ -138,8 +144,9 @@ export function forwardHook(input: string, dir: string, env: NodeJS.ProcessEnv):
     };
     const connecting = setTimeout(done, CONNECT_TIMEOUT_MS);
     const deadline = setTimeout(done, FORWARD_DEADLINE_MS);
-    // Done once the message is handed to the OS: a channel that takes it and never closes (another
-    // account's, on the name of an app that quit) can't hold the hook up. An error means no app.
+    // Done once the message is handed to the OS, so a channel that takes it and never closes can't
+    // hold the hook up. One that never takes it (another account's pipe, with no buffer, on the name
+    // of an app that crashed) holds it until the deadline. An error means no app.
     socket.on('connect', () => {
       clearTimeout(connecting);
       socket.end(seal(key, message), done);
