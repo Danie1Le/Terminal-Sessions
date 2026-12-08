@@ -13,8 +13,8 @@ type NavigationEvent = { url: string; isMainFrame: boolean; preventDefault(): vo
 
 /**
  * Creates the claude.ai view shown in the Peek (ADR 0001) and starts loading claude.ai. No Node,
- * sandboxed, in its own persistent partition. It may only show claude.ai, Anthropic and Google
- * sign-in pages (claude-policy.ts); other web links open in the default browser. The one window it
+ * sandboxed, in its own persistent partition. It may only show claude.ai and Google's sign-in
+ * pages (claude-policy.ts); other web links open in the default browser. The one window it
  * may open is Google's sign-in popup; every other new window opens in the default browser. Browser
  * permissions are denied except claude.ai's clipboard writes. The only script added to the page is
  * the draft detector, claude-preload.ts.
