@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { placement, type Edge } from './placement';
-import { pointerEvents, pointerRegions, type PointerLayout } from './pointer-regions';
+import { clickCaptureChange, pointerEvents, pointerRegions, type PointerLayout } from './pointer-regions';
 
 const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
 
@@ -75,5 +75,32 @@ describe('pointer events', () => {
       { type: 'hotZoneLeft' },
       { type: 'indicatorLeft' },
     ]);
+  });
+});
+
+describe('click capture', () => {
+  const right = layoutOn('right', 1896);
+  const at = (x: number, y: number, indicatorVisible: boolean) => pointerRegions({ x, y }, right, indicatorVisible);
+
+  it('leaves the hot zone click-through, so the corner close button and scrollbars under it still get clicks', () => {
+    expect(clickCaptureChange(nowhere, at(1919, 0, false))).toBeNull();
+    expect(clickCaptureChange(nowhere, at(1919, 0, true))).toBeNull();
+    expect(clickCaptureChange(at(1919, 0, true), at(1917, 300, true))).toBeNull();
+  });
+
+  it('catches clicks over the shown Indicator, and lets them through again once the pointer leaves it', () => {
+    const onIndicator = at(1906, 520, true);
+    expect(clickCaptureChange(at(1919, 100, true), onIndicator)).toBe(true);
+    expect(clickCaptureChange(onIndicator, at(1919, 100, true))).toBe(false);
+    expect(clickCaptureChange(onIndicator, at(1800, 520, true))).toBe(false);
+  });
+
+  it('lets clicks through where the hidden Indicator would be, and once it hides under the pointer', () => {
+    expect(clickCaptureChange(nowhere, at(1906, 520, false))).toBeNull();
+    expect(clickCaptureChange(at(1906, 520, true), at(1906, 520, false))).toBe(false);
+  });
+
+  it('reports nothing while the pointer rests on the Indicator, so the window is not switched every sample', () => {
+    expect(clickCaptureChange(at(1906, 520, true), at(1910, 530, true))).toBeNull();
   });
 });

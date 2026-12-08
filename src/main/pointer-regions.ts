@@ -66,3 +66,12 @@ export function pointerEvents(before: PointerRegions, after: PointerRegions): Po
   const left = changes.filter(([was, is]) => was && !is).map(([, , , leave]) => leave);
   return [...entered, ...left].map((type) => ({ type }));
 }
+
+/**
+ * Whether the Indicator window should start (true) or stop (false) catching clicks, or null while that
+ * stays the same. It catches them only over the shown Indicator: the hot zone is hover-only, so the
+ * edge strip never takes clicks meant for a maximized app's close button or scrollbar (#18 review).
+ */
+export function clickCaptureChange(before: PointerRegions, after: PointerRegions): boolean | null {
+  return before.onIndicator === after.onIndicator ? null : after.onIndicator;
+}
