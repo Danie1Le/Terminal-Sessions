@@ -21,15 +21,13 @@ const MEANINGS: Record<string, { status: 'working' | 'done' | 'needs-approval' |
   SessionEnd: { status: 'idle', text: 'Code session forgotten' },
 };
 
-type Group = { matcher?: string; hooks: { url: string; timeout: number }[] };
-
 /** Text-only elements: nothing from the main process is ever parsed as markup. */
 const element = (tag: string, className: string, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 
 function draw(next: HooksStatus) {
-  const { hooks } = JSON.parse(next.entries) as { hooks: Record<string, Group[]> };
+  const hooks = next.entries;
   document.getElementById('file')!.textContent = next.file;
-  document.getElementById('json')!.textContent = next.entries;
+  document.getElementById('json')!.textContent = JSON.stringify({ hooks }, null, 2);
   const handler = Object.values(hooks)[0][0].hooks[0];
   document.getElementById('handler')!.textContent = handler.url;
   document.getElementById('timeout')!.textContent = String(handler.timeout);

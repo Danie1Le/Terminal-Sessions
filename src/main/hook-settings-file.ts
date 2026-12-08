@@ -1,11 +1,10 @@
 /**
  * Applies a hook-installer change (hook-installer.ts) to the Claude Code settings file on disk (#7).
- * The write is atomic (a temporary file beside it, renamed over), so Claude Code never reads half a
- * file, and before the first change the file as it was is kept beside it (never overwritten later, so
+ * The write is atomic (writeFileAtomic), so Claude Code never reads half a file, and before the first change the file as it was is kept beside it (never overwritten later, so
  * a second change can't replace the user's original with a file Terminal-Sessions already edited).
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { copyFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { writeFileAtomic } from './atomic-write';
 import type { SettingsChange } from './hook-installer';
 
 /** Appended to the settings file's name for the copy of it kept from before Terminal-Sessions first changed it. */
@@ -30,19 +29,11 @@ export function changeSettingsFile(file: string, change: (text: string | null) =
   if (result.kind === 'unchanged') return { ok: true };
   if (result.kind === 'unreadable') return { ok: false, problem: `Didn't change ${file}: ${result.reason}. Nothing was written.` };
 
-  const temporary = `${target}.terminal-sessions-tmp`;
   try {
-    mkdirSync(dirname(target), { recursive: true });
     if (text !== null && !existsSync(target + BACKUP_SUFFIX)) copyFileSync(target, target + BACKUP_SUFFIX);
-    writeFileSync(temporary, result.text, text === null ? {} : { mode: statSync(target).mode });
-    renameSync(temporary, target);
+    writeFileAtomic(target, result.text, text === null ? undefined : statSync(target).mode);
     return { ok: true };
   } catch (error) {
-    try {
-      rmSync(temporary, { force: true });
-    } catch {
-      // Still held open; the settings file itself is untouched either way.
-    }
     return refused(file, error);
   }
 }

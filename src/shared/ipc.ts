@@ -44,14 +44,17 @@ export interface HotkeyStatus {
   problem: string | null;
 }
 
+/** Claude Code hook entries by event, in the shape of the `hooks` object of its settings (#7). */
+export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'http'; url: string; timeout: number }[] }[]>;
+
 /** Terminal-Sessions' hooks in the user's Claude Code settings, as the consent screen and Settings show them (#7). */
 export interface HooksStatus {
   /** Whether the user said yes; null until the consent screen is answered. */
   on: boolean | null;
   /** The Claude Code settings file the hooks go in. */
   file: string;
-  /** Exactly what is added to that file, as JSON text. */
-  entries: string;
+  /** Exactly what is added to that file's `hooks` object. */
+  entries: HookEntries;
   /** Why the last change couldn't be made (the file was left as it was), or null. */
   problem: string | null;
 }

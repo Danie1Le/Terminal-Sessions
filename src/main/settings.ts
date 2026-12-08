@@ -4,8 +4,8 @@
  * can't stop the app from starting. Writing replaces the file whole (write a temporary file, then
  * rename it over), so a crash mid-write leaves the old settings, not half a file.
  */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { writeFileAtomic } from './atomic-write';
 import type { Edge } from './placement';
 
 /** A fresh install's edge: a hard screen edge on most setups, where a second monitor sits to the left (#18). */
@@ -101,17 +101,9 @@ export function isHotkeyText(value: unknown, platform: NodeJS.Platform = process
  * and the previous file is left intact.
  */
 export function writeSettings(file: string, changes: Partial<Settings>): void {
-  const temporary = `${file}.tmp`;
   try {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(temporary, JSON.stringify({ ...readSaved(file), ...changes }, null, 2));
-    renameSync(temporary, file);
+    writeFileAtomic(file, JSON.stringify({ ...readSaved(file), ...changes }, null, 2));
   } catch (error) {
     console.warn(`Could not save settings to ${file}:`, error);
-    try {
-      rmSync(temporary, { force: true }); // Don't leave a stray settings.json.tmp after a failed rename.
-    } catch {
-      // Still held open; nothing more to do, and saving must never throw.
-    }
   }
 }

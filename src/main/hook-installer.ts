@@ -5,6 +5,8 @@
  * new one: that would drop whatever it couldn't read, so it reports `unreadable` instead.
  */
 import { join } from 'node:path';
+import type { HookEntries } from '../shared/ipc';
+import { HOOK_PATH } from './hook-server';
 
 /** The events the hook endpoint understands (hook-adapter.ts, README "Claude Code hooks"). */
 const EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
@@ -16,7 +18,7 @@ const MATCHERS: Partial<Record<(typeof EVENTS)[number], string>> = { Notificatio
  * How a hook of ours is told apart from the user's: an http hook to our endpoint on any port, so a
  * port change or the README's hand-made setup is updated in place rather than added again.
  */
-const OUR_URL = /^http:\/\/127\.0\.0\.1:\d+\/hooks$/;
+const OUR_URL = new RegExp(String.raw`^http://127\.0\.0\.1:\d+` + `${HOOK_PATH}$`);
 
 type Json = Record<string, unknown>;
 type Group = Json & { hooks?: unknown };
@@ -29,11 +31,11 @@ export type SettingsChange =
   | { kind: 'unreadable'; reason: string };
 
 /** The hook entries for `port`, by event: exactly what install adds, and what the consent screen shows. */
-export function hookEntries(port: number): Record<string, Group[]> {
+export function hookEntries(port: number): HookEntries {
   return Object.fromEntries(
     EVENTS.map((event) => {
       const matcher = MATCHERS[event];
-      const handler = { type: 'http', url: `http://127.0.0.1:${port}/hooks`, timeout: 5 };
+      const handler = { type: 'http' as const, url: `http://127.0.0.1:${port}${HOOK_PATH}`, timeout: 5 };
       return [event, [{ ...(matcher && { matcher }), hooks: [handler] }]];
     }),
   );
@@ -72,16 +74,18 @@ export function addHooks(text: string | null, port: number): SettingsChange {
 export function removeHooks(text: string | null): SettingsChange {
   if (text === null) return { kind: 'unchanged' };
   return change(text, (settings, hooks) => {
+    let removed = false;
     for (const [event, groups] of Object.entries(hooks)) {
-      if (!Array.isArray(groups)) continue; // Not ours to judge; nothing of ours can be in it.
+      if (!Array.isArray(groups) || !groups.some(holdsOurs)) continue; // Nothing of ours in it.
       const others = withoutOurs(groups);
-      if (!groups.some(holdsOurs)) continue;
       if (others.length) hooks[event] = others;
       else delete hooks[event]; // Install made it, or emptied it of everything but ours.
-      // Likewise the hooks object, once the last of ours goes; one that was already empty stays.
-      if (Object.keys(hooks).length) settings.hooks = hooks;
-      else delete settings.hooks;
+      removed = true;
     }
+    if (!removed) return;
+    // Likewise the hooks object, once the last of ours goes; one that was already empty stays.
+    if (Object.keys(hooks).length) settings.hooks = hooks;
+    else delete settings.hooks;
   });
 }
 

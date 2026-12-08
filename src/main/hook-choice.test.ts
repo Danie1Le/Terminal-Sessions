@@ -26,7 +26,7 @@ describe('createHookChoice', () => {
     const status = hooks.status();
 
     expect(status).toMatchObject({ on: null, file, problem: null });
-    expect(JSON.parse(status.entries).hooks.Notification).toEqual([
+    expect(status.entries.Notification).toEqual([
       { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] },
     ]);
     expect(existsSync(file)).toBe(false);

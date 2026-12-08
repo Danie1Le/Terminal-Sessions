@@ -22,8 +22,8 @@ export interface HookChoiceDeps {
  */
 export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   let on = saved;
-  const entries = JSON.stringify({ hooks: hookEntries(port) }, null, 2);
-  const status = (problem: string | null = null): HooksStatus => ({ on, file, entries, problem });
+  const entries = hookEntries(port);
+  const status = (problem: string | null): HooksStatus => ({ on, file, entries, problem });
 
   function record(next: boolean) {
     on = next;
@@ -31,22 +31,22 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   }
 
   return {
-    status: () => status(),
+    status: () => status(null),
     /** Adds (true) or removes (false) exactly our entries, then saves the choice. */
     turn(next: boolean): HooksStatus {
       const result = changeSettingsFile(file, next ? (text) => addHooks(text, port) : removeHooks);
       if (!result.ok) return status(result.problem);
       record(next);
-      return status();
+      return status(null);
     },
     /** No on the consent screen: saved, and the Claude Code settings are not touched at all. */
     decline(): HooksStatus {
       record(false);
-      return status();
+      return status(null);
     },
     /** At start, with hooks on: moves the entries to the current port (not back, if removed by hand). */
     refresh(): HooksStatus {
-      if (on !== true) return status();
+      if (on !== true) return status(null);
       const result = changeSettingsFile(file, (text) => moveHooks(text, port));
       return status(result.ok ? null : result.problem);
     },
