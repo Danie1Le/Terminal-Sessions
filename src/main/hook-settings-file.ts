@@ -1,7 +1,9 @@
 /**
  * Applies a hook-installer change (hook-installer.ts) to the Claude Code settings file on disk (#7).
- * The write is atomic (writeFileAtomic), so Claude Code never reads half a file, and before the first change the file as it was is kept beside it (never overwritten later, so
- * a second change can't replace the user's original with a file Terminal-Sessions already edited).
+ * The write is atomic (writeFileAtomic), so Claude Code never reads half a file, and before the
+ * first change the file as it was is kept beside it (never overwritten later, so a second change
+ * can't replace the user's original with a file Terminal-Sessions already edited). A read-only file
+ * is refused on every OS: Windows would fail the rename, macOS and Linux would replace it anyway.
  */
 import { copyFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
@@ -30,8 +32,10 @@ export function changeSettingsFile(file: string, change: (text: string | null) =
   if (result.kind === 'unreadable') return { ok: false, problem: `Didn't change ${file}: ${result.reason}. Nothing was written.` };
 
   try {
+    const mode = text === null ? undefined : statSync(target).mode;
+    if (mode !== undefined && (mode & 0o222) === 0) return { ok: false, problem: `Didn't change ${file}: it is read-only. Nothing was written.` };
     if (text !== null && !existsSync(target + BACKUP_SUFFIX)) copyFileSync(target, target + BACKUP_SUFFIX);
-    writeFileAtomic(target, result.text, text === null ? undefined : statSync(target).mode);
+    writeFileAtomic(target, result.text, mode);
     return { ok: true };
   } catch (error) {
     return refused(file, error);

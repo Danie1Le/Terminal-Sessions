@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_HOOK_PORT, DEFAULT_HOTKEY, readSettings, writeSettings, type Settings } from './settings';
+import { clearSetting, DEFAULT_HOOK_PORT, DEFAULT_HOTKEY, readSettings, writeSettings, type Settings } from './settings';
 
 /** Set to make the next `renameSync` fail, as Windows does (EPERM) while something holds the target open. */
 const rename = vi.hoisted(() => ({ fail: false }));
@@ -210,9 +210,9 @@ describe('writing settings', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'left' });
   });
 
-  it('creates the folder if it is missing', () => {
+  it('creates the folder if it is missing, and says it saved', () => {
     const nested = join(dir, 'missing', 'settings.json');
-    writeSettings(nested, { ...defaults, edge: 'left' });
+    expect(writeSettings(nested, { ...defaults, edge: 'left' })).toBe(true);
     expect(readSettings(nested).edge).toBe('left');
   });
 
@@ -222,7 +222,7 @@ describe('writing settings', () => {
     // A file where the folder should be: nothing can be written under it.
     const blocked = join(file, 'settings.json');
 
-    expect(() => writeSettings(blocked, defaults)).not.toThrow();
+    expect(writeSettings(blocked, defaults)).toBe(false);
     expect(warn).toHaveBeenCalledOnce();
     expect(readSettings(file).edge).toBe('left');
   });
@@ -237,5 +237,39 @@ describe('writing settings', () => {
 
     expect(readFileSync(file, 'utf8')).toBe(before);
     expect(readdirSync(dir)).toEqual(['settings.json']);
+  });
+});
+
+describe('clearing a setting', () => {
+  it('takes the key out, back to its default, keeping every other key', () => {
+    writeFileSync(file, '{"claudeHooks": false, "edge": "left", "futureSetting": 1}');
+
+    expect(clearSetting(file, 'claudeHooks')).toBe(true);
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'left', futureSetting: 1 });
+    expect(readSettings(file).claudeHooks).toBeNull();
+  });
+
+  it('does not create a settings file that is not there', () => {
+    expect(clearSetting(file, 'claudeHooks')).toBe(true);
+
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('does not rewrite a file without the key', () => {
+    writeFileSync(file, '{ "edge":"left" }');
+
+    expect(clearSetting(file, 'claudeHooks')).toBe(true);
+
+    expect(readFileSync(file, 'utf8')).toBe('{ "edge":"left" }');
+  });
+
+  it('says so when the file cannot be written', () => {
+    writeFileSync(file, '{"claudeHooks": true}');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    rename.fail = true;
+
+    expect(clearSetting(file, 'claudeHooks')).toBe(false);
+    expect(readSettings(file).claudeHooks).toBe(true);
   });
 });

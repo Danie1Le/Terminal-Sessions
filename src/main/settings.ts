@@ -98,13 +98,29 @@ export function isHotkeyText(value: unknown, platform: NodeJS.Platform = process
 
 /**
  * Saves `changes` to `file`, keeping every other key already there (a hand-set `hookPort`, or keys
- * a newer version wrote). A failure is only logged: the choice still applies until the app quits,
- * and the previous file is left intact.
+ * a newer version wrote). Returns whether it saved. A failure is logged, never thrown: the choice
+ * still applies until the app quits, and the previous file is left intact.
  */
-export function writeSettings(file: string, changes: Partial<Settings>): void {
+export function writeSettings(file: string, changes: Partial<Settings>): boolean {
+  return save(file, { ...readSaved(file), ...changes });
+}
+
+/**
+ * Takes `key` out of `file`, so it reads as its default again (`--remove-hooks` forgets the hooks
+ * choice, #7). A missing file, or one without the key, is left as it is. Returns false if it
+ * couldn't save.
+ */
+export function clearSetting(file: string, key: keyof Settings): boolean {
+  const { [key]: cleared, ...rest } = readSaved(file);
+  return cleared === undefined || save(file, rest);
+}
+
+function save(file: string, saved: Record<string, unknown>): boolean {
   try {
-    writeFileAtomic(file, JSON.stringify({ ...readSaved(file), ...changes }, null, 2));
+    writeFileAtomic(file, JSON.stringify(saved, null, 2));
+    return true;
   } catch (error) {
     console.warn(`Could not save settings to ${file}:`, error);
+    return false;
   }
 }
