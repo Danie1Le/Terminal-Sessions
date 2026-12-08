@@ -10,6 +10,8 @@ export function writeFileAtomic(file: string, text: string, mode?: number) {
   const temporary = `${file}.terminal-sessions-tmp`;
   try {
     mkdirSync(dirname(file), { recursive: true });
+    // A leftover from a crashed write would keep its own permissions: `mode` only applies to a file this creates.
+    rmSync(temporary, { force: true });
     writeFileSync(temporary, text, mode === undefined ? {} : { mode });
     renameSync(temporary, file);
   } catch (error) {
