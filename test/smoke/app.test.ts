@@ -566,6 +566,26 @@ describe('Global hotkey (#5)', () => {
   });
 });
 
+/**
+ * Runs `app`'s main-process handler for `channel` as if the page whose URL ends with `page` had
+ * invoked it with `value` (pages here can't name a channel themselves). 'refused' if it threw.
+ */
+function invokeAs(app: ElectronApplication, page: string, channel: string, value: unknown) {
+  return app.evaluate(
+    async ({ ipcMain, webContents }, [page, channel, value]) => {
+      const sender = webContents.getAllWebContents().find((c) => c.getURL().endsWith(page as string));
+      // Electron's internal table of the functions given to ipcMain.handle.
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, value: unknown) => unknown> })._invokeHandlers;
+      try {
+        return await handlers.get(channel as string)!({ sender }, value);
+      } catch {
+        return 'refused';
+      }
+    },
+    [page, channel, value] as const,
+  );
+}
+
 describe('Hotkey in Settings (#5)', () => {
   // A second copy with a userData folder of its own runs beside the first, which holds the default
   // hotkey, so this copy finds it taken, as if another app held it.
@@ -628,6 +648,26 @@ describe('Hotkey in Settings (#5)', () => {
     await expect.poll(holdsF9).toBe(false);
     await settings.keyboard.press('Escape');
     await expect.poll(holdsF9).toBe(true);
+
+    // Only the Settings page may change the hotkey, and main refuses a chord the recorder would not make.
+    expect(await invokeAs(other, 'settings.html', 'settings:hotkey-status', undefined)).toMatchObject({ problem: null });
+    expect(await invokeAs(other, 'indicator.html', 'settings:choose-hotkey', 'Control+Alt+Shift+F8')).toBe('refused');
+    expect(await invokeAs(other, 'peek.html', 'settings:recording-hotkey', true)).toBe('refused');
+    expect(await invokeAs(other, 'settings.html', 'settings:choose-hotkey', 'K')).toBe('refused');
+    if (process.platform === 'win32') {
+      expect(await invokeAs(other, 'settings.html', 'settings:choose-hotkey', 'Control+Alt+K')).toBe('refused');
+    }
+    expect(await holdsF9()).toBe(true);
+
+    // Another app takes the chord while it is let go: cancelling says the hotkey is off, here and in the tray.
+    await settings.locator('#hotkey').click();
+    await expect.poll(holdsF9).toBe(false);
+    expect(await app.evaluate(({ globalShortcut }) => globalShortcut.register('Control+Alt+Shift+F9', () => {}))).toBe(true);
+    await settings.keyboard.press('Escape');
+    await expect.poll(() => settings.locator('#hotkey-status').textContent()).toMatch(/F9 is in use by another app$/);
+    expect(await settings.locator('#hotkey').textContent()).toBe('None');
+    expect((await trayLabels()).some((label) => label?.startsWith('Hotkey off'))).toBe(true);
+    await app.evaluate(({ globalShortcut }) => globalShortcut.unregister('Control+Alt+Shift+F9'));
   });
 
   it('holds the saved hotkey after a restart, having let it go on quit', async () => {

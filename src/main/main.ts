@@ -6,7 +6,7 @@ import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { startHookServer, type HookServer } from './hook-server';
-import { chooseHotkey, createHotkey } from './hotkey';
+import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
 import { handleFrom, isBoolean, onRectFrom } from './ipc-input';
 import { syncLoginItem } from './login-item';
@@ -36,7 +36,7 @@ else app.whenReady().then(() => {
   const settings = readSettings(settingsFile);
   syncLoginItem(settings.launchAtLogin, app);
   // Closing Settings mid-recording gives the hotkey back its chord.
-  const settingsWindow = createSettingsWindow(() => hotkey.resume());
+  const settingsWindow = createSettingsWindow(() => endRecording());
   tray = createTray(settings, {
     onEdgeChosen: moveToEdge,
     onLaunchAtLoginChosen: (launchAtLogin) => {
@@ -130,16 +130,24 @@ else app.whenReady().then(() => {
     dispatch({ type: 'hotkeyPressed' });
     peek.focus(); // The Peek the dispatch showed; nothing if it closed it.
   });
-  const tryHotkey = (accelerator: string) =>
-    chooseHotkey(hotkey, accelerator, process.platform, (note) => tray?.setNote('hotkey', note));
+  const hotkeyNote = (note: string | null) => tray?.setNote('hotkey', note);
+  const tryHotkey = (accelerator: string) => chooseHotkey(hotkey, accelerator, process.platform, hotkeyNote);
   let hotkeyStatus: HotkeyStatus = tryHotkey(settings.hotkey);
+  /** Ends a recording that chose nothing; another app may have taken the chord meanwhile. */
+  function endRecording() {
+    return (hotkeyStatus = resumeHotkey(hotkey, hotkeyStatus, process.platform, hotkeyNote));
+  }
   handleFrom(IPC.hotkeyStatus, settingsWindow.isPage, (value): value is undefined => value === undefined, () => hotkeyStatus);
   handleFrom(IPC.chooseHotkey, settingsWindow.isPage, isHotkeyText, (accelerator) => {
     hotkeyStatus = tryHotkey(accelerator);
     if (hotkeyStatus.problem === null) writeSettings(settingsFile, { hotkey: accelerator });
     return hotkeyStatus;
   });
-  handleFrom(IPC.recordingHotkey, settingsWindow.isPage, isBoolean, (recording) => (recording ? hotkey.pause() : hotkey.resume()));
+  handleFrom(IPC.recordingHotkey, settingsWindow.isPage, isBoolean, (recording) => {
+    if (!recording) return endRecording();
+    hotkey.pause();
+    return hotkeyStatus;
+  });
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());
 

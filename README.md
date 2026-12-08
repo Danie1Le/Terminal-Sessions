@@ -53,7 +53,7 @@ Ctrl+Shift+Space (Cmd+Shift+Space on macOS) opens the Peek from any app with cla
 
 Why this chord: neither OS assigns it (Windows reserves Win+… and Alt+Space, macOS Cmd+Space and Ctrl+Space; launchers and Claude's own quick entry use Alt/Option+Space); it has no Ctrl+Alt, which many Windows keyboard layouts read as AltGr for typing characters; and Space sits in the same place on every layout. Some apps use it inside themselves (VS Code's parameter hints, Word's non-breaking space); if it gets in your way, change it.
 
-Change it from the tray: Settings… opens a small window; click the field and press the new chord (it needs Ctrl, Alt or Win/Cmd). It is used and saved (`hotkey` in `settings.json`) only if the OS gives it to the app; if another app holds it, the window says so and the old one stays. If the hotkey can't be had at start, the app runs without one and the tray menu and tooltip say `Hotkey off: … is in use by another app`.
+Change it from the tray: Settings… opens a small window; click the field and press the new chord (it needs Ctrl, Alt or Win/Cmd, and on Windows not Ctrl+Alt alone, which is AltGr). On Windows a letter or symbol key is saved as your layout labels it (AZERTY's A is A); on macOS by its position, as macOS reads shortcuts. It is used and saved (`hotkey` in `settings.json`) only if the OS gives it to the app; if another app holds it, the window says so and the old one stays. If the hotkey can't be had at start, the app runs without one and the tray menu and tooltip say `Hotkey off: … is in use by another app`.
 
 ## Run
 
@@ -105,6 +105,8 @@ The hotkey (#5), by hand:
 - In another app, press Ctrl+Shift+Space (Cmd+Shift+Space): the Peek slides out with the caret in claude.ai's text box; type at once. Press it again: it closes and you are typing in the app you came from. Same with Esc.
 - Open it with the hotkey, then click another app: it closes (unless you left unsent text in it).
 - Tray ▸ Settings… ▸ click the field ▸ press e.g. Ctrl+Alt+Shift+K: it shows `Saved`, the new chord works and the old one no longer does; it survives a restart.
+- On a non-US layout (e.g. French AZERTY), record Ctrl+Shift+A: Settings shows Ctrl+Shift+A and the key labelled A fires it.
+- Click the field, then have another app take the current chord before pressing Esc: the window and tray say the hotkey is off.
 - Choose a chord another app holds (or run a second copy with `--user-data-dir=<temp folder>`): the window says it is in use and the old chord keeps working. Start the app while another app holds its chord: the tray menu and tooltip say `Hotkey off: …`.
 - macOS: check that closing the Peek gives focus back to the app you were in (not verified yet; Windows does this on its own).
 
