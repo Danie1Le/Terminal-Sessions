@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chooseHotkey, createHotkey, displayAccelerator, problemText, type Shortcuts } from './hotkey';
+import { chooseHotkey, createHotkey, displayAccelerator, problemText, resumeHotkey, type Shortcuts } from './hotkey';
 
 /**
  * Stands in for Electron's globalShortcut: one system-wide table of chords, some of them already
  * held by other apps, and chords Electron can't parse throw as the real one does.
  */
 function fakeShortcuts(takenByOthers: string[] = []): Shortcuts & { press(accelerator: string): void; held(): string[] } {
+  // Mutable so a test can have another app take a chord later.
   const ours = new Map<string, () => void>();
   return {
     register(accelerator, callback) {
@@ -176,6 +177,47 @@ describe('Choosing a hotkey, at start or in Settings', () => {
 
     expect(chooseHotkey(hotkey, 'Alt+Shift+K', 'win32', note)).toEqual({ hotkey: 'Alt+Shift+K', problem: null });
     expect(note).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('Ending a recording that chose nothing', () => {
+  it('says the hotkey is off, in the tray and in Settings, when another app took the chord during the pause', () => {
+    const taken: string[] = [];
+    const hotkey = createHotkey(fakeShortcuts(taken), vi.fn());
+    const note = vi.fn();
+    const last = chooseHotkey(hotkey, 'CommandOrControl+Shift+Space', 'win32', note);
+    hotkey.pause();
+    taken.push('CommandOrControl+Shift+Space');
+
+    expect(resumeHotkey(hotkey, last, 'win32', note)).toEqual({
+      hotkey: null,
+      problem: 'Ctrl+Shift+Space is in use by another app',
+    });
+    expect(hotkey.current()).toBeNull();
+    expect(note).toHaveBeenLastCalledWith('Hotkey off: Ctrl+Shift+Space is in use by another app');
+  });
+
+  it('shows the chord taken back with no problem, dropping one about a chord not chosen', () => {
+    const hotkey = createHotkey(fakeShortcuts(['Alt+Shift+K']), vi.fn());
+    const note = vi.fn();
+    chooseHotkey(hotkey, 'CommandOrControl+Shift+Space', 'win32', note);
+    const last = chooseHotkey(hotkey, 'Alt+Shift+K', 'win32', note);
+    hotkey.pause();
+    note.mockClear();
+
+    expect(resumeHotkey(hotkey, last, 'win32', note)).toEqual({ hotkey: 'Ctrl+Shift+Space', problem: null });
+    expect(note).not.toHaveBeenCalled();
+  });
+
+  it('keeps saying why there is no hotkey when there was none to take back', () => {
+    const hotkey = createHotkey(fakeShortcuts(['CommandOrControl+Shift+Space']), vi.fn());
+    const note = vi.fn();
+    const last = chooseHotkey(hotkey, 'CommandOrControl+Shift+Space', 'win32', note);
+    hotkey.pause();
+    note.mockClear();
+
+    expect(resumeHotkey(hotkey, last, 'win32', note)).toBe(last);
+    expect(note).not.toHaveBeenCalled();
   });
 });
 

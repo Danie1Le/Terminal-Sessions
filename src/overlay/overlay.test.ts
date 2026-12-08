@@ -655,6 +655,49 @@ describe('Hotkey (#5)', () => {
     expect(overlay.view().peek).toBe('closed');
   });
 
+  it('closes a hover-opened Peek the user clicked into', () => {
+    const { overlay } = openPeek();
+    overlay.dispatch({ type: 'peekFocused' });
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+
+    expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('summons a hover-opened Peek when pressed on the last moment of the close grace', () => {
+    const { clock, overlay } = openPeek();
+    overlay.dispatch({ type: 'indicatorLeft' });
+    overlay.dispatch({ type: 'hotZoneLeft' });
+    clock.advance(PEEK_CLOSE_GRACE_MS - 1);
+    overlay.dispatch({ type: 'tick' });
+
+    summon(overlay);
+    clock.advance(1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().peek).toBe('open-focused');
+    settle(clock, overlay);
+
+    expect(overlay.view().peek).toBe('open-focused');
+  });
+
+  it('closes on a second press with a draft unsent, and the draft still holds it on the next hover-open', () => {
+    const { clock, overlay } = hiddenOverlay();
+    summon(overlay);
+    overlay.dispatch({ type: 'draftChanged', empty: false });
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    expect(overlay.view().peek).toBe('closed');
+
+    overlay.dispatch({ type: 'hotZoneEntered' });
+    overlay.dispatch({ type: 'indicatorEntered' });
+    clock.advance(PEEK_OPEN_DELAY_MS);
+    overlay.dispatch({ type: 'tick' });
+    overlay.dispatch({ type: 'indicatorLeft' });
+    overlay.dispatch({ type: 'hotZoneLeft' });
+    settle(clock, overlay);
+    expect(overlay.view().peek).toBe('open-unfocused');
+  });
+
   it('takes over a pending hover-open and the Done card', () => {
     const { clock, overlay } = hiddenOverlay();
     overlay.dispatch(status('a', 'done', 'Fixed it'));

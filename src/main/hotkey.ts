@@ -31,8 +31,11 @@ export interface Hotkey {
    * before any window sees it, so otherwise pressing it there would open the Peek instead.
    */
   pause(): void;
-  /** Takes the paused chord back, if the pause wasn't ended by `use`. */
-  resume(): void;
+  /**
+   * Takes the paused chord back, if the pause wasn't ended by `use`. Fails 'taken' if another app
+   * took it meanwhile, which leaves no hotkey.
+   */
+  resume(): HotkeyResult;
   /** Lets the chord go, so other apps can have it once this one quits. */
   release(): void;
 }
@@ -50,10 +53,12 @@ export function createHotkey(shortcuts: Shortcuts, onPress: () => void): Hotkey 
     }
   }
 
-  function resume() {
-    if (!paused) return;
+  function resume(): HotkeyResult {
+    if (!paused) return { ok: true };
     paused = false;
-    if (current !== null && !register(current).ok) current = null; // Taken by another app meanwhile.
+    const result = current === null ? ({ ok: true } as const) : register(current);
+    if (!result.ok) current = null; // Taken by another app meanwhile.
+    return result;
   }
 
   function use(accelerator: string): HotkeyResult {
@@ -96,8 +101,36 @@ export function chooseHotkey(
   platform: NodeJS.Platform,
   note: (text: string | null) => void,
 ): HotkeyStatus {
-  const result = hotkey.use(accelerator);
-  const problem = result.ok ? null : problemText(result.problem, displayAccelerator(accelerator, platform));
+  return report(hotkey, hotkey.use(accelerator), accelerator, platform, note);
+}
+
+/**
+ * Ends a Settings recording that chose nothing (cancelled, or the window closed) and says how it
+ * went: if another app took the paused chord meanwhile, there is no hotkey, and the tray says so.
+ * Otherwise a held chord shows with no problem (the last one was about a chord not chosen), and
+ * with no hotkey at all `last` stands, as it says why.
+ */
+export function resumeHotkey(
+  hotkey: Hotkey,
+  last: HotkeyStatus,
+  platform: NodeJS.Platform,
+  note: (text: string | null) => void,
+): HotkeyStatus {
+  const paused = hotkey.current();
+  const result = hotkey.resume();
+  if (!result.ok && paused !== null) return report(hotkey, result, paused, platform, note);
+  return paused === null ? last : { hotkey: displayAccelerator(paused, platform), problem: null };
+}
+
+/** The status after trying `tried`; the tray's hotkey note only while there is no hotkey at all. */
+function report(
+  hotkey: Hotkey,
+  result: HotkeyResult,
+  tried: string,
+  platform: NodeJS.Platform,
+  note: (text: string | null) => void,
+): HotkeyStatus {
+  const problem = result.ok ? null : problemText(result.problem, displayAccelerator(tried, platform));
   const current = hotkey.current();
   note(current === null && problem !== null ? `Hotkey off: ${problem}` : null);
   return { hotkey: current && displayAccelerator(current, platform), problem };
