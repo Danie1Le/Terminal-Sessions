@@ -26,7 +26,7 @@ The main process polls the cursor position for hover; the smoke test feeds it a 
 - The Indicator shows at the right edge on a fresh install, vertically centered, then hides after about 4 s.
 - Tray ▸ Position ▸ Left moves it (and the hot zone) to the left edge at once and shows it there; the Peek then opens to its right. Right moves it back, the Peek opening to its left. The choice survives a restart (saved in `settings.json` in the app's userData folder).
 - Touching that screen edge with the mouse brings it back; it hides about 4 s after the mouse moves away.
-- Clicks anywhere else, including just right of the dots, reach the app underneath.
+- Clicks anywhere else, including on the edge strip and just inside the dots (toward the screen centre), reach the app underneath.
 - The app you were typing in keeps keyboard focus throughout.
 - No taskbar / Dock entry; the tray / menu-bar icon's Quit closes the app.
 - Passing over the dots quickly does not open the Peek; resting on them for about 300 ms does, and the app you were typing in keeps focus.
