@@ -1,15 +1,12 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { BrowserWindow, app, nativeTheme, screen, systemPreferences, type Rectangle } from 'electron';
+import { BrowserWindow, app, nativeTheme, systemPreferences } from 'electron';
 import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import { IPC } from '../shared/ipc';
 import { createClaudeView } from './claude-view';
-import { INDICATOR_HIT_AREA_WIDTH } from './indicator-window';
 import { onBooleanFrom } from './ipc-input';
+import type { Placement } from './placement';
 
-/** Spec #1: about 360 x 480. */
-const WIDTH = 360;
-const HEIGHT = 480;
 /** How much of the blurred frame shows around claude.ai (on the 4 px grid). */
 const FRAME_INSET = 8;
 /**
@@ -33,22 +30,18 @@ const SLIDE_MS = 200;
 const FRAME_MS = 16;
 
 /**
- * Creates the Peek (spec #1, #4): a frameless, always-on-top, blurred window just right of the
- * Indicator, showing claude.ai. It starts hidden; `render` shows it without taking keyboard focus,
- * so hovering never steals typing from the active app. What happens in it (focus, draft, Esc) is
- * reported to `dispatch` as Overlay events; the pointer is hit-tested against `bounds` in main.ts.
+ * Creates the Peek (spec #1, #4): a frameless, always-on-top, blurred window next to the Indicator,
+ * toward the screen centre, showing claude.ai. It starts hidden; `render` shows it without taking
+ * keyboard focus, so hovering never steals typing from the active app. What happens in it (focus,
+ * draft, Esc) is reported to `dispatch` as Overlay events; main.ts hit-tests the pointer against
+ * the same placement (#18).
  */
-export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
-  const { workArea } = screen.getPrimaryDisplay();
-  const bounds: Rectangle = {
-    x: workArea.x + INDICATOR_HIT_AREA_WIDTH,
-    y: Math.round(workArea.y + (workArea.height - HEIGHT) / 2),
-    width: WIDTH,
-    height: HEIGHT,
-  };
+export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
+  const current = initial;
+  const { width, height } = initial.peek;
 
   const win = new BrowserWindow({
-    ...bounds,
+    ...initial.peek,
     frame: false,
     show: false,
     skipTaskbar: true,
@@ -73,7 +66,7 @@ export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
   void win.loadFile(path.join(__dirname, 'renderer', 'peek.html'));
 
   const claude = createClaudeView();
-  claude.setBounds({ x: FRAME_INSET, y: FRAME_INSET, width: WIDTH - 2 * FRAME_INSET, height: HEIGHT - 2 * FRAME_INSET });
+  claude.setBounds({ x: FRAME_INSET, y: FRAME_INSET, width: width - 2 * FRAME_INSET, height: height - 2 * FRAME_INSET });
   claude.setBorderRadius(VIEW_RADIUS);
   win.contentView.addChildView(claude);
 
@@ -105,15 +98,18 @@ export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
     slideTimer = undefined;
   }
 
-  /** Slides the Peek out from the Indicator while fading it in. Never focuses it. */
+  /** Slides the Peek out from the Indicator, away from the edge, while fading it in. Never focuses it. */
   function slideIn() {
     const travel = systemPreferences.getAnimationSettings().prefersReducedMotion ? 0 : SLIDE_PX;
+    // It starts nearer the edge: left of its place on the left edge, right of it on the right.
+    const towardEdge = current.edge === 'left' ? -1 : 1;
     const start = performance.now();
     const step = () => {
       if (win.isDestroyed()) return stopSlide();
       const t = Math.min(1, (performance.now() - start) / SLIDE_MS);
       const eased = 1 - (1 - t) ** 3;
-      win.setPosition(Math.round(bounds.x - travel * (1 - eased)), bounds.y);
+      const { x, y } = current.peek;
+      win.setPosition(Math.round(x + towardEdge * travel * (1 - eased)), y);
       win.setOpacity(opacity * eased);
       if (t === 1) stopSlide();
     };
@@ -139,5 +135,5 @@ export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
     }
   }
 
-  return { bounds, render };
+  return { render };
 }

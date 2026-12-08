@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { app, screen, type Tray } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
@@ -5,7 +6,9 @@ import { IPC, type PageRect } from '../shared/ipc';
 import { createIndicatorWindow } from './indicator-window';
 import { onRectFrom } from './ipc-input';
 import { createPeekWindow } from './peek-window';
-import { pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
+import { placement } from './placement';
+import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
+import { readSettings } from './settings';
 import { createTray } from './tray';
 
 /**
@@ -20,15 +23,26 @@ let tray: Tray | undefined;
 
 app.whenReady().then(() => {
   app.dock?.hide();
+  const settingsFile = path.join(app.getPath('userData'), 'settings.json');
+  const { edge } = readSettings(settingsFile);
   tray = createTray();
-  app.on('before-quit', () => tray?.destroy());
 
-  const indicator = createIndicatorWindow();
+  /** Where the windows are and the pointer is hit-tested: one placement, so they never disagree. */
+  const layout = placement(edge, screen.getPrimaryDisplay().workArea);
+  const indicator = createIndicatorWindow(layout);
   // Monotonic, so a system clock change can't stretch or skip the auto-hide.
   const clock = performance;
   const overlay = createOverlay(clock);
-  const peek = createPeekWindow(dispatch);
+  const peek = createPeekWindow(layout, dispatch);
   let wakeTimer: NodeJS.Timeout | undefined;
+  // The windows are destroyed while the app quits; nothing may draw into or measure them after.
+  let quitting = false;
+  app.on('before-quit', () => {
+    tray?.destroy();
+    quitting = true;
+    clearInterval(pointerPoll);
+    clearTimeout(wakeTimer);
+  });
 
   /** Feeds one event to the state machine and draws the result. */
   function dispatch(event: OverlayEvent) {
@@ -38,6 +52,7 @@ app.whenReady().then(() => {
 
   /** Sends the current view and arms one timer for the next time-driven change. */
   function render() {
+    if (quitting) return; // e.g. the Peek reporting blur as it closes.
     const view = overlay.view();
     indicator.webContents.send(IPC.view, view);
     peek.render(view);
@@ -47,28 +62,33 @@ app.whenReady().then(() => {
     wakeTimer = setTimeout(() => dispatch({ type: 'tick' }), wakeAt - clock.now());
   }
 
-  // Views sent before the page loads are dropped, so draw again once it has.
-  indicator.webContents.on('did-finish-load', render);
+  // Messages sent before the page loads are dropped: once it has, tell it its edge, then draw, so
+  // it knows which side to draw against before it first shows the Indicator.
+  indicator.webContents.on('did-finish-load', () => {
+    indicator.place(layout);
+    render();
+  });
 
   let indicatorRect: PageRect | null = null;
   onRectFrom(IPC.indicatorRect, indicator.webContents, (rect) => (indicatorRect = rect));
 
   /** Where the pointer was at the last sample. */
   let regions: PointerRegions = { inHotZone: false, onIndicator: false, inPeek: false };
-  setInterval(() => {
-    const origin = indicator.bounds();
+  const pointerPoll = setInterval(() => {
+    const origin = layout.indicatorWindow;
     const next = pointerRegions(
       screen.getCursorScreenPoint(),
       {
-        workArea: screen.getPrimaryDisplay().workArea,
+        hotZone: layout.hotZone,
         // The page reports its rect relative to its window; the cursor is in screen coordinates.
         indicator: indicatorRect && { ...indicatorRect, x: origin.x + indicatorRect.x, y: origin.y + indicatorRect.y },
-        peek: peek.bounds,
+        peek: layout.peek,
       },
       overlay.view().indicator === 'visible',
     );
     const events = pointerEvents(regions, next);
-    if (next.inHotZone !== regions.inHotZone) indicator.setInteractive(next.inHotZone);
+    const capture = clickCaptureChange(regions, next);
+    if (capture !== null) indicator.setInteractive(capture);
     regions = next;
     events.forEach(dispatch);
   }, POINTER_POLL_MS);

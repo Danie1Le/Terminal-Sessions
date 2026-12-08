@@ -1,10 +1,15 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, and
-// the network for claude.ai in the Peek.
+// the network for claude.ai in the Peek. Runs as a fresh install, in a userData folder of its own,
+// so it starts on the right edge (#18) and never touches the user's settings or claude.ai sign-in.
 let app: ElectronApplication;
 let page: Page;
+const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
 
 const INDICATOR = 'Terminal-Sessions Indicator';
 const PEEK = 'Terminal-Sessions Peek';
@@ -49,18 +54,73 @@ async function moveCursorAway() {
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
 
-/** Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. */
-async function hoverIndicatorUntilPeekOpens() {
-  await moveCursorAway();
-  await moveCursor(1, 100);
-  // The Indicator window sits at the work area's origin, so page coordinates are work-area ones.
+type Edge = 'left' | 'right';
+
+/** Touches a screen edge; a fresh install puts the hot zone on the right. */
+const touchEdge = (edge: Edge) =>
+  app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea.width - 1).then((x) => moveCursor(edge === 'left' ? 0 : x, 100));
+
+/** Rests the cursor on the middle of the Indicator's hit area. */
+async function moveCursorOntoIndicator() {
   const box = (await page.locator('#indicator').boundingBox())!;
-  await moveCursor(box.x + box.width / 2, box.y + box.height / 2);
+  // Page coordinates are relative to the Indicator window, which sits against the work area's right side.
+  const offset = await app.evaluate(({ BrowserWindow, screen }, title) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+    return w.getBounds().x - screen.getPrimaryDisplay().workArea.x;
+  }, INDICATOR);
+  await moveCursor(offset + box.x + box.width / 2, box.y + box.height / 2);
+}
+
+/** Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. */
+async function hoverIndicatorUntilPeekOpens(edge: Edge = 'right') {
+  await moveCursorAway();
+  await touchEdge(edge);
+  // Wait for a pointer sample to see the edge: the hidden Indicator can't be rested on.
+  await expect.poll(() => page.locator('#indicator').getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
+  await moveCursorOntoIndicator();
   await expect.poll(peekVisible, { timeout: 2_000 }).toBe(true);
 }
 
-beforeAll(async () => {
-  app = await electron.launch({ args: ['.'] });
+/**
+ * Which way the hidden Indicator's dots sit off their place, so which side they slide in from:
+ * -1 left, 1 right, 0 in place (reduced motion). Waits for the hide to finish first.
+ */
+async function hiddenDotsSide() {
+  await expect.poll(() => page.locator('#indicator').getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+  return page.evaluate(async () => {
+    const dots = document.querySelector('#indicator .dots')!;
+    await Promise.all(dots.getAnimations().map((a) => a.finished));
+    return Math.sign(new DOMMatrix(getComputedStyle(dots).transform).m41);
+  });
+}
+
+/** Whether the Indicator page asks for reduced motion (the slides then become fades). */
+const reducedMotion = () => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+/** Opens the Peek by hovering, recording every x it passes through on the way (the slide-in). */
+async function peekSlideOnOpen(edge: Edge) {
+  await app.evaluate(({ BrowserWindow }, title) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+    const xs: number[] = [];
+    (globalThis as { peekXs?: number[] }).peekXs = xs;
+    w.on('move', () => xs.push(w.getBounds().x));
+  }, PEEK);
+
+  await hoverIndicatorUntilPeekOpens(edge);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  return app.evaluate(({ BrowserWindow, systemPreferences }, title) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+    return {
+      xs: (globalThis as { peekXs?: number[] }).peekXs!,
+      final: w.getBounds().x,
+      reducedMotion: systemPreferences.getAnimationSettings().prefersReducedMotion,
+    };
+  }, PEEK);
+}
+
+/** Starts the app with the test's userData folder and waits for the Indicator to show. */
+async function launch() {
+  app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`] });
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -72,18 +132,25 @@ beforeAll(async () => {
     page = app.windows().find((p) => p.url().endsWith('indicator.html'))!;
     if (!page || !(await windowState(INDICATOR)).visible) throw new Error('Indicator not shown yet');
   });
-});
+}
+
+beforeAll(launch);
 
 afterAll(async () => {
   await app?.close();
+  rmSync(userData, { recursive: true, force: true });
 });
 
 describe('Indicator window', () => {
-  it('is created always-on-top, frameless and transparent at the primary display left edge', async () => {
+  it('runs in the test userData folder, not the user own', async () => {
+    expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(userData);
+  });
+
+  it('is created always-on-top, frameless and transparent at the primary display right edge on a fresh install', async () => {
     const win = await app.evaluate(async ({ BrowserWindow, screen }, title) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
-      // The window's top-right pixel is away from the Indicator: alpha 0 only if the window is transparent.
-      const corner = await w.webContents.capturePage({ x: w.getContentBounds().width - 1, y: 0, width: 1, height: 1 });
+      // The window's top-left pixel is away from the Indicator: alpha 0 only if the window is transparent.
+      const corner = await w.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
       return {
         alwaysOnTop: w.isAlwaysOnTop(),
         // A framed window's content area is smaller than its outer bounds (title bar, borders).
@@ -99,33 +166,33 @@ describe('Indicator window', () => {
     expect(win.contentBounds).toEqual(win.bounds);
     expect(win.cornerAlpha).toBe(0);
     expect(win.focusable).toBe(false);
-    expect(win.bounds.x).toBe(win.workArea.x);
+    expect(win.bounds.x + win.bounds.width).toBe(win.workArea.x + win.workArea.width);
     expect(win.bounds.y).toBe(win.workArea.y);
     expect(win.bounds.height).toBe(win.workArea.height);
   });
 
-  it('draws the Indicator vertically centered against the left edge', async () => {
+  it('draws the Indicator vertically centered against the right edge', async () => {
     const box = await page.locator('#indicator .dots').boundingBox();
-    const height = await page.evaluate(() => window.innerHeight);
+    const { width, height } = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
 
     expect(box).not.toBeNull();
-    expect(box!.x).toBeLessThan(10);
+    expect(width - (box!.x + box!.width)).toBeLessThan(10);
     expect(Math.abs(box!.y + box!.height / 2 - height / 2)).toBeLessThanOrEqual(1);
   });
 
   // The fake cursor covers cursor poll -> state machine -> page, not the real OS cursor (README manual checklist).
-  it('auto-hides, then reappears when the pointer enters the hot zone', async () => {
+  it('auto-hides off to the right, then reappears when the pointer enters the hot zone', async () => {
     const indicator = page.locator('#indicator');
-    await expect.poll(() => indicator.getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+    expect(await hiddenDotsSide()).toBe((await reducedMotion()) ? 0 : 1);
 
-    await moveCursor(1, 100);
+    await touchEdge('right');
 
     await expect.poll(() => indicator.getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
   });
 });
 
 describe('Peek window', () => {
-  it('is created hidden, frameless and always-on-top, 360 x 480 just right of the Indicator', async () => {
+  it('is created hidden, frameless and always-on-top, 360 x 480 just left of the right-edge Indicator', async () => {
     const win = await app.evaluate(({ BrowserWindow, screen }, title) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
       return {
@@ -140,7 +207,7 @@ describe('Peek window', () => {
     expect(win.visible).toBe(false);
     expect(win.alwaysOnTop).toBe(true);
     expect(win.contentBounds).toEqual(win.bounds);
-    expect(win.bounds).toMatchObject({ x: win.workArea.x + 24, width: 360, height: 480 });
+    expect(win.bounds).toMatchObject({ x: win.workArea.x + win.workArea.width - 24 - 360, width: 360, height: 480 });
   });
 
   it('shows claude.ai with no Node, in a persistent partition of its own', async () => {
@@ -236,6 +303,21 @@ describe('Peek window', () => {
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
+  it('slides out from the right-edge Indicator toward the screen centre (in place under reduced motion)', async () => {
+    const slide = await peekSlideOnOpen('right');
+
+    if (slide.reducedMotion) {
+      expect(slide.xs.every((x) => x === slide.final)).toBe(true);
+    } else {
+      // Starts nearer the right edge and moves left, never past where it settles.
+      expect(slide.xs[0]).toBeGreaterThan(slide.final);
+      expect(slide.xs.every((x) => x >= slide.final)).toBe(true);
+      expect(slide.xs.at(-1)).toBe(slide.final);
+    }
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
   // Loads Google's real sign-in page (network); types nothing into it.
   it('opens Google sign-in as a popup in the same partition, and returns to claude.ai in the Peek', async () => {
     const popupState = () =>
@@ -258,5 +340,39 @@ describe('Peek window', () => {
 
     await expect.poll(popupState, { timeout: 5_000 }).toBeUndefined();
     await expect.poll(() => inClaudeView({ run: 'location.origin' }), { timeout: 10_000 }).toBe('https://claude.ai');
+  });
+});
+
+describe('Position across restarts', () => {
+  it('starts on the left edge when left was saved, with the Peek just right of the Indicator', async () => {
+    await app.close();
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ edge: 'left' }));
+    await launch();
+
+    const placed = await app.evaluate(({ BrowserWindow, screen }, titles) => {
+      const bounds = (title: string) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getBounds();
+      return { indicator: bounds(titles[0]), peek: bounds(titles[1]), workArea: screen.getPrimaryDisplay().workArea };
+    }, [INDICATOR, PEEK]);
+    const dots = (await page.locator('#indicator .dots').boundingBox())!;
+
+    expect(placed.indicator.x).toBe(placed.workArea.x);
+    expect(placed.peek.x).toBe(placed.workArea.x + 24);
+    expect(dots.x).toBeLessThan(10);
+  });
+
+  it('mirrors the slides on the left edge: the dots hide off to the left, the Peek slides out rightward', async () => {
+    expect(await hiddenDotsSide()).toBe((await reducedMotion()) ? 0 : -1);
+
+    const slide = await peekSlideOnOpen('left');
+    if (slide.reducedMotion) {
+      expect(slide.xs.every((x) => x === slide.final)).toBe(true);
+    } else {
+      // Starts nearer the left edge and moves right, never past where it settles.
+      expect(slide.xs[0]).toBeLessThan(slide.final);
+      expect(slide.xs.every((x) => x <= slide.final)).toBe(true);
+      expect(slide.xs.at(-1)).toBe(slide.final);
+    }
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 });
