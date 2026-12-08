@@ -58,8 +58,8 @@ export function startHookServer(port: number, onEvent: (event: HookEvent) => voi
       // Answer first: the hook only needs to know it arrived.
       reply(res, 204);
       // Node joins a repeated header with ", ", which the adapter refuses like any other bad id.
-      const bridgeSession = req.headers[BRIDGE_SESSION_HEADER.toLowerCase()];
-      const event = eventFromHook(payload, typeof bridgeSession === 'string' ? bridgeSession : undefined);
+      const codeSessionPageId = req.headers[BRIDGE_SESSION_HEADER.toLowerCase()];
+      const event = eventFromHook(payload, typeof codeSessionPageId === 'string' ? codeSessionPageId : undefined);
       if (event) onEvent(event);
     });
   });

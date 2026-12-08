@@ -6,7 +6,7 @@
  * (code.claude.com/docs/en/hooks, "Hook input").
  */
 import type { OverlayEvent, Status } from '../overlay/overlay';
-import { CODE_SESSIONS_PAGE } from './claude-policy';
+import { CODE_SESSION_ID, CODE_SESSIONS_PAGE, claudePage } from './claude-policy';
 
 /** What a hook can tell the overlay. */
 export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnded' }>;
@@ -32,18 +32,10 @@ const NAME_MAX = 200;
 const FALLBACK_NAME = 'Code session';
 
 /**
- * A Code session's Remote Control id as Claude Code gives it (CLAUDE_CODE_BRIDGE_SESSION_ID, docs:
- * env-vars): `session_` and then letters, digits, `_` or `-`, the characters of its session ids in
- * Claude Code's own API paths. Anything else, from any local program, never reaches a URL. At most
- * 128 characters in all, within the `/code/<id>` rule of claudePage (claude-policy.ts), which checks again.
- */
-const BRIDGE_SESSION_ID = /^session_[A-Za-z0-9_-]{1,120}$/;
-
-/**
  * The event `payload` reports, or null if it reports none (unknown, irrelevant or malformed).
- * `bridgeSession` is the hook's Remote Control id header (hook-server.ts), if it sent one.
+ * `codeSessionPageId` is the Code session's Remote Control id from the hook's header (hook-server.ts), if it sent one.
  */
-export function eventFromHook(payload: unknown, bridgeSession?: string): HookEvent | null {
+export function eventFromHook(payload: unknown, codeSessionPageId?: string): HookEvent | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const hook = payload as Record<string, unknown>;
   if (typeof hook.session_id !== 'string' || hook.session_id === '') return null;
@@ -56,7 +48,7 @@ export function eventFromHook(payload: unknown, bridgeSession?: string): HookEve
     status,
     firstLine,
     source: 'hook',
-    page: pageOf(bridgeSession),
+    page: pageOf(codeSessionPageId),
   });
 
   switch (hook.hook_event_name) {
@@ -86,10 +78,13 @@ export function eventFromHook(payload: unknown, bridgeSession?: string): HookEve
 
 /**
  * Where the Peek opens for the Code session (#8): its own claude.ai page when it sent a well-formed
- * Remote Control id (Claude Code's own URL is claude.ai/code/<that id>), else the Code session list.
+ * Remote Control id (Claude Code's own URL is claude.ai/code/<that id>), else the Code session list,
+ * as the payload's `session_id` is Claude Code's local id, not the one in the page's URL. Every
+ * page goes through claudePage, the one allowlist.
  */
-function pageOf(bridgeSession: string | undefined): string {
-  return bridgeSession && BRIDGE_SESSION_ID.test(bridgeSession) ? `${CODE_SESSIONS_PAGE}/${bridgeSession}` : CODE_SESSIONS_PAGE;
+function pageOf(codeSessionPageId: string | undefined): string {
+  const own = codeSessionPageId && CODE_SESSION_ID.test(codeSessionPageId) ? claudePage(`${CODE_SESSIONS_PAGE}/${codeSessionPageId}`) : null;
+  return own ?? CODE_SESSIONS_PAGE;
 }
 
 /** The title the user gave the Code session, else the folder it runs in (Windows or POSIX path). */
