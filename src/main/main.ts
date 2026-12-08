@@ -9,6 +9,7 @@ import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
+import { HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { startHookServer, type HookServer } from './hook-server';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
@@ -39,7 +40,11 @@ let tray: AppTray | undefined;
 
 const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 
-if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
+// A Claude Code hook ran this executable as the forwarder (#65, ADR 0003): pass the event on and
+// exit 0, before anything else starts (no lock, no windows, no tray).
+if (process.argv.includes(HOOK_FLAG)) {
+  void runForwarder(process.argv, process.env).finally(() => app.exit(0));
+} else if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
   const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile());
   if (message) console.error(message);
   app.exit(code);
