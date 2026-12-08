@@ -28,6 +28,8 @@ const TITLE_MAX = 200;
 const WATCH_POLL_MS = 1_000;
 /** What a row says when its file can't be read. */
 const UNREADABLE = 'Couldn’t read this session’s file';
+/** A row's title when its file names none. */
+const UNTITLED = 'Untitled session';
 
 /**
  * Claude Code's config folder: CLAUDE_CONFIG_DIR if set, else ~/.claude, as Claude Code reads it.
@@ -74,16 +76,16 @@ export function createClaudeCodeProvider(configDir: string): Provider {
    * and behaves the same on every OS.
    */
   function watch(onChange: () => void) {
-    let last: string | null = null;
+    let lastFingerprint: string | null = null;
     let busy = false;
     let stopped = false;
     const poll = async () => {
       if (busy) return; // A slow disk: the next poll after this one finishes compares again.
       busy = true;
-      const now = (await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`).join('\n');
+      const fingerprint = (await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`).join('\n');
       busy = false;
-      if (now === last || stopped) return;
-      last = now;
+      if (fingerprint === lastFingerprint || stopped) return;
+      lastFingerprint = fingerprint;
       onChange();
     };
     const timer = setInterval(poll, WATCH_POLL_MS);
@@ -107,6 +109,8 @@ interface TranscriptFile {
 /**
  * Every session's transcript: `*.jsonl` directly in each project folder (subagents
  * sit deeper). An empty file, just created, isn't a session yet; one that vanished midway is skipped.
+ * So is anything stat says isn't a regular file: opening a FIFO blocks until a writer comes, which
+ * would hold up every later list (#67 review).
  */
 async function transcriptFiles(projects: string): Promise<TranscriptFile[]> {
   const folders = await readdir(projects, { withFileTypes: true }).catch(() => []);
@@ -117,7 +121,7 @@ async function transcriptFiles(projects: string): Promise<TranscriptFile[]> {
     const names = (await readdir(dir).catch(() => [])).filter((name) => name.endsWith('.jsonl'));
     const infos = await Promise.all(names.map((name) => stat(join(dir, name)).catch(() => null)));
     infos.forEach((info, i) => {
-      if (info && !(info.isFile() && info.size === 0)) files.push({ file: join(dir, names[i]), size: info.size, mtimeMs: info.mtimeMs });
+      if (info?.isFile() && info.size > 0) files.push({ file: join(dir, names[i]), size: info.size, mtimeMs: info.mtimeMs });
     });
   }
   return files;
@@ -126,7 +130,7 @@ async function transcriptFiles(projects: string): Promise<TranscriptFile[]> {
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
 async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<SessionSummary> {
   const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK };
-  const unreadable = { ...row, title: 'Untitled session', project: null, lastActivity: mtimeMs, problem: UNREADABLE };
+  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, problem: UNREADABLE };
   let ends: Ends;
   try {
     ends = await readEnds(file, size);
@@ -148,7 +152,7 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Sessi
         newest('ai-title', 'aiTitle') ??
         entries.map(prompt).find((p) => p !== null) ??
         newest('last-prompt', 'lastPrompt') ??
-        'Untitled session',
+        UNTITLED,
     ),
     project: cwd === null ? null : folderName(cwd),
     lastActivity: times.length ? times.reduce((a, b) => Math.max(a, b)) : mtimeMs,
@@ -218,9 +222,14 @@ const WRAPPER = /^<(command-name|command-message|command-args|local-command-stdo
 function prompt(entry: Entry): string | null {
   if (entry.type !== 'user' || entry.isMeta === true || entry.isSidechain === true || !isObject(entry.message)) return null;
   const { content } = entry.message;
-  const typed = Array.isArray(content) ? content.find((part) => isObject(part) && part.type === 'text')?.text : content;
-  const value = text(typed);
-  return value === null || WRAPPER.test(value.trimStart()) ? null : value;
+  // A message is a string, or a list of parts where Claude Code's context (a reminder) often comes
+  // before what the user typed: the first text part that is neither blank nor a wrapper.
+  const parts = Array.isArray(content) ? content.map((part) => (isObject(part) && part.type === 'text' ? part.text : null)) : [content];
+  for (const part of parts) {
+    const value = text(part);
+    if (value !== null && !WRAPPER.test(value.trimStart())) return value;
+  }
+  return null;
 }
 
 /** Whitespace collapsed to single spaces, cut to TITLE_MAX. */
