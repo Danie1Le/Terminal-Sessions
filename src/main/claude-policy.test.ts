@@ -6,9 +6,6 @@ describe('claude.ai navigation policy', () => {
     'https://claude.ai/',
     'https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666',
     'https://claude.ai/login?returnTo=%2Fnew',
-    'https://www.anthropic.com/legal/consumer-terms',
-    'https://console.anthropic.com/',
-    'https://support.claude.ai/',
     // "Continue with Google" signs in on Google's own page, so it has to load in the Peek.
     'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=https%3A%2F%2Fclaude.ai%2F',
     'https://accounts.google.com/v3/signin/identifier',
@@ -18,6 +15,13 @@ describe('claude.ai navigation policy', () => {
 
   it.each([
     'https://github.com/anthropics',
+    // Exact host only: subdomains (some run by third parties) and anthropic.com leave the Peek.
+    'https://support.claude.ai/',
+    'https://status.claude.ai/',
+    'https://www.claude.ai/',
+    'https://anthropic.com/',
+    'https://www.anthropic.com/legal/consumer-terms',
+    'https://console.anthropic.com/',
     'https://claude.ai.example.com/',
     'https://notclaude.ai/',
     'https://anthropic.com.example.net/',
