@@ -159,8 +159,37 @@ describe('Peek window', () => {
     expect(nodeInPage).toEqual(['undefined', 'undefined']);
   });
 
-  // From here on a stand-in page with a contenteditable box replaces claude.ai, so the tests can
-  // type and watch keys without signing in.
+  // From here on a stand-in page replaces claude.ai, so the tests can type and watch keys without
+  // signing in. This one runs before any test sends input, so the view has seen no click yet.
+  it('opens outside links in the default browser only right after a click, not from a frame on its own', async () => {
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as { opened?: string[] }).opened = opened;
+      shell.openExternal = async (url) => void opened.push(url);
+    });
+    const opened = () => app.evaluate(() => (globalThis as { opened?: string[] }).opened);
+    await inClaudeView({ load: 'data:text/html,<p>stand-in</p>' });
+
+    // An iframe opening a link by itself, with no click anywhere.
+    await inClaudeView({
+      run: `document.body.insertAdjacentHTML('beforeend', '<iframe srcdoc="<script>window.open(&quot;https://example.com/no-click&quot;)</script>"></iframe>')`,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(await opened()).toEqual([]);
+
+    await hoverIndicatorUntilPeekOpens();
+    await app.evaluate(({ session, webContents }) => {
+      const claude = session.fromPartition('persist:claude');
+      const contents = webContents.getAllWebContents().find((c) => c.session === claude)!;
+      for (const type of ['mouseDown', 'mouseUp'] as const) contents.sendInputEvent({ type, x: 10, y: 10, button: 'left', clickCount: 1 });
+    });
+    await inClaudeView({ run: `window.open('https://example.com/clicked'), true` });
+    await expect.poll(opened, { timeout: 2_000 }).toEqual(['https://example.com/clicked']);
+
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
   it('opens without taking focus after resting on the Indicator; Esc closes it and still reaches the page', async () => {
     await inClaudeView({ load: 'data:text/html,<div id="box" contenteditable="true"></div>' });
     await inClaudeView({ run: `addEventListener('keydown', (e) => { if (e.key === 'Escape') window.sawEsc = true })` });
@@ -188,6 +217,20 @@ describe('Peek window', () => {
     await inClaudeView({ run: `box.textContent = ''` });
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
 
+    await hoverIndicatorUntilPeekOpens();
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it('hides on Alt+F4 / Cmd+W instead of being destroyed, and opens again on hover', async () => {
+    await hoverIndicatorUntilPeekOpens();
+
+    // The same `close` a focused window gets from Alt+F4 (Windows) or Cmd+W (macOS).
+    await app.evaluate(({ BrowserWindow }, title) => {
+      BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.close();
+    }, PEEK);
+
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
     await hoverIndicatorUntilPeekOpens();
     await inClaudeView({ press: 'Escape' });
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);

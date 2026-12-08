@@ -31,12 +31,12 @@ The main process polls the cursor position for hover; the smoke test feeds it a 
 - Passing over the dots quickly does not open the Peek; resting on them for about 300 ms does, and the app you were typing in keeps focus.
 - Clicking claude.ai's text box focuses it; the Peek turns fully opaque while hovered or focused (Windows: the blurred rim shows then).
 - Moving the mouse out of the Peek closes it when the text box is empty; with unsent text (typed or pasted) it stays open until you send or clear it, or press Esc.
-- After the Peek closes, by any route, resting on the dots opens it again.
+- After the Peek closes, by any route (including Alt+F4 / Cmd+W, which hide it like Esc), resting on the dots opens it again.
 - When the Peek closes, keyboard focus goes back to the app you were in.
 - claude.ai may first show Cloudflare's "Verify you are human" check in the Peek; complete it there yourself.
-- Sign in once with "Continue with Google" (it completes inside the Peek; Apple sign-in opens in your default browser), quit, start again: still signed in. Links to other sites open in your default browser.
+- Sign in once with "Continue with Google" (it completes inside the Peek; Apple sign-in opens in your default browser), quit, start again: still signed in. Links to other sites, claude.ai's subdomains included, open in your default browser.
 
-The Peek's draft detection reads only whether the text box you last had focus in is empty (see `src/main/claude-preload.ts`).
+The Peek's draft detection reads only whether the text boxes you have had focus in are empty (see `src/main/claude-preload.ts`).
 
 ## Layout
 
