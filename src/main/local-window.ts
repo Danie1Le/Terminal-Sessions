@@ -1,6 +1,7 @@
 import path from 'node:path';
-import { BrowserWindow, type WebContents } from 'electron';
+import { BrowserWindow, app, screen, type WebContents } from 'electron';
 import { SANDBOXED, lockDownLocalPage } from './lock-down';
+import { fitWindow } from './placement';
 
 /** Which of the app's own pages a window shows, and how big. */
 export interface LocalWindowSpec {
@@ -9,6 +10,7 @@ export interface LocalWindowSpec {
   /** Its preload in dist, the page's only bridge to the main process. */
   preload: string;
   title: string;
+  /** Wanted size; shrunk to fit a smaller display (fitWindow). */
   width: number;
   height: number;
 }
@@ -18,16 +20,17 @@ export interface LocalWindowSpec {
  * first-run hooks consent screen (#7). Unlike the overlay it takes focus and may be Alt-Tabbed to
  * while open, since the user types and chooses in it. One at a time: opening it again brings the
  * open one forward. `onClosed` runs each time it closes, e.g. to end a recording the page never
- * got to end.
+ * got to end; `quitting` says the app or the OS session closed it (Quit, logoff), not the user.
  */
-export function createLocalWindow(spec: LocalWindowSpec, onClosed: () => void = () => {}) {
+export function createLocalWindow(spec: LocalWindowSpec, onClosed: (quitting: boolean) => void = () => {}) {
   let win: BrowserWindow | null = null;
+  let quitting = false;
+  app.on('before-quit', () => (quitting = true));
 
   function open() {
     if (win && !win.isDestroyed()) return win.focus();
     win = new BrowserWindow({
-      width: spec.width,
-      height: spec.height,
+      ...fitWindow(spec, screen.getPrimaryDisplay().workArea),
       show: false,
       resizable: false,
       minimizable: false,
@@ -45,15 +48,21 @@ export function createLocalWindow(spec: LocalWindowSpec, onClosed: () => void = 
     win.removeMenu();
     lockDownLocalPage(win.webContents);
     win.once('ready-to-show', () => win?.show());
+    // Windows: logoff and shutdown end the session without a before-quit.
+    win.on('session-end', () => (quitting = true));
     win.on('closed', () => {
       win = null;
-      onClosed();
+      onClosed(quitting);
     });
     void win.loadFile(path.join(__dirname, 'renderer', spec.page));
+  }
+
+  function close() {
+    if (win && !win.isDestroyed()) win.close();
   }
 
   /** Whether `contents` is this window's page, the only page allowed on its IPC channels. */
   const isPage = (contents: WebContents) => win !== null && !win.isDestroyed() && contents === win.webContents;
 
-  return { open, isPage };
+  return { open, close, isPage };
 }

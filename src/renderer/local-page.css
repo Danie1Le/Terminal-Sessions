@@ -14,7 +14,8 @@ main {
   padding: 24px;
 }
 
-h1 {
+h1,
+h2 {
   margin: 0 0 4px;
   font-size: 16px;
   font-weight: 600;
@@ -23,6 +24,11 @@ h1 {
 .help {
   margin: 0 0 16px;
   color: var(--ts-text-secondary);
+}
+
+code {
+  font: 12px/1.5 var(--ts-font-mono);
+  overflow-wrap: anywhere;
 }
 
 .status {

@@ -6,7 +6,7 @@ import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
-import { removeHooksAndForget } from './hook-choice';
+import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
 import { startHookServer, type HookServer } from './hook-server';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
@@ -167,6 +167,40 @@ else app.whenReady().then(() => {
     hotkey.pause();
     return hotkeyStatus;
   });
+  // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added.
+  // While on, each start moves them to the current hook port. The file is the user's global Claude
+  // Code settings (CLAUDE_CONFIG_DIR, as Claude Code reads it).
+  const hookChoice = createHookChoice({
+    file: claudeSettingsFile(process.env, homedir()),
+    port: settings.hookPort,
+    saved: settings.claudeHooks,
+    save: (changes) => writeSettings(settingsFile, changes),
+  });
+  // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
+  // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
+  // Quitting (tray Quit, logoff) is no answer: nothing is written and the next start asks again.
+  let answered = false;
+  const consentWindow = createLocalWindow(
+    { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
+    (quitting) => {
+      if (answered || quitting) return;
+      const { problem } = hookChoice.decline();
+      if (problem) console.warn(problem);
+    },
+  );
+  handleFrom(IPC.hooksStatus, consentWindow.isPage, isUndefined, hookChoice.status);
+  handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
+    const status = yes ? hookChoice.turn(true) : hookChoice.decline();
+    answered = status.problem === null;
+    if (answered) consentWindow.close();
+    return status;
+  });
+  if (settings.claudeHooks === null) consentWindow.open();
+  else {
+    const { problem } = hookChoice.refresh();
+    if (problem) console.warn(problem);
+  }
+
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());
 

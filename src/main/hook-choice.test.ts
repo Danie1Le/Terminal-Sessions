@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,15 +58,55 @@ describe('createHookChoice', () => {
     expect(save).toHaveBeenCalledWith({ claudeHooks: true });
   });
 
-  it('declining saves the choice and writes nothing, not even over hooks already there', () => {
-    const before = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] }] } });
+  it('declining with none of ours there writes nothing, and saves the choice', () => {
+    const before = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } });
     writeFileSync(file, before);
     const { hooks, save } = choice(null);
 
     expect(hooks.decline()).toMatchObject({ on: false, problem: null });
 
     expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(readdirSync(dir)).toEqual(['settings.json']);
     expect(save).toHaveBeenCalledWith({ claudeHooks: false });
+  });
+
+  it('declining with no file creates none', () => {
+    expect(choice(null).hooks.decline()).toMatchObject({ on: false, problem: null });
+
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('declining takes out ours already there (added by hand), then saves the choice', () => {
+    writeFileSync(file, JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] }] } }));
+    const { hooks, save } = choice(null);
+
+    expect(hooks.decline()).toMatchObject({ on: false, problem: null });
+
+    expect(ourUrls()).toEqual([]);
+    expect(save).toHaveBeenCalledWith({ claudeHooks: false });
+  });
+
+  it('declining after a yes whose choice could not be saved takes the added entries out again', () => {
+    writeFileSync(file, '{"model":"opus"}');
+    const save = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const hooks = createHookChoice({ file, port: 47615, saved: null, save });
+    expect(hooks.turn(true).problem).toMatch(/Couldn't save this choice/);
+
+    expect(hooks.decline()).toMatchObject({ on: false, problem: null });
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+    expect(save).toHaveBeenLastCalledWith({ claudeHooks: false });
+  });
+
+  it('declining saves nothing and says why when our entries cannot be taken out', () => {
+    writeFileSync(file, '{ // mine\n}');
+    const { hooks, save } = choice(null);
+
+    const status = hooks.decline();
+
+    expect(status.on).toBeNull();
+    expect(status.problem).toMatch(/not plain JSON/);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('turning off removes exactly the added entries', () => {

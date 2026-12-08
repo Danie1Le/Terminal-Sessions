@@ -34,15 +34,21 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
     return status(save({ claudeHooks: next }) ? null : UNSAVED);
   }
 
+  /** Adds (true) or removes (false) exactly our entries, then saves the choice. */
+  function turn(next: boolean): HooksStatus {
+    const result = changeSettingsFile(file, next ? (text) => addHooks(text, port) : removeHooks);
+    return result.ok ? record(next) : status(result.problem);
+  }
+
   return {
     status: () => status(null),
-    /** Adds (true) or removes (false) exactly our entries, then saves the choice. */
-    turn(next: boolean): HooksStatus {
-      const result = changeSettingsFile(file, next ? (text) => addHooks(text, port) : removeHooks);
-      return result.ok ? record(next) : status(result.problem);
-    },
-    /** No on the consent screen: saved, and the Claude Code settings are not touched at all. */
-    decline: (): HooksStatus => record(false),
+    turn,
+    /**
+     * No on the consent screen, or closing it unanswered: takes out any of our entries first (a yes
+     * whose choice couldn't be saved, or entries added by hand), so a saved no always means none are
+     * there. With none there the file isn't written at all.
+     */
+    decline: (): HooksStatus => turn(false),
     /** At start, with hooks on: moves the entries to the current port (not back, if removed by hand). */
     refresh(): HooksStatus {
       if (on !== true) return status(null);

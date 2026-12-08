@@ -8,7 +8,7 @@ await rm('dist', { recursive: true, force: true });
 await Promise.all([
   build({
     ...common,
-    entryPoints: ['src/main/main.ts', 'src/main/preload.ts', 'src/main/claude-preload.ts', 'src/main/settings-preload.ts'],
+    entryPoints: ['src/main/main.ts', 'src/main/preload.ts', 'src/main/claude-preload.ts', 'src/main/settings-preload.ts', 'src/main/consent-preload.ts'],
     outdir: 'dist',
     platform: 'node',
     format: 'cjs',
@@ -23,6 +23,8 @@ await Promise.all([
       'src/renderer/peek.css',
       'src/renderer/settings.ts',
       'src/renderer/settings.css',
+      'src/renderer/consent.ts',
+      'src/renderer/consent.css',
     ],
     outdir: 'dist/renderer',
     platform: 'browser',
@@ -33,4 +35,5 @@ await Promise.all([
 await cp('src/renderer/indicator.html', 'dist/renderer/indicator.html');
 await cp('src/renderer/peek.html', 'dist/renderer/peek.html');
 await cp('src/renderer/settings.html', 'dist/renderer/settings.html');
+await cp('src/renderer/consent.html', 'dist/renderer/consent.html');
 await cp('assets', 'dist/assets', { recursive: true });
