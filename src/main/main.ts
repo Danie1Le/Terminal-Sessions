@@ -8,13 +8,13 @@ import { moveOverlay, replaceOverlay } from './edge-move';
 import { startHookServer, type HookServer } from './hook-server';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { handleFrom, isBoolean, onRectFrom } from './ipc-input';
+import { handleFrom, isBoolean, isUndefined, onRectFrom } from './ipc-input';
 import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
 import { isHotkeyText, readSettings, writeSettings } from './settings';
-import { createSettingsWindow } from './settings-window';
+import { createLocalWindow } from './local-window';
 import { createTray, type AppTray } from './tray';
 
 /**
@@ -36,7 +36,10 @@ else app.whenReady().then(() => {
   const settings = readSettings(settingsFile);
   syncLoginItem(settings.launchAtLogin, app);
   // Closing Settings mid-recording gives the hotkey back its chord.
-  const settingsWindow = createSettingsWindow(() => endRecording());
+  const settingsWindow = createLocalWindow(
+    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 400, height: 240 },
+    () => endRecording(),
+  );
   tray = createTray(settings, {
     onEdgeChosen: moveToEdge,
     onLaunchAtLoginChosen: (launchAtLogin) => {
@@ -137,7 +140,7 @@ else app.whenReady().then(() => {
   function endRecording() {
     return (hotkeyStatus = resumeHotkey(hotkey, hotkeyStatus, process.platform, hotkeyNote));
   }
-  handleFrom(IPC.hotkeyStatus, settingsWindow.isPage, (value): value is undefined => value === undefined, () => hotkeyStatus);
+  handleFrom(IPC.hotkeyStatus, settingsWindow.isPage, isUndefined, () => hotkeyStatus);
   handleFrom(IPC.chooseHotkey, settingsWindow.isPage, isHotkeyText, (accelerator) => {
     hotkeyStatus = tryHotkey(accelerator);
     if (hotkeyStatus.problem === null) writeSettings(settingsFile, { hotkey: accelerator });

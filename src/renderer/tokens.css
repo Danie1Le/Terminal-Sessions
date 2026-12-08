@@ -37,6 +37,8 @@
 
   /* Shape */
   --ts-radius-round: 999px;
+  /* Fields, buttons and boxes in the app's own windows (Settings, consent). */
+  --ts-radius-control: 8px;
   --ts-radius-panel: 16px;
 
   /* Material: blur behind frame elements drawn over content inside a window (CSS backdrop-filter).
