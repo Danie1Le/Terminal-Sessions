@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readSettings, writeSettings } from './settings';
+import { DEFAULT_HOOK_PORT, readSettings, writeSettings, type Settings } from './settings';
 
 /** Set to make the next `renameSync` fail, as Windows does (EPERM) while something holds the target open. */
 const rename = vi.hoisted(() => ({ fail: false }));
@@ -20,6 +20,9 @@ vi.mock('node:fs', async (importOriginal) => {
 let dir: string;
 let file: string;
 
+/** A fresh install's settings. */
+const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT };
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
   file = join(dir, 'settings.json');
@@ -32,16 +35,30 @@ afterEach(() => {
 });
 
 describe('reading settings', () => {
-  it('puts a fresh install, with no settings file yet, on the right edge', () => {
-    expect(readSettings(file)).toEqual({ edge: 'right' });
+  it('puts a fresh install, with no settings file yet, on the right edge with hooks on the default port', () => {
+    expect(readSettings(file)).toEqual(defaults);
   });
 
-  it('reads back the edge it saved, across restarts', () => {
-    writeSettings(file, { edge: 'left' });
-    expect(readSettings(file)).toEqual({ edge: 'left' });
+  it('uses a hook port outside the range the OS hands out to outgoing connections', () => {
+    // Windows' and macOS's ephemeral ports start at 49152; below 1024 needs admin rights.
+    expect(DEFAULT_HOOK_PORT).toBeGreaterThanOrEqual(1024);
+    expect(DEFAULT_HOOK_PORT).toBeLessThan(49152);
+  });
 
-    writeSettings(file, { edge: 'right' });
-    expect(readSettings(file)).toEqual({ edge: 'right' });
+  it('reads back the settings it saved, across restarts', () => {
+    writeSettings(file, { edge: 'left', hookPort: 40000 });
+    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000 });
+
+    writeSettings(file, { edge: 'right', hookPort: 65535 });
+    expect(readSettings(file)).toEqual({ edge: 'right', hookPort: 65535 });
+  });
+
+  it('reads each setting on its own, so one bad value keeps the others', () => {
+    writeFileSync(file, '{"edge": "left", "hookPort": "nope"}');
+    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: DEFAULT_HOOK_PORT });
+
+    writeFileSync(file, '{"edge": "top", "hookPort": 40000}');
+    expect(readSettings(file)).toEqual({ edge: 'right', hookPort: 40000 });
   });
 
   it.each([
@@ -55,38 +72,90 @@ describe('reading settings', () => {
     ['an array', '["left"]'],
   ])('falls back to the right edge on %s', (_case, contents) => {
     writeFileSync(file, contents);
-    expect(readSettings(file)).toEqual({ edge: 'right' });
+    expect(readSettings(file)).toEqual(defaults);
   });
 
-  it('falls back to the right edge when the path is not a readable file', () => {
-    expect(readSettings(dir)).toEqual({ edge: 'right' });
+  it.each([
+    ['a port that is not a number', '"47615"'],
+    ['a fractional port', '47615.5'],
+    ['port 0 (any port: hooks could not find it)', '0'],
+    ['a port that needs admin rights', '1023'],
+    ['a port past the last one', '65536'],
+    ['a negative port', '-1'],
+  ])('falls back to the default hook port on %s', (_case, port) => {
+    writeFileSync(file, `{"hookPort": ${port}}`);
+    expect(readSettings(file).hookPort).toBe(DEFAULT_HOOK_PORT);
+  });
+
+  it.each([1024, 65535])('accepts hook port %i', (port) => {
+    writeFileSync(file, `{"hookPort": ${port}}`);
+    expect(readSettings(file).hookPort).toBe(port);
+  });
+
+  it('falls back to the defaults when the path is not a readable file', () => {
+    expect(readSettings(dir)).toEqual(defaults);
   });
 });
 
 describe('writing settings', () => {
   it('replaces the file whole, leaving no temporary file behind', () => {
+    writeSettings(file, { ...defaults, edge: 'left' });
+    writeSettings(file, defaults);
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(defaults);
+    expect(readdirSync(dir)).toEqual(['settings.json']);
+  });
+
+  it('changes only the settings it is given, keeping an edge already saved', () => {
     writeSettings(file, { edge: 'left' });
+
+    writeSettings(file, { hookPort: 40000 });
+
+    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000 });
+  });
+
+  it('keeps a hook port set by hand when the edge is saved from the tray', () => {
+    writeFileSync(file, '{"hookPort": 40000}');
+
+    writeSettings(file, { edge: 'left' });
+
+    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000 });
+  });
+
+  it('keeps keys it does not know, so a newer or hand-edited file loses nothing', () => {
+    writeFileSync(file, '{"edge": "left", "futureSetting": [1, 2]}');
+
     writeSettings(file, { edge: 'right' });
 
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'right' });
-    expect(readdirSync(dir)).toEqual(['settings.json']);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'right', futureSetting: [1, 2] });
+  });
+
+  it.each([
+    ['a corrupt file', '{"edge": "le'],
+    ['a file that is not an object', '["left"]'],
+  ])('replaces %s with just what it is given', (_case, contents) => {
+    writeFileSync(file, contents);
+
+    writeSettings(file, { edge: 'left' });
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'left' });
   });
 
   it('creates the folder if it is missing', () => {
     const nested = join(dir, 'missing', 'settings.json');
-    writeSettings(nested, { edge: 'left' });
-    expect(readSettings(nested)).toEqual({ edge: 'left' });
+    writeSettings(nested, { ...defaults, edge: 'left' });
+    expect(readSettings(nested).edge).toBe('left');
   });
 
   it('warns instead of throwing when the file cannot be written, keeping what was saved', () => {
-    writeSettings(file, { edge: 'left' });
+    writeSettings(file, { ...defaults, edge: 'left' });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // A file where the folder should be: nothing can be written under it.
     const blocked = join(file, 'settings.json');
 
-    expect(() => writeSettings(blocked, { edge: 'right' })).not.toThrow();
+    expect(() => writeSettings(blocked, defaults)).not.toThrow();
     expect(warn).toHaveBeenCalledOnce();
-    expect(readSettings(file)).toEqual({ edge: 'left' });
+    expect(readSettings(file).edge).toBe('left');
   });
 
   it('keeps the old file and leaves no temporary file when the rename fails', () => {

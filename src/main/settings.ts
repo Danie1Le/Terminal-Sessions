@@ -11,33 +11,54 @@ import type { Edge } from './placement';
 /** A fresh install's edge: a hard screen edge on most setups, where a second monitor sits to the left (#18). */
 const DEFAULT_EDGE: Edge = 'right';
 
+/**
+ * The port Claude Code's http hooks POST to on 127.0.0.1 (#6). Fixed, because the hook URL in the
+ * user's Claude Code settings names it; below the OS's ephemeral range (49152+) so outgoing
+ * connections don't take it. Changeable as `hookPort` in settings.json if another program has it.
+ */
+export const DEFAULT_HOOK_PORT = 47615;
+
 /** What is saved across restarts. */
 export interface Settings {
   /** Which edge of the primary display the Indicator lives on. */
   edge: Edge;
+  /** The loopback port the hook endpoint listens on. */
+  hookPort: number;
+}
+
+/** The JSON object saved in `file`, or an empty one if there is no file, it is unreadable or it holds no object. */
+function readSaved(file: string): Record<string, unknown> {
+  try {
+    const saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    return typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string): Settings {
-  let saved: unknown;
-  try {
-    saved = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    saved = null; // No file yet, unreadable, or not JSON.
-  }
-  const edge = (saved as { edge?: unknown } | null)?.edge;
-  return { edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE };
+  const { edge, hookPort } = readSaved(file);
+  return {
+    edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
+    // A fixed, unprivileged port: 0 would make the OS pick one the hooks can't know.
+    hookPort:
+      typeof hookPort === 'number' && Number.isInteger(hookPort) && hookPort >= 1024 && hookPort <= 65535
+        ? hookPort
+        : DEFAULT_HOOK_PORT,
+  };
 }
 
 /**
- * Saves `settings` to `file`. A failure is only logged: the choice still applies until the app
- * quits, and the previous file is left intact.
+ * Saves `changes` to `file`, keeping every other key already there (a hand-set `hookPort`, or keys
+ * a newer version wrote). A failure is only logged: the choice still applies until the app quits,
+ * and the previous file is left intact.
  */
-export function writeSettings(file: string, settings: Settings): void {
+export function writeSettings(file: string, changes: Partial<Settings>): void {
   const temporary = `${file}.tmp`;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(temporary, JSON.stringify(settings, null, 2));
+    writeFileSync(temporary, JSON.stringify({ ...readSaved(file), ...changes }, null, 2));
     renameSync(temporary, file);
   } catch (error) {
     console.warn(`Could not save settings to ${file}:`, error);
