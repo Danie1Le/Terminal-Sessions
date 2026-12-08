@@ -100,6 +100,11 @@ export interface OverlayView {
   peek: 'closed' | 'open-unfocused' | 'open-focused';
   /** Fully opaque while hovered or typed in, slightly see-through otherwise (#4). */
   peekOpacity: 'idle' | 'active';
+  /**
+   * The page the open Peek was opened on, for the Chat or Code session with something new (#8), or
+   * null to stay on the page the user last viewed. Null while closed.
+   */
+  peekPage: string | null;
 }
 
 /** A running Overlay state machine. */
@@ -128,10 +133,12 @@ export function createOverlay(clock: Clock): Overlay {
   let openAt: number | null = null;
   let closeAt: number | null = null;
   /** Each Chat or Code session's latest Status, by id, when it expires (Code sessions only), and the most important. */
-  const statuses = new Map<string, { status: Status; expiresAt: number | null }>();
+  const statuses = new Map<string, { status: Status; expiresAt: number | null; page?: string }>();
   let topStatus: Status = 'idle';
   /** The Done card on screen, and when it goes. */
-  let card: { shown: Card; until: number } | null = null;
+  let card: { shown: Card; until: number; id: string } | null = null;
+  /** The page the open Peek was opened on (OverlayView.peekPage). */
+  let peekPage: string | null = null;
 
   function rankStatuses() {
     let top = 0; // A loop, not Math.max(...spread), which throws on a huge map.
@@ -155,14 +162,14 @@ export function createOverlay(clock: Clock): Overlay {
    * Done brings the Indicator back with a card; Needs approval brings it back for the usual time.
    * Working never shows it on its own (spec #1): it only colors the dots when they are shown.
    */
-  function onStatus({ id, name, status, firstLine, source }: StatusEvent, now: number) {
+  function onStatus({ id, name, status, firstLine, source, page }: StatusEvent, now: number) {
     statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
-    statuses.set(id, { status, expiresAt: source === 'hook' ? now + CODE_SESSION_EXPIRY_MS : null });
+    statuses.set(id, { status, expiresAt: source === 'hook' ? now + CODE_SESSION_EXPIRY_MS : null, page });
     if (source === 'hook') evictOldestCodeSession();
     rankStatuses();
     if (status === 'done' && !peekOpen) {
       // An open Peek is where the user reads replies already; a card would sit over it.
-      card = { shown: { name, firstLine }, until: now + CARD_MS };
+      card = { shown: { name, firstLine }, until: now + CARD_MS, id };
     } else if (status === 'needs-approval' && !pointerInHotZone) {
       hideAt = Math.max(hideAt ?? 0, now + AUTO_HIDE_MS);
     }
@@ -179,8 +186,32 @@ export function createOverlay(clock: Clock): Overlay {
     else closeAt ??= clock.now() + PEEK_CLOSE_GRACE_MS;
   }
 
+  /** The Chat or Code session with a page that reported `status` most recently, if any. */
+  function newestWithPage(status: Status): string | undefined {
+    let found: string | undefined;
+    for (const [id, entry] of statuses) if (entry.status === status && entry.page) found = id;
+    return found;
+  }
+
+  /**
+   * The page to open the Peek on for Chat or Code session `id`, or null to stay on the page last
+   * viewed. Every Done shown on that page is read once it opens, so each counts as Idle (#8): all
+   * Code sessions from hooks share the Code session list.
+   */
+  function readPageOf(id: string | undefined): string | null {
+    const page = id === undefined ? undefined : statuses.get(id)?.page;
+    if (!page) return null;
+    for (const entry of statuses.values()) if (entry.page === page && entry.status === 'done') entry.status = 'idle';
+    rankStatuses();
+    return page;
+  }
+
   function openPeek() {
     openAt = null;
+    // Opening elsewhere would throw away an unsent draft (#4), so a held Peek reopens where it was.
+    if (!peekOpen && !draftHolds) {
+      peekPage = readPageOf(card?.id ?? newestWithPage('needs-approval') ?? newestWithPage('done'));
+    }
     peekOpen = true;
     card = null; // The user went for it; the Peek now covers where it was.
   }
@@ -191,6 +222,7 @@ export function createOverlay(clock: Clock): Overlay {
     peekFocused = false;
     summoned = false;
     closeAt = null;
+    peekPage = null;
     // The Indicator stayed up for the open Peek; it now hides on the usual schedule.
     if (!pointerInHotZone) hideAt = clock.now() + AUTO_HIDE_MS;
   }
@@ -284,6 +316,7 @@ export function createOverlay(clock: Clock): Overlay {
       peek: !peekOpen ? 'closed' : peekFocused ? 'open-focused' : 'open-unfocused',
       // All false while closed: they are only set while open, and cleared on close.
       peekOpacity: pointerInPeek || peekFocused || summoned ? 'active' : 'idle',
+      peekPage,
     }),
     nextWakeAt: () => {
       let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);
