@@ -2,7 +2,7 @@
 
 A small always-available overlay for Windows and macOS. A strip of dots (the Indicator) sits at the right (or left) edge of the screen and shows whether a Claude Chat or Code session is Working, Done or waiting on an Approval; hovering it will open the Peek, a compact claude.ai panel for reading and replying without switching apps. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary and [docs/adr](docs/adr) for key decisions.
 
-Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right, Launch at login and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts. With the Claude Code hooks below set up, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s card naming the Code session and the first line of the reply when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working.
+Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right, Launch at login, Settings… and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts. With the Claude Code hooks below set up, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s card naming the Code session and the first line of the reply when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working.
 
 ## Claude Code hooks (manual setup)
 
@@ -46,6 +46,14 @@ Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/d
 - The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and in the hook URLs, then restart.
 - Only this computer can reach the endpoint (it binds 127.0.0.1, so Windows Firewall has nothing to ask about). It refuses anything with a browser `Origin` header, a host name other than `127.0.0.1` / `localhost`, a non-JSON body or one over 1 MiB, so a web page can't post to it. There is no secret token in the URL: a program running as you could read one from the same settings files (see `src/main/hook-server.ts`).
 - Status for Chats and for Code sessions hosted on other computers comes later from the Peek's page (#9); opening a Done reply doesn't clear it yet (#8).
+
+## Hotkey
+
+Ctrl+Shift+Space (Cmd+Shift+Space on macOS) opens the Peek from any app with claude.ai's text box focused, so you can reply without the mouse. Press it again, or Esc, to close it; keyboard focus goes back to the app you were in. Clicking away from a Peek the hotkey opened closes it like the mouse leaving does (an unsent draft still holds it open). On a Peek the mouse opened, the hotkey focuses it instead of closing it.
+
+Why this chord: neither OS assigns it (Windows reserves Win+… and Alt+Space, macOS Cmd+Space and Ctrl+Space; launchers and Claude's own quick entry use Alt/Option+Space); it has no Ctrl+Alt, which many Windows keyboard layouts read as AltGr for typing characters; and Space sits in the same place on every layout. Some apps use it inside themselves (VS Code's parameter hints, Word's non-breaking space); if it gets in your way, change it.
+
+Change it from the tray: Settings… opens a small window; click the field and press the new chord (it needs Ctrl, Alt or Win/Cmd). It is used and saved (`hotkey` in `settings.json`) only if the OS gives it to the app; if another app holds it, the window says so and the old one stays. If the hotkey can't be had at start, the app runs without one and the tray menu and tooltip say `Hotkey off: … is in use by another app`.
 
 ## Run
 
@@ -92,12 +100,20 @@ With the hooks set up, in a Code session on this computer:
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
 - Start anything else on port 47615 before the app: the tray menu and tooltip say `Code session Status off: port 47615 is in use`.
 
+The hotkey (#5), by hand:
+
+- In another app, press Ctrl+Shift+Space (Cmd+Shift+Space): the Peek slides out with the caret in claude.ai's text box; type at once. Press it again: it closes and you are typing in the app you came from. Same with Esc.
+- Open it with the hotkey, then click another app: it closes (unless you left unsent text in it).
+- Tray ▸ Settings… ▸ click the field ▸ press e.g. Ctrl+Alt+Shift+K: it shows `Saved`, the new chord works and the old one no longer does; it survives a restart.
+- Choose a chord another app holds (or run a second copy with `--user-data-dir=<temp folder>`): the window says it is in use and the old chord keeps working. Start the app while another app holds its chord: the tray menu and tooltip say `Hotkey off: …`.
+- macOS: check that closing the Peek gives focus back to the app you were in (not verified yet; Windows does this on its own).
+
 The Peek's draft detection reads only whether the text boxes you have had focus in are empty (see `src/main/claude-preload.ts`).
 
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
-- `src/main/` Electron main process: tray, Indicator and Peek windows, the Claude Code hook endpoint (`hook-server.ts`) and adapter (`hook-adapter.ts`), the claude.ai lockdown rules (`claude-policy.ts`) and draft preload, cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
+- `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook endpoint (`hook-server.ts`) and adapter (`hook-adapter.ts`), the claude.ai lockdown rules (`claude-policy.ts`) and draft preload, cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
 - `src/shared/` the IPC contract between the main process and the overlay's pages.
-- `src/renderer/` the Indicator page, the Peek frame and `tokens.css`, the design tokens every overlay surface shares.
+- `src/renderer/` the Indicator page, the Peek frame, the Settings page and `tokens.css`, the design tokens every overlay surface shares.
 - `test/smoke/` the one end-to-end test that launches the app.

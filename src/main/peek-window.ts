@@ -33,9 +33,9 @@ const FRAME_MS = 16;
 /**
  * Creates the Peek (spec #1, #4): a frameless, always-on-top, blurred window next to the Indicator,
  * toward the screen centre, showing claude.ai. It starts hidden; `render` shows it without taking
- * keyboard focus, so hovering never steals typing from the active app. What happens in it (focus,
- * draft, Esc) is reported to `dispatch` as Overlay events; main.ts hit-tests the pointer against
- * the same placement. `place` moves it to another edge or display while it is closed (#18, #10).
+ * keyboard focus, so hovering never steals typing from the active app; only the hotkey (#5)
+ * focuses it. What happens in it (focus, draft, Esc) is reported to `dispatch` as Overlay events;
+ * main.ts hit-tests the pointer against the same placement. `place` moves it to another edge or display while it is closed (#18, #10).
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
   let current = initial;
@@ -119,7 +119,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     slideTimer = setInterval(step, FRAME_MS);
   }
 
-  /** Shows, hides and fades the Peek as the view says. */
+  /** Shows, hides and fades the Peek as the view says. Hiding it hands focus back to the app underneath. */
   function render(view: OverlayView) {
     if (win.isDestroyed()) return; // While the app quits, the pointer poll may still render.
     // Reduce transparency (Windows and macOS accessibility setting) keeps it fully opaque.
@@ -136,6 +136,17 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     }
   }
 
+  /**
+   * Gives the open Peek keyboard focus, for the hotkey (#5). The window then reports `peekFocused`
+   * as it does for a click. Focusing claude.ai's view puts the caret back where it was, its text
+   * box unless the user last clicked elsewhere in it (claude.ai focuses the box on load).
+   */
+  function focus() {
+    if (win.isDestroyed() || !win.isVisible()) return;
+    win.focus();
+    claude.webContents.focus();
+  }
+
   /** Moves the Peek to `placement`'s edge. Close it first (main.ts does, for an edge move and a display change): an open one would jump. */
   function place(placement: Placement) {
     current = placement;
@@ -144,5 +155,5 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     fitClaude(placement.peek);
   }
 
-  return { render, place };
+  return { render, place, focus };
 }

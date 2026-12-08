@@ -1,18 +1,20 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { app, screen } from 'electron';
+import { app, globalShortcut, screen } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
-import { IPC, type PageRect } from '../shared/ipc';
+import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { startHookServer, type HookServer } from './hook-server';
+import { chooseHotkey, createHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { onRectFrom } from './ipc-input';
+import { handleFrom, isBoolean, onRectFrom } from './ipc-input';
 import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
-import { readSettings, writeSettings } from './settings';
+import { isHotkeyText, readSettings, writeSettings } from './settings';
+import { createSettingsWindow } from './settings-window';
 import { createTray, type AppTray } from './tray';
 
 /**
@@ -33,12 +35,15 @@ else app.whenReady().then(() => {
   const settingsFile = path.join(app.getPath('userData'), 'settings.json');
   const settings = readSettings(settingsFile);
   syncLoginItem(settings.launchAtLogin, app);
+  // Closing Settings mid-recording gives the hotkey back its chord.
+  const settingsWindow = createSettingsWindow(() => hotkey.resume());
   tray = createTray(settings, {
     onEdgeChosen: moveToEdge,
     onLaunchAtLoginChosen: (launchAtLogin) => {
       writeSettings(settingsFile, { launchAtLogin });
       syncLoginItem(launchAtLogin, app);
     },
+    onSettingsChosen: settingsWindow.open,
   });
 
   /** Where the windows are and the pointer is hit-tested: one placement, so they never disagree. */
@@ -115,9 +120,28 @@ else app.whenReady().then(() => {
     (error: NodeJS.ErrnoException) => {
       console.warn(`Could not receive Claude Code hooks on port ${settings.hookPort}:`, error);
       if (quitting) return; // The tray is already destroyed.
-      tray?.showNote(`Code session Status off: port ${settings.hookPort} ${error.code === 'EADDRINUSE' ? 'is in use' : 'unavailable'}`);
+      tray?.setNote('hooks', `Code session Status off: port ${settings.hookPort} ${error.code === 'EADDRINUSE' ? 'is in use' : 'unavailable'}`);
     },
   );
+
+  // The global hotkey opens the Peek focused from any app (#5). A chord another app holds leaves
+  // the app working without one, and the tray says so; Settings can pick another.
+  const hotkey = createHotkey(globalShortcut, () => {
+    dispatch({ type: 'hotkeyPressed' });
+    peek.focus(); // The Peek the dispatch showed; nothing if it closed it.
+  });
+  const tryHotkey = (accelerator: string) =>
+    chooseHotkey(hotkey, accelerator, process.platform, (note) => tray?.setNote('hotkey', note));
+  let hotkeyStatus: HotkeyStatus = tryHotkey(settings.hotkey);
+  handleFrom(IPC.hotkeyStatus, settingsWindow.isPage, (value): value is undefined => value === undefined, () => hotkeyStatus);
+  handleFrom(IPC.chooseHotkey, settingsWindow.isPage, isHotkeyText, (accelerator) => {
+    hotkeyStatus = tryHotkey(accelerator);
+    if (hotkeyStatus.problem === null) writeSettings(settingsFile, { hotkey: accelerator });
+    return hotkeyStatus;
+  });
+  handleFrom(IPC.recordingHotkey, settingsWindow.isPage, isBoolean, (recording) => (recording ? hotkey.pause() : hotkey.resume()));
+  // Unregistered on quit, so the chord is free for other apps at once.
+  app.on('will-quit', () => hotkey.release());
 
   let indicatorRect: PageRect | null = null;
   onRectFrom(IPC.indicatorRect, indicator.webContents, (rect) => (indicatorRect = rect));

@@ -3,22 +3,30 @@ import { Menu, Tray, app, nativeImage, type MenuItemConstructorOptions } from 'e
 import type { Edge } from './placement';
 import type { Settings } from './settings';
 
-/** The tray icon, and a way to tell the user about a problem through it. */
+/** What a tray note is about: hooks that can't be received (#6), a hotkey that can't be had (#5). */
+export type NoteTopic = 'hooks' | 'hotkey';
+
+/** The tray icon, and a way to tell the user about problems through it. */
 export interface AppTray {
   destroy(): void;
-  /** Heads the menu with `note` (not clickable) and adds it to the tooltip, e.g. when hooks can't be received (#6). */
-  showNote(note: string): void;
+  /**
+   * Heads the menu with `note` (not clickable) and adds it to the tooltip, one note per topic;
+   * null drops the topic's note once its problem is fixed.
+   */
+  setNote(topic: NoteTopic, note: string | null): void;
 }
 
 /** What the tray reports the user choosing; the menu updates its own checks. */
 export interface TrayChoices {
   onEdgeChosen(edge: Edge): void;
   onLaunchAtLoginChosen(launchAtLogin: boolean): void;
+  /** Settings… was chosen: open the Settings window (#5). */
+  onSettingsChosen(): void;
 }
 
 /**
  * Creates the tray (Windows) / menu-bar (macOS) icon, the app's settings surface: Position ▸ Left /
- * Right, a Launch at login checkbox (#10), and Quit, checked as in `settings`. Keep the result
+ * Right, a Launch at login checkbox (#10), Settings… for the hotkey (#5), and Quit, checked as in `settings`. Keep the result
  * referenced, or it is garbage-collected.
  */
 export function createTray(settings: Pick<Settings, 'edge' | 'launchAtLogin'>, choices: TrayChoices): AppTray {
@@ -30,8 +38,9 @@ export function createTray(settings: Pick<Settings, 'edge' | 'launchAtLogin'>, c
   // Rebuilding the menu for a note must keep what was chosen since.
   let { edge: current, launchAtLogin } = settings;
   let menu: Menu;
+  const notes = new Map<NoteTopic, string>();
 
-  function setMenu(note?: string) {
+  function setMenu() {
     const position = (label: string, value: Edge) =>
       ({
         label,
@@ -42,7 +51,10 @@ export function createTray(settings: Pick<Settings, 'edge' | 'launchAtLogin'>, c
           choices.onEdgeChosen(value);
         },
       }) as const;
-    const head: MenuItemConstructorOptions[] = note ? [{ label: note, enabled: false }, { type: 'separator' }] : [];
+    const shown = [...notes.values()];
+    const head: MenuItemConstructorOptions[] = shown.length
+      ? [...shown.map((label) => ({ label, enabled: false })), { type: 'separator' }]
+      : [];
     menu = Menu.buildFromTemplate([
       ...head,
       { label: 'Position', submenu: [position('Left', 'left'), position('Right', 'right')] },
@@ -55,16 +67,24 @@ export function createTray(settings: Pick<Settings, 'edge' | 'launchAtLogin'>, c
           choices.onLaunchAtLoginChosen(launchAtLogin);
         },
       },
+      { label: 'Settings…', click: () => choices.onSettingsChosen() },
       { type: 'separator' },
       { label: 'Quit Terminal-Sessions', click: () => app.quit() },
     ]);
-    tray.setToolTip(note ? `Terminal-Sessions: ${note}` : 'Terminal-Sessions');
+    tray.setToolTip(shown.length ? `Terminal-Sessions: ${shown.join('; ')}` : 'Terminal-Sessions');
     tray.setContextMenu(menu);
+  }
+
+  function setNote(topic: NoteTopic, note: string | null) {
+    if ((notes.get(topic) ?? null) === note) return; // Unchanged: no menu rebuild.
+    if (note === null) notes.delete(topic);
+    else notes.set(topic, note);
+    setMenu();
   }
 
   setMenu();
   // Windows opens the context menu only on right-click; users expect left-click to open it too.
   // macOS already opens it on left-click.
   if (process.platform === 'win32') tray.on('click', () => tray.popUpContextMenu(menu));
-  return { destroy: () => tray.destroy(), showNote: setMenu };
+  return { destroy: () => tray.destroy(), setNote };
 }
