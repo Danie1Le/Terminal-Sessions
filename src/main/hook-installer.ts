@@ -5,6 +5,7 @@
  * new one: that would drop whatever it couldn't read, so it reports `unreadable` instead.
  */
 import { join } from 'node:path';
+import { claudeConfigDir } from '../providers/claude-code';
 import type { HookEntries } from '../shared/ipc';
 import { APPROVAL_NOTIFICATION, HTTP_HOOK_EVENTS } from './hook-adapter';
 import { BRIDGE_SESSION_HEADER, BRIDGE_SESSION_HEADER_LOWER, HOOK_PATH } from './hook-server';
@@ -54,11 +55,11 @@ export function hookEntries(port: number): HookEntries {
 }
 
 /**
- * Where Claude Code keeps the user's global settings: settings.json in CLAUDE_CONFIG_DIR if set,
- * else in ~/.claude. Also the seam that keeps tests and smoke away from the real file.
+ * Where Claude Code keeps the user's global settings: settings.json in its config folder
+ * (claudeConfigDir), the seam that keeps tests and smoke away from the real file.
  */
 export function claudeSettingsFile(env: NodeJS.ProcessEnv, home: string): string {
-  return join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'settings.json');
+  return join(claudeConfigDir(env, home), 'settings.json');
 }
 
 const urlFor = (port: number) => `http://127.0.0.1:${port}${HOOK_PATH}`;

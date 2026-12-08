@@ -1,0 +1,36 @@
+/**
+ * The Provider seam (spec #54, ADR 0002): one implementation per LLM tool whose sessions the Peek
+ * shows. Claude Code is the first (claude-code.ts); later Providers (Codex, Grok, Antigravity)
+ * implement the same interface and pass the same contract tests. Later tickets add reading a
+ * thread, sending a reply, answering an Approval, starting a session and per-session capabilities.
+ */
+
+/** One session as the Session list shows it. Plain data: it crosses IPC to the Peek page. */
+export interface SessionSummary {
+  /** The Provider's own id for the session (Claude Code: its session id). */
+  id: string;
+  /** The Provider's name, as the row shows it, e.g. "Claude Code". */
+  provider: string;
+  /** The Provider's short mark, as the row shows it, e.g. "CC" (Provider.mark). */
+  mark: string;
+  /** What the user calls it. Transcript text: always drawn as text, never markup. */
+  title: string;
+  /** The project folder's name, or null when the session doesn't say. */
+  project: string | null;
+  /** When anything last happened in the session, in ms since the epoch. */
+  lastActivity: number;
+  /** A short note when the session's data couldn't be read, so the row says so instead of failing. */
+  problem: string | null;
+}
+
+/** Where the Peek gets one LLM tool's sessions from. Read-only: it never changes the tool's data. */
+export interface Provider {
+  /** What the user calls the tool, e.g. "Claude Code". */
+  readonly name: string;
+  /** Its short mark for each row, one or two letters, e.g. "CC": declared, not derived from the name. */
+  readonly mark: string;
+  /** Every session on this computer, newest activity first. Never rejects: a bad session gets a `problem`. */
+  list(): Promise<SessionSummary[]>;
+  /** Calls `onChange` soon after it starts and whenever `list` may answer differently. Returns a stop function. */
+  watch(onChange: () => void): () => void;
+}
