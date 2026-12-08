@@ -8,10 +8,14 @@
 import type { OverlayEvent, Status } from '../overlay/overlay';
 
 /** What a hook can tell the overlay. */
-export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'sessionEnded' }>;
+export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnded' }>;
 
 /** Longest first line kept for the Done card; the card cuts it shorter on screen. */
 const FIRST_LINE_MAX = 200;
+/** Longest `session_id` kept: Claude Code's are UUIDs, and a local poster must not pin megabytes (#6 ruling). */
+const ID_MAX = 128;
+/** Longest Code session name kept, from the title or folder. */
+const NAME_MAX = 200;
 /** Name for a Code session with neither a title nor a folder to go by. */
 const FALLBACK_NAME = 'Code session';
 
@@ -19,8 +23,8 @@ const FALLBACK_NAME = 'Code session';
 export function eventFromHook(payload: unknown): HookEvent | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const hook = payload as Record<string, unknown>;
-  const id = hook.session_id;
-  if (typeof id !== 'string' || id === '') return null;
+  if (typeof hook.session_id !== 'string' || hook.session_id === '') return null;
+  const id = hook.session_id.slice(0, ID_MAX);
 
   const report = (status: Status, firstLine?: string): HookEvent => ({
     type: 'status',
@@ -40,6 +44,9 @@ export function eventFromHook(payload: unknown): HookEvent | null {
     case 'Stop':
       // Claude Code puts the reply's text here so hooks need not read the transcript (which may lag).
       return report('done', firstLineOf(hook.last_assistant_message));
+    case 'StopFailure':
+      // The turn ended on an API error (rate limit, expired sign-in) and no Stop follows; there is no reply to announce.
+      return report('done');
     case 'Notification':
       return hook.notification_type === 'permission_prompt' ? report('needs-approval') : null;
     case 'SessionStart':
@@ -47,7 +54,7 @@ export function eventFromHook(payload: unknown): HookEvent | null {
       return hook.source === 'compact' ? null : report('idle');
     case 'SessionEnd':
       // Every reason (exit, /clear, /resume, logout) means this session_id is done reporting.
-      return { type: 'sessionEnded', id };
+      return { type: 'codeSessionEnded', id };
     default:
       return null;
   }
@@ -55,11 +62,13 @@ export function eventFromHook(payload: unknown): HookEvent | null {
 
 /** The title the user gave the Code session, else the folder it runs in (Windows or POSIX path). */
 function nameOf(hook: Record<string, unknown>): string {
-  if (typeof hook.session_title === 'string' && hook.session_title.trim()) return hook.session_title.trim();
+  if (typeof hook.session_title === 'string' && hook.session_title.trim()) {
+    return hook.session_title.trim().slice(0, NAME_MAX);
+  }
   if (typeof hook.cwd !== 'string') return FALLBACK_NAME;
   const folder = hook.cwd.split(/[\\/]/).filter(Boolean).at(-1);
   // A drive root like `C:\` has no folder name worth showing.
-  return folder && !folder.endsWith(':') ? folder : FALLBACK_NAME;
+  return folder && !folder.endsWith(':') ? folder.slice(0, NAME_MAX) : FALLBACK_NAME;
 }
 
 /** The first non-blank line of `text`, trimmed and capped, or undefined if there is none. */
