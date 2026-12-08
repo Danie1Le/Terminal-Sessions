@@ -1,0 +1,290 @@
+import { createHash } from 'node:crypto';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { open } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { claudeConfigDir, createClaudeCodeProvider } from './claude-code';
+
+// `open` stays the real one, watched, so a test can see which files the reader opens or make one fail.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
+
+// The Claude Code Provider, tested through the Provider interface every later Provider implements
+// (spec #54, Testing Decisions) on a copy of the fixture Claude config folder, never the user's own.
+const FIXTURE = join(import.meta.dirname, '..', '..', 'test', 'fixtures', 'claude-config');
+let configDir: string;
+const projects = () => join(configDir, 'projects');
+
+beforeEach(() => {
+  configDir = mkdtempSync(join(tmpdir(), 'ts-claude-config-'));
+  cpSync(FIXTURE, configDir, { recursive: true });
+});
+afterEach(() => {
+  rmSync(configDir, { recursive: true, force: true });
+  vi.mocked(open).mockReset(); // Back to the real open, calls forgotten.
+});
+
+describe('claudeConfigDir', () => {
+  it('is ~/.claude by default', () => {
+    expect(claudeConfigDir({}, '/home/dan')).toMatch(/^[\\/]home[\\/]dan[\\/]\.claude$/);
+  });
+
+  it('follows CLAUDE_CONFIG_DIR, as Claude Code does', () => {
+    expect(claudeConfigDir({ CLAUDE_CONFIG_DIR: '/tmp/cc' }, '/home/dan')).toBe('/tmp/cc');
+  });
+});
+
+describe('Claude Code Provider: list', () => {
+  it("lists each session's title, project, Provider and last activity, newest first", async () => {
+    const sessions = await createClaudeCodeProvider(configDir).list();
+
+    expect(sessions).toEqual([
+      {
+        id: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22',
+        provider: 'Claude Code',
+        mark: 'CC',
+        // The user's rename wins over the AI title, wherever each sits in the file.
+        title: 'Review the spike #2 write-up',
+        project: 'terminal-sessions',
+        lastActivity: Date.parse('2026-12-03T14:30:00.000Z'),
+        problem: null,
+      },
+      {
+        id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11',
+        provider: 'Claude Code',
+        mark: 'CC',
+        title: 'Move the contact form to its own route',
+        project: 'portfolio-site',
+        lastActivity: Date.parse('2026-12-01T09:04:00.000Z'),
+        problem: null,
+      },
+      {
+        // No title yet: the first thing the user typed, past meta and slash-command lines, on one
+        // line. Unknown entry types, a stray list and the half-written last line are skipped.
+        id: '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33',
+        provider: 'Claude Code',
+        mark: 'CC',
+        title: 'Sync the PowerShell profile across machines',
+        project: 'dotfiles',
+        lastActivity: Date.parse('2026-11-28T20:05:00.000Z'),
+        problem: null,
+      },
+    ]);
+  });
+
+  it('reads only the ends of a huge file: the first prompt from the start, the newest title, folder and activity from the end', async () => {
+    const entry = (fields: object) => `${JSON.stringify({ sessionId: 'huge', ...fields })}\n`;
+    const filler = entry({ type: 'api-request-blob', message: { content: 'x'.repeat(10_000) } }).repeat(3_000); // ~30 MB
+    writeFileSync(
+      join(projects(), 'C--work-portfolio-site', 'huge.jsonl'),
+      entry({ type: 'user', message: { role: 'user', content: 'Profile the build' }, cwd: 'C:\\old\\place', timestamp: '2026-12-04T08:00:00Z' }) +
+        filler +
+        entry({ type: 'assistant', message: { role: 'assistant', content: [] }, cwd: 'C:\\work\\build-tools', timestamp: '2026-12-05T10:00:00Z' }),
+    );
+
+    const huge = (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'huge');
+
+    expect(huge).toMatchObject({ title: 'Profile the build', project: 'build-tools', lastActivity: Date.parse('2026-12-05T10:00:00Z'), problem: null });
+  });
+
+  it("takes last activity from the file's modified time when its last line is bigger than the end it reads", async () => {
+    const file = join(projects(), 'C--work-portfolio-site', 'big-result.jsonl');
+    const entry = (fields: object) => `${JSON.stringify({ sessionId: 'big-result', ...fields })}\n`;
+    writeFileSync(
+      file,
+      entry({ type: 'user', message: { role: 'user', content: 'Read the logs' }, timestamp: '2026-11-01T08:00:00Z' }) +
+        // A huge tool result: its timestamp lies before the 256 KiB the reader takes from the end.
+        entry({ type: 'user', timestamp: '2026-12-06T12:00:00Z', toolUseResult: 'x'.repeat(400_000) }),
+    );
+    const modified = new Date('2026-12-06T12:00:05Z');
+    utimesSync(file, modified, modified);
+
+    const big = (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'big-result');
+
+    // Not the old head's 1 Nov: the 48-hour rule (#57) needs the newest time.
+    expect(big).toMatchObject({ title: 'Read the logs', lastActivity: modified.getTime(), problem: null });
+  });
+
+  it('lists a file it cannot read, or with nothing readable in it, with a short note, and the rest as usual', async () => {
+    // A file its owner can't read: open fails, as it does for a file without read permission.
+    const unreadable = join(projects(), 'C--work-portfolio-site', 'unreadable.jsonl');
+    writeFileSync(unreadable, '{}\n');
+    const realOpen = vi.mocked(open).getMockImplementation()!;
+    vi.mocked(open).mockImplementation(async (path, ...rest) => {
+      if (path === unreadable) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return realOpen(path, ...rest);
+    });
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'garbage.jsonl'), '\u0000\u0001 not json\n{"type": "user", "message"');
+
+    const sessions = await createClaudeCodeProvider(configDir).list();
+
+    for (const id of ['unreadable', 'garbage']) {
+      expect(sessions.find((s) => s.id === id)).toMatchObject({ title: 'Untitled session', project: null, problem: 'Couldn’t read this session’s file' });
+    }
+    expect(sessions.filter((s) => s.problem === null)).toHaveLength(3);
+  });
+
+  it('never opens anything but a regular file: a folder (or, off Windows, a FIFO) named *.jsonl is skipped', async () => {
+    // Opening a FIFO blocks until a writer comes, and every later list would wait behind it. A FIFO
+    // can't be made on Windows, so a folder by a transcript's name stands in for every entry stat
+    // says isn't a regular file.
+    const folder = join(projects(), 'C--work-portfolio-site', 'not-a-file.jsonl');
+    mkdirSync(folder);
+
+    const sessions = await createClaudeCodeProvider(configDir).list();
+
+    expect(sessions.map((s) => s.id)).not.toContain('not-a-file');
+    expect(sessions).toHaveLength(3);
+    expect(vi.mocked(open).mock.calls.map(([path]) => path)).not.toContain(folder);
+  });
+
+  it('skips a just-created empty file and subagent transcripts, and lists nothing without a projects folder', async () => {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'empty.jsonl'), '');
+
+    expect((await createClaudeCodeProvider(configDir).list()).map((s) => s.id)).not.toContain('empty');
+    rmSync(projects(), { recursive: true });
+    expect(await createClaudeCodeProvider(configDir).list()).toEqual([]);
+    expect(await createClaudeCodeProvider(join(configDir, 'missing')).list()).toEqual([]);
+  });
+
+  it('cuts a long title to one line of at most 200 characters', async () => {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'long.jsonl'), `${JSON.stringify({ type: 'custom-title', customTitle: `a\n${'b'.repeat(300)}` })}\n`);
+
+    const long = (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'long')!;
+
+    expect(long.title).toBe(`a ${'b'.repeat(197)}…`);
+    expect(long.title).toHaveLength(200);
+  });
+
+  /** The title of a session holding just the user prompts `prompts` (each a message's content), in order. */
+  async function titleOf(...prompts: unknown[]) {
+    const lines = prompts.map((content) => JSON.stringify({ type: 'user', message: { role: 'user', content } }));
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'prompts.jsonl'), `${lines.join('\n')}\n`);
+    return (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'prompts')!.title;
+  }
+
+  it('takes a prompt that looks like markup as the title, as text', async () => {
+    expect(await titleOf('<img src=x> <b>bold?</b> & ampersands')).toBe('<img src=x> <b>bold?</b> & ampersands');
+    expect(await titleOf('  <div> layout broken')).toBe('<div> layout broken');
+  });
+
+  it.each(['command-name', 'command-message', 'command-args', 'local-command-stdout', 'local-command-stderr', 'local-command-caveat', 'system-reminder'])(
+    "skips Claude Code's own <%s> lines when finding the first prompt",
+    async (tag) => {
+      expect(await titleOf(`<${tag}>/clear</${tag}>`, 'Fix the flaky test')).toBe('Fix the flaky test');
+    },
+  );
+
+  const reminder = { type: 'text', text: '<system-reminder>Context the user never typed</system-reminder>' };
+
+  it("finds the prompt in a message sent as a list of parts, past Claude Code's own wrapper parts", async () => {
+    expect(await titleOf([reminder, { type: 'text', text: 'Fix the login bug' }], 'second prompt')).toBe('Fix the login bug');
+    expect(await titleOf([{ type: 'image', source: {} }, reminder, { type: 'text', text: '  ' }, { type: 'text', text: 'Why is this red?' }])).toBe(
+      'Why is this red?',
+    );
+  });
+
+  it('passes over a message of parts with no prompt in it: images only, or only wrappers', async () => {
+    const command = { type: 'text', text: '<command-name>/clear</command-name>' };
+    expect(await titleOf([{ type: 'image', source: {} }], [reminder, command], 'The real one')).toBe('The real one');
+  });
+});
+
+describe('Claude Code Provider: watch', () => {
+  /** A running watch: `changed` resolves true on its next onChange, or false after `ms`. */
+  function watching() {
+    let resolveNext: (() => void) | null = null;
+    let calls = 0;
+    const provider = createClaudeCodeProvider(configDir);
+    const stop = provider.watch(() => {
+      calls++;
+      resolveNext?.();
+    });
+    const changed = (ms = 3_000) =>
+      new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), ms);
+        resolveNext = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+      });
+    return { provider, stop, changed, calls: () => calls };
+  }
+  const portfolio = () => join(projects(), 'C--work-portfolio-site', '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11.jsonl');
+
+  it('tells soon after it starts, then on a new session file, with no restart', async () => {
+    const { provider, stop, changed } = watching();
+    expect(await changed()).toBe(true);
+
+    writeFileSync(join(projects(), '-home-dan-dotfiles', 'new.jsonl'), `${JSON.stringify({ type: 'ai-title', aiTitle: 'A new session' })}\n`);
+
+    expect(await changed()).toBe(true);
+    expect((await provider.list()).map((s) => s.title)).toContain('A new session');
+    stop();
+  });
+
+  it('tells on new lines in a session file, and the list shows them', async () => {
+    const { provider, stop, changed } = watching();
+    await changed();
+    await provider.list();
+
+    appendFileSync(portfolio(), `${JSON.stringify({ type: 'custom-title', customTitle: 'Contact route' })}\n`);
+
+    expect(await changed()).toBe(true);
+    expect((await provider.list()).find((s) => s.project === 'portfolio-site')?.title).toBe('Contact route');
+    stop();
+  });
+
+  it('starts telling once a missing projects folder appears', async () => {
+    rmSync(projects(), { recursive: true });
+    const { stop, changed } = watching();
+    await changed();
+
+    mkdirSync(join(projects(), 'C--work-x'), { recursive: true });
+    writeFileSync(join(projects(), 'C--work-x', 'later.jsonl'), '{}\n');
+
+    expect(await changed()).toBe(true);
+    stop();
+  });
+
+  it('stays quiet when nothing changes, and after stop', async () => {
+    const { stop, changed, calls } = watching();
+    await changed();
+    expect(await changed(1_500)).toBe(false);
+
+    stop();
+    appendFileSync(portfolio(), '{}\n');
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(calls()).toBe(1);
+  });
+});
+
+describe('Claude Code Provider: read-only', () => {
+  /** Every path under `dir` with its modified time and, for files, a hash of its bytes. */
+  function snapshot(dir: string): Record<string, string> {
+    const seen: Record<string, string> = {};
+    for (const name of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
+      const path = join(dir, name);
+      const info = statSync(path);
+      seen[name] = `${info.mtimeMs}:${info.isFile() ? createHash('sha256').update(readFileSync(path)).digest('hex') : 'dir'}`;
+    }
+    return seen;
+  }
+
+  it('never writes, renames, adds or deletes anything in the config folder', async () => {
+    mkdirSync(join(projects(), 'C--work-portfolio-site', 'unreadable.jsonl'));
+    const before = snapshot(configDir);
+    const provider = createClaudeCodeProvider(configDir);
+    const stop = provider.watch(() => {});
+
+    await provider.list();
+    await provider.list();
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    stop();
+
+    expect(snapshot(configDir)).toEqual(before);
+  });
+});
