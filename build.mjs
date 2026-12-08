@@ -1,4 +1,4 @@
-// Bundles the main process, preload and Indicator page into dist/. Type checking is `npm run typecheck`.
+// Bundles the main process, preloads and overlay pages into dist/. Type checking is `npm run typecheck`.
 import { cp, rm } from 'node:fs/promises';
 import { build } from 'esbuild';
 
@@ -8,7 +8,7 @@ await rm('dist', { recursive: true, force: true });
 await Promise.all([
   build({
     ...common,
-    entryPoints: ['src/main/main.ts', 'src/main/preload.ts'],
+    entryPoints: ['src/main/main.ts', 'src/main/preload.ts', 'src/main/claude-preload.ts'],
     outdir: 'dist',
     platform: 'node',
     format: 'cjs',
