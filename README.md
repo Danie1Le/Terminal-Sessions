@@ -8,7 +8,7 @@ Current state: the app starts with a tray / menu-bar icon (click it for Position
 
 Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/docs/en/hooks) on `http://127.0.0.1:47615/hooks`. On first run a window lists exactly the entries it would add to your global Claude Code settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` if you set it) and asks:
 
-- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port, and entries an older version added get the Remote Control header below (entries you deleted by hand stay deleted; your own timeout, matcher, headers and env vars stay). Any `http` hook to `http://127.0.0.1:<port>/hooks` counts as Terminal-Sessions' own, so entries added by hand from below are taken over rather than doubled.
+- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port, and entries an older version added get the Remote Control header described after the entries below (entries you deleted by hand stay deleted; your own timeout, matcher, headers and env vars stay). Any `http` hook to `http://127.0.0.1:<port>/hooks` counts as Terminal-Sessions' own, so entries added by hand from below are taken over rather than doubled.
 - **Don't add** adds nothing (if any of Terminal-Sessions' entries are already there, say added by hand from below, it takes exactly those out), and the app works as before; Code sessions on this computer just don't color the dots. Closing the window or pressing Esc is the same as Don't add, so it isn't asked again; turn the hooks on later in Settings. Quitting the app while it is open isn't an answer: it asks again next start. Using the Settings switch while it is open answers it.
 - Settings… in the tray has a **Code session Status** switch showing whether the entries are in the file now: off removes exactly these entries (at any port) and nothing else; on adds them (also back after you deleted them by hand). If a start can't bring them up to date (a new `hookPort`, the Remote Control header), Settings says why.
 - If the file isn't plain JSON (comments, trailing commas or a typo) or is read-only, nothing is written and the window or Settings says so.
@@ -130,6 +130,8 @@ The entries, also how to add them by hand (merge into the `hooks` object; each e
 - `PostToolUse` → Working again, so a Code session whose Approval you answered goes from blue back to orange once the tool has run. `SessionEnd` (exit, `/clear`, `/resume`) forgets the Code session, so a closed one no longer colors the dots.
 - Pressing Esc to interrupt the Agent fires no hook, so that Code session stays Working (orange on hover) until its next prompt, reply or end.
 - A Code session that sends no hook for 30 minutes is forgotten, so one whose terminal was closed (no `SessionEnd`, e.g. while an Approval waited) stops coloring the dots.
+- A Done stays white until that Code session's next hook, its end or those 30 minutes. Opening the Peek doesn't clear it yet, and a reply that finishes while the Peek is open stays white too: the Session list doesn't show Status until [#60](https://github.com/Danie1Le/Terminal-Sessions/issues/60), which makes opening a session read it.
+- The Remote Control header: each entry sends `X-Claude-Bridge-Session`, which Claude Code fills from `CLAUDE_CODE_BRIDGE_SESSION_ID` (hence `allowedEnvVars`) with the Remote Control session id (`session_…`, the id in that Code session's claude.ai URL) while Remote Control is connected, and leaves empty otherwise (Claude Code 2.1.199 or later). It goes only to the endpoint on 127.0.0.1, and the app accepts nothing but a well-formed `session_` id. Since the Peek shows the Session list instead of claude.ai (#56) nothing uses it; it is kept for later Status work.
 - Code sessions are told apart by `session_id` and named after their title, or else the folder they run in.
 - `SessionStart` (discovery) is understood too, but Claude Code only allows command hooks there, and it changes nothing you can see yet, so it is left out.
 - While Terminal-Sessions isn't running, Claude Code reports these hooks as failed (non-blocking) and carries on.
@@ -140,7 +142,7 @@ The entries, also how to add them by hand (merge into the `hooks` object; each e
 
 The Peek lists this computer's Code sessions, newest activity first: the title (your rename, else Claude's own title, else your first prompt), the Provider (Claude Code), the project folder and how long ago. Sessions started in the Claude desktop app, a terminal or VS Code all appear, since Claude Code keeps every session's transcript in its config folder (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR` if set). A new session, or new lines in one, shows within about a second, with no restart.
 
-The Peek only reads those files: it never writes, renames or deletes them, and draws their text as plain text. Nothing from them leaves the computer: the Peek's page may load nothing but its own files. A large transcript is read only at its start and end, lines it can't parse (such as one Claude Code is still writing) and entry types it doesn't know are skipped, and a file it can't read at all lists as `Untitled session` with a short note. See [ADR 0002](docs/adr/0002-peek-is-our-own-ui-over-local-agent-data.md).
+The Peek only reads those files: it never writes, renames or deletes them, draws their text as plain text and never logs it. Nothing from them leaves the computer: the Peek's page may load nothing but its own files. A large transcript is read only at its start and end, lines it can't parse (such as one Claude Code is still writing) and entry types it doesn't know are skipped, and a file it can't read at all lists as `Untitled session` with a short note. See [ADR 0002](docs/adr/0002-peek-is-our-own-ui-over-local-agent-data.md).
 
 ## Hotkey
 
@@ -193,7 +195,7 @@ With the hooks set up, in a Code session on this computer:
 - Exit that Code session (or `/clear` it): its color no longer shows.
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
 - Start anything else on port 47615 before the app: the tray menu and tooltip say `Code session Status off: port 47615 is in use`.
-- When a reply finishes, rest the pointer on its card: the Peek opens. Move away: the Indicator hides after about 4 s, and touching the edge shows the dots idle, not white.
+- When a reply finishes, rest the pointer on its card: the Peek opens. Move away: the Indicator hides after about 4 s, and touching the edge still shows the dots white (opening the Peek doesn't clear a Done yet; see the hooks section).
 
 The hotkey (#5), by hand:
 
@@ -208,7 +210,7 @@ The hotkey (#5), by hand:
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
-- `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook endpoint (`hook-server.ts`) and adapter (`hook-adapter.ts`), the old claude.ai view, its lockdown rules (`claude-policy.ts`) and draft preload (unused since #56, removed by #61), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
+- `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook endpoint (`hook-server.ts`) and adapter (`hook-adapter.ts`), the old claude.ai view (`claude-view.ts`, `claude-preload.ts`, `draft.ts`; unused since #56, removed by #61), the claude.ai page rules (`claude-policy.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
 - `src/providers/` the Provider seam (`provider.ts`) and the Claude Code Provider, which reads its transcript files.
 - `src/shared/` the IPC contract between the main process and the overlay's pages.
 - `src/renderer/` the Indicator page, the Peek's Session list, the Settings page, `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the Peek's Theme tokens).

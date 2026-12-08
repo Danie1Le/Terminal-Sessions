@@ -15,6 +15,6 @@ The Peek no longer embeds claude.ai (ADR 0001). It is our own UI, drawn from wha
 
 ## Consequences
 
-- Transcripts are private code and secrets: the Peek draws them as text only, never sends them off the computer, and never writes, renames or deletes the files.
+- Transcripts are private code and secrets: the Peek draws them as text only, never logs them or sends them off the computer, and never writes, renames or deletes the files.
 - The files are Claude Code's own format, not a published API, and they change between versions: the reader skips what it doesn't understand, reads only the ends of large files, and shows a short note for a file it can't read.
 - Status for Code sessions still comes from Claude Code hooks, added only with the user's consent; the claude.ai page signals go away with the embedded view.

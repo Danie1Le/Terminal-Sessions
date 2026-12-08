@@ -19,7 +19,7 @@ The computer a Code session runs on. Other devices can read and write a Code ses
 _Avoid_: owner, server, machine
 
 **Provider**:
-An LLM tool whose Code sessions the Peek shows, such as Claude Code (later Codex, Grok or Antigravity). Each session belongs to exactly one Provider.
+An LLM tool whose Code sessions the Peek shows, such as Claude Code (later Codex, Grok or Antigravity). Each Code session belongs to exactly one Provider.
 _Avoid_: backend, integration, plugin
 
 **Agent**:
@@ -45,7 +45,7 @@ The compact hover panel that opens from the Indicator, where the user sees their
 _Avoid_: sidebar, popup, window
 
 **Session list**:
-The Peek's list of Code sessions from every Provider, one row per session.
+The Peek's list of Code sessions from every Provider, one row per Code session.
 _Avoid_: inbox, feed, history
 
 **Theme**:
