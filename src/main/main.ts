@@ -3,7 +3,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { app, globalShortcut, screen } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
-import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
+import { IPC, type HooksStatus, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
@@ -176,22 +176,30 @@ else app.whenReady().then(() => {
     saved: settings.claudeHooks,
     save: (changes) => writeSettings(settingsFile, changes),
   });
-  const consentWindow = createLocalWindow({
-    page: 'consent.html',
-    preload: 'consent-preload.js',
-    title: 'Terminal-Sessions: Code session Status',
-    width: 520,
-    height: 720,
-  });
+  // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
+  // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
+  // A choice saved from Settings while it is open answers it too.
+  let answered = false;
+  const consentWindow = createLocalWindow(
+    { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
+    () => {
+      if (answered) return;
+      const { problem } = hookChoice.decline();
+      if (problem) console.warn(problem);
+    },
+  );
   const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
   handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);
-  handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
-    const status = yes ? hookChoice.turn(true) : hookChoice.decline();
-    if (status.problem === null) consentWindow.close();
+  const settle = (status: HooksStatus) => {
+    if (status.problem === null) {
+      answered = true;
+      consentWindow.close();
+    }
     return status;
-  });
-  handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, hookChoice.turn);
-  if (settings.claudeHooks === null) consentWindow.open(); // Closed unanswered: asked again next start.
+  };
+  handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => settle(yes ? hookChoice.turn(true) : hookChoice.decline()));
+  handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, (on) => settle(hookChoice.turn(on)));
+  if (settings.claudeHooks === null) consentWindow.open();
   else {
     const { problem } = hookChoice.refresh();
     if (problem) console.warn(problem);

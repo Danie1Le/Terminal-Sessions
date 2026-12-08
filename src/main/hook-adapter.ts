@@ -15,6 +15,8 @@ export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnd
  * SessionStart is read too, but Claude Code allows only command hooks on it.
  */
 export const HTTP_HOOK_EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
+/** One of HTTP_HOOK_EVENTS. */
+export type HttpHookEvent = (typeof HTTP_HOOK_EVENTS)[number];
 
 /** The Notification type for an Approval waiting; it also fires for idle prompts and sign-in, which don't matter (#6). */
 export const APPROVAL_NOTIFICATION = 'permission_prompt';

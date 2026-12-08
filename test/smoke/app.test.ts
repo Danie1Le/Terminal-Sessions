@@ -814,4 +814,25 @@ describe('Claude Code hooks consent (#7)', () => {
     expect(readFileSync(claudeFile, 'utf8')).toBe(before);
     expect(savedChoice()).toBeUndefined(); // Forgotten: a reinstall asks again.
   });
+
+  it("closing it unanswered (Esc) is Don't add: ours come out, the no is saved, and it isn't asked again", async () => {
+    const ours = { hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] };
+    const parsed = JSON.parse(before);
+    writeFileSync(claudeFile, JSON.stringify({ ...parsed, hooks: { Stop: [...parsed.hooks.Stop, ours] } }, null, 2));
+    fresh = await launchFresh();
+    const consent = await windowOf('consent.html');
+    await expect.poll(() => consent.evaluate(() => document.activeElement?.id)).toBe('decline'); // Answerable once drawn.
+
+    await consent.keyboard.press('Escape').catch(() => {}); // The page closes under Playwright.
+
+    await expect.poll(consentOpen).toBe(false);
+    await expect.poll(savedChoice).toBe(false); // Saved once main has seen the window close.
+    expect(JSON.parse(readFileSync(claudeFile, 'utf8'))).toEqual(parsed);
+    await fresh.close();
+
+    fresh = await launchFresh();
+    const titles = () => fresh.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()));
+    await expect.poll(titles).toContain(INDICATOR);
+    expect(await titles()).not.toContain('Terminal-Sessions: Code session Status');
+  });
 });

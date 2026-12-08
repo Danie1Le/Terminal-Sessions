@@ -17,9 +17,8 @@
       </p>
 
       <h2 id="entries-label">Adds to <code id="file"></code></h2>
-      <!-- One row per hook entry, with the Status it gives; the exact JSON is below. -->
+      <!-- One row per hook entry, with the Status it gives and where it posts the event; the exact JSON is below. -->
       <ul id="entries" class="entries" aria-labelledby="entries-label"></ul>
-      <p class="handler">Each posts the event to <code id="handler"></code>, waiting at most <span id="timeout"></span>&nbsp;s.</p>
       <details>
         <summary>Exact JSON</summary>
         <pre id="json" tabindex="0"></pre>
@@ -29,12 +28,13 @@
         <li>Your other hooks and settings stay as they are, and a copy of the file is kept beside it.</li>
         <li>Turning this off in Settings removes exactly these entries.</li>
         <li>Without them the app still works; Code sessions on this computer just don’t color the dots.</li>
+        <li>Closing this window is the same as Don’t add. You can turn hooks on later in Settings.</li>
       </ul>
 
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <div class="actions">
-        <button id="decline" class="button" type="button">Don’t add</button>
-        <button id="accept" class="button primary" type="button">Add hooks</button>
+        <button id="decline" class="button" type="button" disabled>Don’t add</button>
+        <button id="accept" class="button primary" type="button" disabled>Add hooks</button>
       </div>
     </main>
   </body>

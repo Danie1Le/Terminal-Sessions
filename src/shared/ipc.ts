@@ -62,7 +62,11 @@ export interface HooksStatus {
 /** What the consent window's preload exposes to its page as `window.consent`. */
 export interface ConsentApi {
   hooksStatus(): Promise<HooksStatus>;
-  /** Yes adds the hooks; no writes nothing. Either way the window closes once the choice is saved. */
+  /**
+   * Yes adds the hooks; no takes out any of ours (writing nothing if there are none). The window
+   * closes once the choice is saved; if the file can't be changed or the choice can't be saved, it
+   * stays open with `problem` saying why.
+   */
   answer(yes: boolean): Promise<HooksStatus>;
 }
 
