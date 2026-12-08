@@ -1,4 +1,6 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +13,9 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 let app: ElectronApplication;
 let page: Page;
 const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+
+/** The Electron executable, as the `electron` package exports it to Node. */
+const electronBinary = createRequire(import.meta.url)('electron') as string;
 
 const INDICATOR = 'Terminal-Sessions Indicator';
 const PEEK = 'Terminal-Sessions Peek';
@@ -443,5 +448,72 @@ describe('Status from Claude Code hooks (#6)', () => {
 
     await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
+  });
+});
+
+describe('Background behaviour (#10)', () => {
+  it('re-places the overlay on the chosen edge when the primary display changes', async () => {
+    // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the edge (left) stays.
+    const moved = await app.evaluate(({ BrowserWindow, screen }, titles) => {
+      const real = screen.getPrimaryDisplay.bind(screen);
+      const { workArea } = real();
+      const shifted = { x: workArea.x + 40, y: workArea.y + 30, width: workArea.width - 100, height: workArea.height - 60 };
+      screen.getPrimaryDisplay = () => ({ ...real(), workArea: shifted });
+      screen.emit('display-metrics-changed');
+      screen.getPrimaryDisplay = real;
+      const bounds = (title: string) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getBounds();
+      return { shifted, indicator: bounds(titles[0]), peek: bounds(titles[1]) };
+    }, [INDICATOR, PEEK]);
+
+    expect(moved.indicator).toMatchObject({ x: moved.shifted.x, y: moved.shifted.y, height: moved.shifted.height });
+    expect(moved.peek).toMatchObject({ x: moved.shifted.x + 24, y: moved.shifted.y + 16, height: moved.shifted.height - 32 });
+
+    // And back when the display returns.
+    const restored = await app.evaluate(({ BrowserWindow, screen }, title) => {
+      screen.emit('display-metrics-changed');
+      const indicator = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getBounds();
+      return { indicator, workArea: screen.getPrimaryDisplay().workArea };
+    }, INDICATOR);
+    expect(restored.indicator).toMatchObject({ x: restored.workArea.x, y: restored.workArea.y, height: restored.workArea.height });
+  });
+
+  it('quits a second launch at once, leaving the running copy alone', async () => {
+    const second = spawn(electronBinary, ['.', `--user-data-dir=${userData}`], { stdio: 'ignore' });
+    const code = await new Promise<number | null>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        second.kill();
+        reject(new Error('the second launch kept running'));
+      }, 15_000);
+      second.on('exit', (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+
+    expect(code).toBe(0);
+    expect((await windowState(INDICATOR)).visible).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')('keeps both windows out of Alt-Tab and the taskbar as tool windows', async () => {
+    const handles = await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((w) => w.getNativeWindowHandle().readBigUInt64LE(0).toString()),
+    );
+    // WS_EX_TOOLWINDOW (0x80): Windows lists the window in neither Alt-Tab nor the taskbar.
+    const exStyles = handles.map((hwnd) =>
+      Number(
+        execFileSync('powershell', [
+          '-NoProfile',
+          '-Command',
+          `Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern long GetWindowLongPtr(System.IntPtr h, int i);'; [W.U]::GetWindowLongPtr([System.IntPtr]${hwnd}, -20)`,
+        ]),
+      ),
+    );
+
+    expect(exStyles).toHaveLength(2);
+    expect(exStyles.map((style) => (style & 0x80) !== 0)).toEqual([true, true]);
+  });
+
+  it('never registers this development build to launch at login', async () => {
+    expect(await app.evaluate(({ app }) => app.getLoginItemSettings().openAtLogin)).toBe(false);
   });
 });

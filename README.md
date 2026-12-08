@@ -2,7 +2,7 @@
 
 A small always-available overlay for Windows and macOS. A strip of dots (the Indicator) sits at the right (or left) edge of the screen and shows whether a Claude Chat or Code session is Working, Done or waiting on an Approval; hovering it will open the Peek, a compact claude.ai panel for reading and replying without switching apps. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary and [docs/adr](docs/adr) for key decisions.
 
-Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts. With the Claude Code hooks below set up, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s card naming the Code session and the first line of the reply when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working.
+Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right, Launch at login and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts. With the Claude Code hooks below set up, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s card naming the Code session and the first line of the reply when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working.
 
 ## Claude Code hooks (manual setup)
 
@@ -71,7 +71,10 @@ The main process polls the cursor position for hover; the smoke test feeds it a 
 - Touching that screen edge with the mouse brings it back; it hides about 4 s after the mouse moves away.
 - Clicks anywhere else, including on the edge strip and just inside the dots (toward the screen centre), reach the app underneath.
 - The app you were typing in keeps keyboard focus throughout.
-- No taskbar / Dock entry; the tray / menu-bar icon's Quit closes the app.
+- No taskbar / Dock entry and nothing in Alt-Tab / Cmd-Tab; the tray / menu-bar icon's Quit closes the app.
+- Change the display setup (dock or undock, change the resolution or scaling, move the taskbar): the Indicator stays on the primary display's chosen edge, and the Peek opens beside it.
+- Start a second copy while one runs: it quits at once; still one Indicator and one tray icon.
+- Launch at login (checked on a fresh install) registers the app with the OS; unchecking it removes it, and the choice is saved in `settings.json` (`launchAtLogin`). A development build (`npm start`) only saves the choice and never registers itself, since it would start bare Electron at login: check this on an installed build.
 - Passing over the dots quickly does not open the Peek; resting on them for about 300 ms does, and the app you were typing in keeps focus.
 - Clicking claude.ai's text box focuses it; the Peek turns fully opaque while hovered or focused (Windows: the blurred rim shows then).
 - Moving the mouse out of the Peek closes it when the text box is empty; with unsent text (typed or pasted) it stays open until you send or clear it, or press Esc.
@@ -87,7 +90,7 @@ With the hooks set up, in a Code session on this computer:
 - Ask for something that needs an Approval and wait about 6 s: the Indicator comes back in blue, for about 4 s. Allow it: once the tool has run, touching the edge shows orange again.
 - Exit that Code session (or `/clear` it): its color no longer shows.
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
-- Start a second copy of the app (or anything else on port 47615): the tray menu and tooltip of the second say `Code session Status off: port 47615 is in use`.
+- Start anything else on port 47615 before the app: the tray menu and tooltip say `Code session Status off: port 47615 is in use`.
 
 The Peek's draft detection reads only whether the text boxes you have had focus in are empty (see `src/main/claude-preload.ts`).
 

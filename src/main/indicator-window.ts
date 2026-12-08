@@ -23,6 +23,8 @@ export function createIndicatorWindow(initial: Placement) {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
+    // A tool window on Windows: never in Alt-Tab (#10); skipTaskbar alone only keeps it off the taskbar.
+    ...(process.platform === 'win32' && { type: 'toolbar' }),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

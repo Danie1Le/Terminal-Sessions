@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT };
+const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('reading settings', () => {
-  it('puts a fresh install, with no settings file yet, on the right edge with hooks on the default port', () => {
+  it('puts a fresh install, with no settings file yet, on the right edge with hooks on the default port, launching at login', () => {
     expect(readSettings(file)).toEqual(defaults);
   });
 
@@ -47,18 +47,18 @@ describe('reading settings', () => {
 
   it('reads back the settings it saved, across restarts', () => {
     writeSettings(file, { edge: 'left', hookPort: 40000 });
-    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000 });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000 });
 
     writeSettings(file, { edge: 'right', hookPort: 65535 });
-    expect(readSettings(file)).toEqual({ edge: 'right', hookPort: 65535 });
+    expect(readSettings(file)).toEqual({ ...defaults, hookPort: 65535 });
   });
 
   it('reads each setting on its own, so one bad value keeps the others', () => {
     writeFileSync(file, '{"edge": "left", "hookPort": "nope"}');
-    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: DEFAULT_HOOK_PORT });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left' });
 
     writeFileSync(file, '{"edge": "top", "hookPort": 40000}');
-    expect(readSettings(file)).toEqual({ edge: 'right', hookPort: 40000 });
+    expect(readSettings(file)).toEqual({ ...defaults, hookPort: 40000 });
   });
 
   it.each([
@@ -92,6 +92,16 @@ describe('reading settings', () => {
     expect(readSettings(file).hookPort).toBe(port);
   });
 
+  it('reads back launch at login turned off', () => {
+    writeSettings(file, { launchAtLogin: false });
+    expect(readSettings(file)).toEqual({ ...defaults, launchAtLogin: false });
+  });
+
+  it.each(['"false"', '0', 'null'])('launches at login when the saved choice is %s, not a boolean', (value) => {
+    writeFileSync(file, `{"launchAtLogin": ${value}}`);
+    expect(readSettings(file).launchAtLogin).toBe(true);
+  });
+
   it('falls back to the defaults when the path is not a readable file', () => {
     expect(readSettings(dir)).toEqual(defaults);
   });
@@ -111,7 +121,7 @@ describe('writing settings', () => {
 
     writeSettings(file, { hookPort: 40000 });
 
-    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000 });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000 });
   });
 
   it('keeps a hook port set by hand when the edge is saved from the tray', () => {
@@ -119,7 +129,15 @@ describe('writing settings', () => {
 
     writeSettings(file, { edge: 'left' });
 
-    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000 });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000 });
+  });
+
+  it('keeps the edge and a hand-set hook port when launch at login is turned off from the tray', () => {
+    writeFileSync(file, '{"edge": "left", "hookPort": 40000}');
+
+    writeSettings(file, { launchAtLogin: false });
+
+    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000, launchAtLogin: false });
   });
 
   it('keeps keys it does not know, so a newer or hand-edited file loses nothing', () => {

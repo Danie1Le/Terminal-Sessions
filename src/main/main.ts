@@ -3,10 +3,12 @@ import { performance } from 'node:perf_hooks';
 import { app, screen } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { IPC, type PageRect } from '../shared/ipc';
-import { moveOverlay } from './edge-move';
+import { watchDisplays } from './display-events';
+import { moveOverlay, replaceOverlay } from './edge-move';
 import { startHookServer, type HookServer } from './hook-server';
 import { createIndicatorWindow } from './indicator-window';
 import { onRectFrom } from './ipc-input';
+import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
@@ -23,11 +25,21 @@ const POINTER_POLL_MS = 50;
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
 
-app.whenReady().then(() => {
+// One copy at a time (#10): a manual start while the login item's copy runs would add a second
+// Indicator and tray icon. The second launch quits at once; the running copy carries on.
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(() => {
   app.dock?.hide();
   const settingsFile = path.join(app.getPath('userData'), 'settings.json');
   const settings = readSettings(settingsFile);
-  tray = createTray(settings.edge, moveToEdge);
+  syncLoginItem(settings.launchAtLogin, app);
+  tray = createTray(settings, {
+    onEdgeChosen: moveToEdge,
+    onLaunchAtLoginChosen: (launchAtLogin) => {
+      writeSettings(settingsFile, { launchAtLogin });
+      syncLoginItem(launchAtLogin, app);
+    },
+  });
 
   /** Where the windows are and the pointer is hit-tested: one placement, so they never disagree. */
   let layout = placement(settings.edge, screen.getPrimaryDisplay().workArea);
@@ -66,19 +78,28 @@ app.whenReady().then(() => {
     wakeTimer = setTimeout(() => dispatch({ type: 'tick' }), wakeAt - clock.now());
   }
 
+  /** The steps of re-placing the overlay on an edge of the primary display, shared by both callers. */
+  const replaceSteps = {
+    placeIndicator: (edge: Edge) => {
+      layout = placement(edge, screen.getPrimaryDisplay().workArea);
+      indicatorRect = null; // Stale until the page reports where the dots now are.
+      indicator.place(layout);
+    },
+    announce: () => dispatch({ type: 'edgeChanged' }),
+    placePeek: () => peek.place(layout),
+  };
+
   /** Moves the overlay to the edge chosen in the tray, at once, and remembers it (#18). */
   function moveToEdge(edge: Edge) {
-    moveOverlay(layout.edge, edge, {
-      save: (edge) => writeSettings(settingsFile, { edge }),
-      placeIndicator: (edge) => {
-        layout = placement(edge, screen.getPrimaryDisplay().workArea);
-        indicatorRect = null; // Stale until the page reports where the dots now are.
-        indicator.place(layout);
-      },
-      announce: () => dispatch({ type: 'edgeChanged' }),
-      placePeek: () => peek.place(layout),
-    });
+    moveOverlay(layout.edge, edge, { ...replaceSteps, save: (edge) => writeSettings(settingsFile, { edge }) });
   }
+
+  // Keeps the overlay on the primary display's chosen edge when displays change (#10): docking, a
+  // resolution or scaling change, a moved taskbar or a new primary display. An open Peek closes
+  // first, as on an edge move.
+  watchDisplays(screen, () => {
+    if (!quitting) replaceOverlay(layout.edge, replaceSteps);
+  });
 
   // Messages sent before the page loads are dropped: once it has, tell it its edge, then draw, so
   // it knows which side to draw against before it first shows the Indicator.

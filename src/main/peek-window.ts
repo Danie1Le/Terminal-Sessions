@@ -34,7 +34,7 @@ const FRAME_MS = 16;
  * toward the screen centre, showing claude.ai. It starts hidden; `render` shows it without taking
  * keyboard focus, so hovering never steals typing from the active app. What happens in it (focus,
  * draft, Esc) is reported to `dispatch` as Overlay events; main.ts hit-tests the pointer against
- * the same placement. `place` moves it to another edge while it is closed (#18).
+ * the same placement. `place` moves it to another edge or display while it is closed (#18, #10).
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
   let current = initial;
@@ -137,7 +137,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     }
   }
 
-  /** Moves the Peek to `placement`'s edge. Close it first (main.ts does): an open one would jump. */
+  /** Moves the Peek to `placement`'s edge. Close it first (main.ts does, for an edge move and a display change): an open one would jump. */
   function place(placement: Placement) {
     current = placement;
     if (win.isDestroyed()) return;
