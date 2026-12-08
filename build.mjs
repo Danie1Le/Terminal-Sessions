@@ -8,7 +8,7 @@ await rm('dist', { recursive: true, force: true });
 await Promise.all([
   build({
     ...common,
-    entryPoints: ['src/main/main.ts', 'src/main/preload.ts', 'src/main/claude-preload.ts'],
+    entryPoints: ['src/main/main.ts', 'src/main/preload.ts', 'src/main/claude-preload.ts', 'src/main/settings-preload.ts'],
     outdir: 'dist',
     platform: 'node',
     format: 'cjs',
@@ -17,7 +17,13 @@ await Promise.all([
   }),
   build({
     ...common,
-    entryPoints: ['src/renderer/indicator.ts', 'src/renderer/indicator.css', 'src/renderer/peek.css'],
+    entryPoints: [
+      'src/renderer/indicator.ts',
+      'src/renderer/indicator.css',
+      'src/renderer/peek.css',
+      'src/renderer/settings.ts',
+      'src/renderer/settings.css',
+    ],
     outdir: 'dist/renderer',
     platform: 'browser',
     format: 'iife',
@@ -26,4 +32,5 @@ await Promise.all([
 ]);
 await cp('src/renderer/indicator.html', 'dist/renderer/indicator.html');
 await cp('src/renderer/peek.html', 'dist/renderer/peek.html');
+await cp('src/renderer/settings.html', 'dist/renderer/settings.html');
 await cp('assets', 'dist/assets', { recursive: true });

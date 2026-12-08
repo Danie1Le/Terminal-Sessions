@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <meta name="color-scheme" content="dark" />
+    <title>Terminal-Sessions Settings</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script defer src="settings.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1 id="hotkey-label">Hotkey</h1>
+      <p id="hotkey-help" class="help">Opens the Peek with its text box ready, from any app. Click, then press a new shortcut.</p>
+      <button id="hotkey" type="button" aria-labelledby="hotkey-label hotkey" aria-describedby="hotkey-help hotkey-status"></button>
+      <p id="hotkey-status" class="status" role="status" aria-live="polite"></p>
+    </main>
+  </body>
+</html>

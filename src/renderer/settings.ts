@@ -1,0 +1,61 @@
+import type { HotkeyStatus, SettingsApi } from '../shared/ipc';
+import { chordFromKey } from './chord';
+
+declare global {
+  interface Window {
+    settings: SettingsApi;
+  }
+}
+
+// The hotkey recorder (#5): click the field, press a chord, and the main process tries it. It is
+// saved only if the OS gives it to us; otherwise the old one stays and the status line says why.
+const field = document.getElementById('hotkey') as HTMLButtonElement;
+const status = document.getElementById('hotkey-status')!;
+// Electron reads accelerator letters by layout on Windows, by position on macOS (chord.ts).
+const mac = navigator.platform.startsWith('Mac');
+
+/** Fills the field with one keycap per key, or a prompt while recording. Text only, never markup. */
+function drawField(text: string | null) {
+  field.replaceChildren(
+    ...(text === null
+      ? [document.createTextNode('None')]
+      : text.split('+').map((key) => Object.assign(document.createElement('kbd'), { textContent: key }))),
+  );
+}
+
+function draw(next: HotkeyStatus, saved = false) {
+  delete field.dataset.recording;
+  drawField(next.hotkey);
+  status.dataset.tone = next.problem ? 'problem' : 'quiet';
+  status.textContent = next.problem ?? (saved ? 'Saved' : '');
+}
+
+function stopRecording() {
+  if (field.dataset.recording === undefined) return;
+  delete field.dataset.recording;
+  // The status as it is now: the paused chord may have been taken by another app meanwhile.
+  void window.settings.setRecording(false).then((next) => draw(next));
+}
+
+field.addEventListener('click', () => {
+  if (field.dataset.recording !== undefined) return;
+  void window.settings.setRecording(true);
+  field.dataset.recording = '';
+  field.textContent = 'Press a shortcut…';
+  status.dataset.tone = 'quiet';
+  status.textContent = 'Use Ctrl, Alt or the Windows/Cmd key with another key. Esc cancels.';
+});
+
+field.addEventListener('keydown', (event) => {
+  if (field.dataset.recording === undefined) return; // Enter and Space press the button as usual.
+  event.preventDefault();
+  if (event.key === 'Escape') return stopRecording();
+  const chord = chordFromKey(event, mac);
+  if (chord === null) return; // Not a whole chord yet: keep listening.
+  delete field.dataset.recording; // Chosen: the answer, not a blur, ends this recording.
+  void window.settings.chooseHotkey(chord).then((next) => draw(next, next.problem === null));
+});
+
+field.addEventListener('blur', stopRecording);
+
+void window.settings.hotkeyStatus().then((next) => draw(next));
