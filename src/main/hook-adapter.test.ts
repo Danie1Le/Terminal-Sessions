@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import { eventFromHook } from './hook-adapter';
+
+// Payloads shaped like Claude Code's hook input (code.claude.com/docs/en/hooks), Windows paths included.
+const common = {
+  session_id: 'abc123',
+  transcript_path: 'C:\\Users\\me\\.claude\\projects\\repo\\abc123.jsonl',
+  cwd: 'C:\\Users\\me\\code\\Terminal-Sessions',
+  permission_mode: 'default',
+};
+
+describe('hook adapter', () => {
+  it('turns UserPromptSubmit into Working, named after the folder the Code session runs in', () => {
+    const payload = { ...common, hook_event_name: 'UserPromptSubmit', prompt: 'Write a factorial function' };
+
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'working', source: 'hook' });
+  });
+
+  it('turns Stop into Done with the first line of the reply', () => {
+    const payload = {
+      ...common,
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+      last_assistant_message: "\n  I've completed the refactoring.  \nHere's a summary...",
+      background_tasks: [],
+      session_crons: [],
+    };
+
+    expect(eventFromHook(payload)).toEqual({
+      type: 'status',
+      id: 'abc123',
+      name: 'Terminal-Sessions',
+      status: 'done',
+      firstLine: "I've completed the refactoring.",
+      source: 'hook',
+    });
+  });
+
+  it.each([
+    ['no reply text', {}],
+    ['an empty reply', { last_assistant_message: '' }],
+    ['a blank reply', { last_assistant_message: ' \n\t\n' }],
+    ['a reply that is not text', { last_assistant_message: 42 }],
+  ])('turns Stop with %s into Done with no first line', (_case, extra) => {
+    const status = eventFromHook({ ...common, hook_event_name: 'Stop', ...extra });
+
+    expect(status).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done', source: 'hook' });
+  });
+
+  it('cuts a very long first line short', () => {
+    const status = eventFromHook({ ...common, hook_event_name: 'Stop', last_assistant_message: 'x'.repeat(5_000) });
+
+    expect(status).toMatchObject({ firstLine: 'x'.repeat(200) });
+  });
+
+  it('turns a permission_prompt Notification into Needs approval', () => {
+    const payload = {
+      ...common,
+      hook_event_name: 'Notification',
+      message: 'Claude needs your permission to use Bash',
+      notification_type: 'permission_prompt',
+    };
+
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'needs-approval', source: 'hook' });
+  });
+
+  it.each(['idle_prompt', 'auth_success', 'elicitation_dialog', undefined])('ignores a %s Notification', (notification_type) => {
+    expect(eventFromHook({ ...common, hook_event_name: 'Notification', message: 'hi', notification_type })).toBeNull();
+  });
+
+  it.each(['startup', 'resume', 'clear', 'fork'])('discovers a Code session on SessionStart (%s) as Idle', (source) => {
+    const payload = { ...common, hook_event_name: 'SessionStart', source, model: 'claude-opus-5' };
+
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'idle', source: 'hook' });
+  });
+
+  it('ignores SessionStart after a compaction, which happens mid-turn and changes nothing', () => {
+    expect(eventFromHook({ ...common, hook_event_name: 'SessionStart', source: 'compact' })).toBeNull();
+  });
+
+  it('prefers the Code session title the user set over the folder name', () => {
+    const payload = { ...common, hook_event_name: 'UserPromptSubmit', prompt: 'hi', session_title: 'Fix login bug' };
+
+    expect(eventFromHook(payload)).toMatchObject({ name: 'Fix login bug' });
+  });
+
+  it.each([
+    ['a macOS folder', '/Users/me/code/overlay/', 'overlay'],
+    ['a drive root', 'C:\\', 'Code session'],
+    ['no folder', undefined, 'Code session'],
+    ['a folder that is not text', 7, 'Code session'],
+  ])('names a Code session in %s', (_case, cwd, name) => {
+    expect(eventFromHook({ session_id: 's', cwd, hook_event_name: 'UserPromptSubmit' })).toMatchObject({ name });
+  });
+
+  it('ignores unknown fields', () => {
+    const payload = { ...common, hook_event_name: 'UserPromptSubmit', prompt: 'hi', effort: { level: 'high' }, future_field: [1] };
+
+    expect(eventFromHook(payload)).toMatchObject({ status: 'working' });
+  });
+
+  it('turns PostToolUse back into Working, so an answered Approval stops showing blue', () => {
+    const payload = {
+      ...common,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'npm test' },
+      tool_response: { stdout: 'ok' },
+      tool_use_id: 'toolu_1',
+      duration_ms: 1200,
+    };
+
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'working', source: 'hook' });
+  });
+
+  it.each(['clear', 'resume', 'logout', 'prompt_input_exit', 'other', undefined])('reports the Code session gone on SessionEnd (%s)', (reason) => {
+    expect(eventFromHook({ ...common, hook_event_name: 'SessionEnd', reason })).toEqual({ type: 'sessionEnded', id: 'abc123' });
+  });
+
+  it.each(['PreToolUse', 'SubagentStop', 'SomethingNew'])('ignores the %s event', (event) => {
+    expect(eventFromHook({ ...common, hook_event_name: event })).toBeNull();
+  });
+
+  it.each([
+    ['null', null],
+    ['a string', 'Stop'],
+    ['an array', [common]],
+    ['no session id', { ...common, session_id: undefined, hook_event_name: 'Stop' }],
+    ['an empty session id', { ...common, session_id: '', hook_event_name: 'Stop' }],
+    ['a session id that is not text', { ...common, session_id: 5, hook_event_name: 'Stop' }],
+    ['no event name', { ...common }],
+  ])('ignores a malformed payload: %s', (_case, payload) => {
+    expect(eventFromHook(payload)).toBeNull();
+  });
+});
