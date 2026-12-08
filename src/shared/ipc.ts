@@ -1,5 +1,6 @@
 import type { Edge } from '../main/placement';
 import type { OverlayView } from '../overlay/overlay';
+import type { SessionSummary } from '../providers/provider';
 
 /** A rectangle in CSS pixels, relative to the page's window. */
 export interface PageRect {
@@ -20,6 +21,8 @@ export const IPC = {
    * changes. The main process hit-tests the cursor against it (main/pointer-regions.ts).
    */
   indicatorRect: 'overlay:indicator-rect',
+  /** main -> Peek page: the Session list, every SessionSummary from the Providers, newest first (#56). */
+  sessions: 'peek:sessions',
   /** claude.ai preload in the Peek -> main: `true` when the text box holds no unsent text. */
   draftEmpty: 'peek:draft-empty',
   /** Settings page -> main (invoke): the HotkeyStatus to show when the page opens (#5). */
@@ -97,4 +100,9 @@ export interface IndicatorApi {
   onView(listener: (view: OverlayView) => void): void;
   onEdge(listener: (edge: Edge) => void): void;
   setIndicatorRect(rect: PageRect): void;
+}
+
+/** What the Peek window's preload exposes to its page as `window.peek`. */
+export interface PeekApi {
+  onSessions(listener: (sessions: SessionSummary[]) => void): void;
 }

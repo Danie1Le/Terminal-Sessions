@@ -8,7 +8,7 @@ await rm('dist', { recursive: true, force: true });
 await Promise.all([
   build({
     ...common,
-    entryPoints: ['src/main/main.ts', 'src/main/preload.ts', 'src/main/claude-preload.ts', 'src/main/settings-preload.ts', 'src/main/consent-preload.ts'],
+    entryPoints: ['src/main/main.ts', 'src/main/preload.ts', 'src/main/peek-preload.ts', 'src/main/claude-preload.ts', 'src/main/settings-preload.ts', 'src/main/consent-preload.ts'],
     outdir: 'dist',
     platform: 'node',
     format: 'cjs',
@@ -20,6 +20,7 @@ await Promise.all([
     entryPoints: [
       'src/renderer/indicator.ts',
       'src/renderer/indicator.css',
+      'src/renderer/peek.ts',
       'src/renderer/peek.css',
       'src/renderer/settings.ts',
       'src/renderer/settings.css',

@@ -2,13 +2,33 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'" />
-    <meta name="color-scheme" content="dark" />
+    <!-- Transcripts hold private code: this page may load nothing but its own files and send nothing anywhere. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
     <title>Terminal-Sessions Peek</title>
     <link rel="stylesheet" href="peek.css" />
+    <script defer src="peek.js"></script>
   </head>
   <body>
-    <!-- Only the frame is drawn here; claude.ai sits on top of it in its own view (ADR 0001). -->
-    <div class="frame" aria-hidden="true"></div>
+    <!-- Framed-sheet layout (mockup A, ADR 0002): a header on the frame, the Session list on the sheet. -->
+    <header class="topbar">
+      <h1 class="brand">
+        <svg viewBox="0 0 18 18" aria-hidden="true">
+          <rect x="1" y="2" width="16" height="14" rx="3" />
+          <path d="M5 7l2.5 2L5 11M9 11h4" />
+        </svg>
+        Sessions
+      </h1>
+      <span id="scope" class="scope">This computer</span>
+    </header>
+    <main class="sheet">
+      <section id="list" class="list" tabindex="0" aria-label="Code sessions on this computer">
+        <!-- Filled in with text only, never markup: titles come from transcript files. -->
+        <ul id="sessions"></ul>
+        <div id="empty" class="empty" hidden>
+          <p class="empty-title">No Code sessions on this computer yet</p>
+          <p>Sessions you start with Claude Code, in the desktop app, a terminal or VS Code, show up here.</p>
+        </div>
+      </section>
+    </main>
   </body>
 </html>

@@ -1,5 +1,6 @@
 /*
- * Design tokens for every overlay surface (Indicator, Done card, Peek frame, Settings; spec #1).
+ * Design tokens for every overlay surface (Indicator, Done card, Settings, consent; spec #1); the
+ * Peek's Theme tokens are in themes.css.
  * One place: later surfaces @import this file instead of restating values.
  * Reference look: a near-black rounded strip of small white dots; color lives only on the dots.
  */
@@ -9,8 +10,6 @@
   --ts-surface-opaque: rgb(22 22 24);
   --ts-ring: rgb(255 255 255 / 0.1);
   --ts-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
-  /* Laid over the OS blur so the Peek's rim reads as the same dark ground as the Indicator. */
-  --ts-frame-tint: rgb(22 22 24 / 0.7);
 
   /* Text on the dark ground (the Done card): primary, and secondary at about 7:1 on --ts-surface-opaque. */
   --ts-text: #f5f5f7;
@@ -58,7 +57,6 @@
 @media (prefers-contrast: more) {
   :root {
     --ts-surface: var(--ts-surface-opaque);
-    --ts-frame-tint: var(--ts-surface-opaque);
     --ts-ring: rgb(255 255 255 / 0.35);
     /* Opaque but still dimmer than Done, so Idle and Done stay distinguishable. */
     --ts-status-idle: rgb(160 160 166);
@@ -71,7 +69,6 @@
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --ts-surface: var(--ts-surface-opaque);
-    --ts-frame-tint: var(--ts-surface-opaque);
   }
 }
 
