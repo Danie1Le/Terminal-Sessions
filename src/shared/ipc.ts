@@ -49,7 +49,10 @@ export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'htt
 
 /** Terminal-Sessions' hooks in the user's Claude Code settings, as the consent screen and Settings show them (#7). */
 export interface HooksStatus {
-  /** Whether the user said yes; null until the consent screen is answered. */
+  /**
+   * Whether our entries are in the Claude Code settings file, read when asked. If the file can't
+   * be read, the saved choice instead (null until the consent screen is answered).
+   */
   on: boolean | null;
   /** The Claude Code settings file the hooks go in. */
   file: string;
@@ -72,6 +75,7 @@ export interface ConsentApi {
 
 /** What the Settings window's preload exposes to its page as `window.settings`. */
 export interface SettingsApi {
+  /** Whether Terminal-Sessions' hooks are in the Claude Code settings file now, and any problem to show. */
   hooksStatus(): Promise<HooksStatus>;
   /** Adds (true) or removes (false) exactly Terminal-Sessions' hooks. */
   setHooks(on: boolean): Promise<HooksStatus>;

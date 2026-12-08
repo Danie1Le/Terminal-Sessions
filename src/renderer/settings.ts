@@ -1,5 +1,6 @@
 import type { HooksStatus, HotkeyStatus, SettingsApi } from '../shared/ipc';
 import { chordFromKey } from './chord';
+import { drawStatus } from './status-line';
 
 declare global {
   interface Window {
@@ -26,8 +27,7 @@ function drawField(text: string | null) {
 function draw(next: HotkeyStatus, saved = false) {
   delete field.dataset.recording;
   drawField(next.hotkey);
-  status.dataset.tone = next.problem ? 'problem' : 'quiet';
-  status.textContent = next.problem ?? (saved ? 'Saved' : '');
+  drawStatus(status, next.problem, saved ? 'Saved' : '');
 }
 
 function stopRecording() {
@@ -42,8 +42,7 @@ field.addEventListener('click', () => {
   void window.settings.setRecording(true);
   field.dataset.recording = '';
   field.textContent = 'Press a shortcut…';
-  status.dataset.tone = 'quiet';
-  status.textContent = 'Use Ctrl, Alt or the Windows/Cmd key with another key. Esc cancels.';
+  drawStatus(status, null, 'Use Ctrl, Alt or the Windows/Cmd key with another key. Esc cancels.');
 });
 
 field.addEventListener('keydown', (event) => {
@@ -60,8 +59,10 @@ field.addEventListener('blur', stopRecording);
 
 void window.settings.hotkeyStatus().then((next) => draw(next));
 
-// Claude Code hooks on/off (#7). The switch shows what the file holds: a change that couldn't be
-// written leaves it where it was, and the status line says why.
+// Claude Code hooks on/off (#7). The switch shows whether our entries are in the Claude Code
+// settings file, read again whenever this window gains focus (they may have been taken out by hand
+// or by --remove-hooks). A change that couldn't be written leaves the file as it was, and the
+// status line says why; so does a start-up move to a new hook port that failed.
 const hooks = document.getElementById('hooks') as HTMLButtonElement;
 const hooksStatus = document.getElementById('hooks-status')!;
 
@@ -69,8 +70,7 @@ function drawHooks(next: HooksStatus, saved = false) {
   hooks.disabled = false;
   hooks.setAttribute('aria-checked', String(next.on === true));
   document.getElementById('hooks-file')!.textContent = next.file;
-  hooksStatus.dataset.tone = next.problem ? 'problem' : 'quiet';
-  hooksStatus.textContent = next.problem ?? (saved ? (next.on ? 'Hooks added' : 'Hooks removed') : '');
+  drawStatus(hooksStatus, next.problem, saved ? (next.on ? 'Hooks added' : 'Hooks removed') : '');
 }
 
 hooks.addEventListener('click', () => {
@@ -78,4 +78,6 @@ hooks.addEventListener('click', () => {
   void window.settings.setHooks(hooks.getAttribute('aria-checked') !== 'true').then((next) => drawHooks(next, next.problem === null));
 });
 
-void window.settings.hooksStatus().then((next) => drawHooks(next));
+const readHooks = () => void window.settings.hooksStatus().then((next) => drawHooks(next));
+window.addEventListener('focus', readHooks);
+readHooks();
