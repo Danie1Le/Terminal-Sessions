@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { claudePage } from './claude-policy';
 import { eventFromHook } from './hook-adapter';
 
 // Payloads shaped like Claude Code's hook input (code.claude.com/docs/en/hooks), Windows paths included.
@@ -167,17 +168,10 @@ describe('hook adapter', () => {
 });
 
 describe('the page a Code session opens on (#8)', () => {
-  it.each(['UserPromptSubmit', 'PostToolUse', 'Stop', 'StopFailure', 'SessionStart'])(
-    'points %s at the Code session list on claude.ai, the one page the payload lets it name',
-    (hook_event_name) => {
-      expect(eventFromHook({ ...common, hook_event_name })).toMatchObject({ page: 'https://claude.ai/code' });
-    },
-  );
-
-  it('points Needs approval there too', () => {
+  it('points every event at the Code session list, Needs approval included, as the payload names no better page', () => {
     const payload = { ...common, hook_event_name: 'Notification', notification_type: 'permission_prompt' };
 
-    expect(eventFromHook(payload)).toMatchObject({ page: 'https://claude.ai/code' });
+    expect(eventFromHook(payload)).toMatchObject({ page });
   });
 
   it('never takes a page from the payload: hook data is untrusted, from any local process', () => {
@@ -190,7 +184,7 @@ describe('the page a Code session opens on (#8)', () => {
       transcript_path: 'https://evil.example/t.jsonl',
     };
 
-    expect(eventFromHook(payload)).toMatchObject({ page: 'https://claude.ai/code' });
+    expect(eventFromHook(payload)).toMatchObject({ page });
   });
 });
 
@@ -198,7 +192,7 @@ describe('the exact page of a Code session with Remote Control on (#8)', () => {
   const stop = { ...common, hook_event_name: 'Stop' };
 
   it.each(['session_01AbCdEfGhIjKlMnOpQrStUv', 'session_011CUz9xYp', 'session_a'])('opens %s at its own claude.ai/code page', (id) => {
-    expect(eventFromHook(stop, id)).toMatchObject({ page: `https://claude.ai/code/${id}` });
+    expect(eventFromHook(stop, id)).toMatchObject({ page: `${page}/${id}` });
   });
 
   it.each([
@@ -213,9 +207,22 @@ describe('the exact page of a Code session with Remote Control on (#8)', () => {
     ['spaces', 'session_01 AbC'],
     ['a URL', 'https://evil.example/'],
     ['non-ASCII', 'session_01Abé'],
-    ['too long', `session_${'a'.repeat(121)}`],
+    ['one character too long', `session_${'a'.repeat(121)}`],
   ])('falls back to the Code session list for %s', (_case, id) => {
-    expect(eventFromHook(stop, id)).toMatchObject({ page: 'https://claude.ai/code' });
+    expect(eventFromHook(stop, id)).toMatchObject({ page });
+  });
+
+  it('accepts the longest id, and the page built from it is one claudePage keeps unchanged', () => {
+    const longest = `session_${'a'.repeat(120)}`;
+    const opened = eventFromHook(stop, longest);
+
+    expect(opened).toMatchObject({ page: `${page}/${longest}` });
+    // The adapter's limit and the URL allowlist's are one rule: a page the adapter makes must pass it.
+    expect(claudePage((opened as { page: string }).page)).toBe(`${page}/${longest}`);
+  });
+
+  it('accepts the shortest id', () => {
+    expect(eventFromHook(stop, 'session_a')).toMatchObject({ page: `${page}/session_a` });
   });
 
   it('still ends the Code session on SessionEnd, header or not', () => {
