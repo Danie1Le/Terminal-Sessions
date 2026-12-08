@@ -2,11 +2,19 @@
 
 A small always-available overlay for Windows and macOS. A strip of dots (the Indicator) sits at the right (or left) edge of the screen and shows whether a Claude Chat or Code session is Working, Done or waiting on an Approval; hovering it will open the Peek, a compact claude.ai panel for reading and replying without switching apps. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary and [docs/adr](docs/adr) for key decisions.
 
-Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right, Launch at login, Settings… and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts. With the Claude Code hooks below set up, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s card naming the Code session and the first line of the reply when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working.
+Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right, Launch at login, Settings… and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with claude.ai; sign in there once and it stays signed in across restarts. With the Claude Code hooks below added, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s card naming the Code session and the first line of the reply when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working.
 
-## Claude Code hooks (manual setup)
+## Claude Code hooks
 
-Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/docs/en/hooks) on `http://127.0.0.1:47615/hooks`. Until the consent screen arrives (#7), add them yourself: merge this into the `hooks` object of `~/.claude/settings.json` (keep any hooks you already have under the same event names; each event takes a list):
+Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/docs/en/hooks) on `http://127.0.0.1:47615/hooks`. On first run a window lists exactly the entries it would add to your global Claude Code settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` if you set it) and asks:
+
+- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port.
+- **Don't add** writes nothing, and the app works as before; Code sessions on this computer just don't color the dots. Closing the window without answering asks again next start.
+- Settings… in the tray has a **Code session Status** switch: off removes exactly these entries (at any port) and nothing else; on adds them.
+- If the file isn't plain JSON (comments, trailing commas or a typo), nothing is written and the window or Settings says so.
+- Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries and quits): `npx electron . --remove-hooks` from a checkout. An installer's uninstall step will run the same.
+
+The entries, also how to add them by hand (merge into the `hooks` object; each event takes a list):
 
 ```json
 {
@@ -43,7 +51,7 @@ Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/d
 - Code sessions are told apart by `session_id` and named after their title, or else the folder they run in.
 - `SessionStart` (discovery) is understood too, but Claude Code only allows command hooks there, and it changes nothing you can see yet, so it is left out.
 - While Terminal-Sessions isn't running, Claude Code reports these hooks as failed (non-blocking) and carries on.
-- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and in the hook URLs, then restart.
+- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and restart; with the hooks on, the hook URLs follow (added by hand, change them too).
 - Only this computer can reach the endpoint (it binds 127.0.0.1, so Windows Firewall has nothing to ask about). It refuses anything with a browser `Origin` header, a host name other than `127.0.0.1` / `localhost`, a non-JSON body or one over 1 MiB, so a web page can't post to it. There is no secret token in the URL: a program running as you could read one from the same settings files (see `src/main/hook-server.ts`).
 - Status for Chats and for Code sessions hosted on other computers comes later from the Peek's page (#9); opening a Done reply doesn't clear it yet (#8).
 
