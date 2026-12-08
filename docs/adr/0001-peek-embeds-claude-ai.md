@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0002
+---
+
 # The Peek embeds claude.ai instead of a custom client
 
 The Peek must read and write every Chat and every Remote Control Code session, the same way the Claude phone app does, including Code sessions whose Host is another computer. Only Anthropic's own clients (desktop, mobile, claude.ai) can do that: Remote Control has no public third-party API, and writing into a live Code session from a second process (`claude --resume`, Agent SDK) is documented as unsafe because both processes write one transcript and messages can be lost. So the Peek shows claude.ai, signed in as the user, in a compact embedded view, and the overlay's own code is limited to the Indicator, the Peek's window behaviour, and Status detection.
