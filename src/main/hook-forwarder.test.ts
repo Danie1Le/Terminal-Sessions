@@ -1,11 +1,34 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server, type ServerOpts, type Socket } from 'node:net';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, readSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { connect, createServer, type Server, type ServerOpts, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { HookEvent } from './hook-adapter';
-import { channelEndpoint, KEY_FILE, readKey, startHookChannel, type HookChannel } from './hook-channel';
-import { channelFolderOf, CONNECT_TIMEOUT_MS, forwardHook, forwarderCommand, statusFields } from './hook-forwarder';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventFromHook, type HookEvent } from './hook-adapter';
+import { channelEndpoint, KEY_FILE, readKey, startHookChannel, unseal, type HookChannel } from './hook-channel';
+import {
+  channelFolderOf,
+  CONNECT_TIMEOUT_MS,
+  FIELD_MAX,
+  FORWARD_DEADLINE_MS,
+  forwardHook,
+  forwarderCommand,
+  HOOK_FLAG,
+  MAX_INPUT_BYTES,
+  readInput,
+  runForwarder,
+  statusFields,
+} from './hook-forwarder';
+
+// stdin, stdout and the connection, for the tests that stand in for them; the real ones otherwise.
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, readSync: vi.fn(fs.readSync), writeSync: vi.fn(fs.writeSync) };
+});
+vi.mock('node:net', async (importOriginal) => {
+  const net = await importOriginal<typeof import('node:net')>();
+  return { ...net, connect: vi.fn(net.connect) };
+});
 
 // Each test gets a channel folder of its own, as the app's userData would hold it.
 let dir: string;
@@ -17,6 +40,8 @@ beforeEach(() => {
   reported = [];
 });
 afterEach(() => {
+  vi.useRealTimers();
+  for (const mocked of [readSync, writeSync, connect]) vi.mocked(mocked).mockReset(); // Back to the real one.
   channel?.close();
   other?.close();
   channel = other = undefined;
@@ -24,14 +49,34 @@ afterEach(() => {
 });
 
 const open = async () => (channel = await startHookChannel(dir, (event) => reported.push(event)));
-/** The app quits, and another program takes the name its channel had, handling each connection with `onConnection`. */
+/**
+ * The app crashes, so its key stays behind (a Quit deletes it), and another program takes the name
+ * its channel had, handling each connection with `onConnection`. Resolves with the key.
+ */
 const squat = async (onConnection: (socket: Socket) => void, options: ServerOpts = {}) => {
   await open();
   const key = readKey(dir)!;
   channel!.close();
   channel = undefined;
+  writeFileSync(join(dir, KEY_FILE), key.toString('hex'));
   other = createServer(options, onConnection);
   await new Promise<void>((resolve) => other!.listen(channelEndpoint(dir, key), resolve));
+  return key;
+};
+/** Stands in for stdin: each of `parts`, then the end of input as Windows reports it on a pipe. */
+const stdin = (...parts: string[]) => {
+  const chunks = parts.map((part) => Buffer.from(part));
+  vi.mocked(readSync).mockImplementation(((_fd: number, buffer: Buffer) => {
+    const chunk = chunks.shift();
+    if (!chunk) throw Object.assign(new Error('end of file'), { code: 'EOF' });
+    return chunk.copy(buffer);
+  }) as never);
+};
+/** Stands in for the connection to the channel: accepts at once, then never takes the message. */
+const stuckConnection = () => {
+  const socket = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() });
+  vi.mocked(connect).mockReturnValueOnce(socket as never);
+  return socket;
 };
 const elapsed = async (run: () => Promise<void>) => {
   const start = performance.now();
@@ -112,6 +157,14 @@ describe('what leaves the forwarder', () => {
     });
   });
 
+  it("keeps a SessionStart's source, which tells a compaction from a new Code session", () => {
+    expect(statusFields({ session_id: 's', hook_event_name: 'SessionStart', source: 'compact', model: 'x' })).toEqual({
+      session_id: 's',
+      hook_event_name: 'SessionStart',
+      source: 'compact',
+    });
+  });
+
   it('caps every field it keeps, and drops fields that are not text', () => {
     const fields = statusFields({ session_id: 'x'.repeat(10_000), hook_event_name: 7, session_title: { a: 1 }, cwd: ['a'] });
 
@@ -120,16 +173,102 @@ describe('what leaves the forwarder', () => {
     expect(statusFields(null)).toBeNull();
   });
 
-  it('gives a program squatting on the channel only ciphertext', async () => {
+  it('gives a program squatting on the channel only ciphertext, holding the Status fields and nothing else', async () => {
     const received: Buffer[] = [];
-    await squat((socket) => socket.on('data', (chunk) => received.push(chunk)).on('end', () => socket.end()));
+    const key = await squat((socket) => socket.on('data', (chunk) => received.push(chunk)).on('end', () => socket.end()));
+    const payload = { ...stop, session_id: 'session-in-the-clear' };
 
-    await forwardHook(JSON.stringify({ ...stop, session_id: 'session-in-the-clear' }), dir, { CLAUDE_CODE_BRIDGE_SESSION_ID: 'session_rc' });
+    await forwardHook(JSON.stringify(payload), dir, { CLAUDE_CODE_BRIDGE_SESSION_ID: 'session_rc' });
 
     await expect.poll(() => received.length).toBeGreaterThan(0);
     const text = Buffer.concat(received).toString('utf8');
     for (const secret of ['session-in-the-clear', 'All tests pass', 'overlay', 'session_rc', 'Stop']) expect(text).not.toContain(secret);
+    expect(unseal(key, text)).toEqual({ hook: statusFields(payload), codeSessionPageId: 'session_rc' });
     // The squatter's reply, if any, is never read back into Claude Code: forwardHook prints nothing.
+  });
+
+  it('caps the Remote Control id it passes on', async () => {
+    const received: Buffer[] = [];
+    const key = await squat((socket) => socket.on('data', (chunk) => received.push(chunk)).on('end', () => socket.end()));
+
+    await forwardHook(JSON.stringify(stop), dir, { CLAUDE_CODE_BRIDGE_SESSION_ID: `session_${'x'.repeat(10_000)}` });
+
+    await expect.poll(() => received.length).toBeGreaterThan(0);
+    expect(unseal(key, Buffer.concat(received).toString('utf8'))?.codeSessionPageId).toHaveLength(FIELD_MAX);
+  });
+});
+
+describe('what the adapter reads', () => {
+  // Every kind of payload the adapter tells apart, with private fields beside: the event from the
+  // fields the forwarder keeps must be the event from the whole payload, so a field the adapter
+  // starts to read can't be left behind by the forwarder without this failing.
+  const extras = { transcript_path: '/t.jsonl', prompt: 'private', tool_input: { a: 1 }, permission_mode: 'default' };
+  const payloads: Record<string, unknown>[] = [
+    { hook_event_name: 'UserPromptSubmit', session_title: '  Fix CI  ', cwd: '/Users/me/code/overlay' },
+    { hook_event_name: 'UserPromptSubmit', session_title: '   ', cwd: 'C:\\code\\overlay\\' },
+    { hook_event_name: 'UserPromptSubmit' },
+    { hook_event_name: 'PostToolUse', cwd: '/srv/app', tool_response: { content: 'x' } },
+    { hook_event_name: 'Stop', cwd: '/srv/app', last_assistant_message: '\n\n  All tests pass.  \nMore.' },
+    { hook_event_name: 'Stop', last_assistant_message: 'y'.repeat(1_000) },
+    { hook_event_name: 'StopFailure', cwd: '/srv/app' },
+    { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' },
+    { hook_event_name: 'Notification', notification_type: 'idle_prompt' },
+    { hook_event_name: 'SessionStart', source: 'compact', cwd: '/srv/app' },
+    { hook_event_name: 'SessionStart', source: 'startup', session_title: 't'.repeat(1_000) },
+    { hook_event_name: 'SessionEnd', reason: 'clear' },
+    { hook_event_name: 'Something new', cwd: '/srv/app' },
+  ].map((payload, n) => ({ session_id: `s${n}-${'i'.repeat(200)}`, ...extras, ...payload }));
+
+  it.each(payloads.map((payload) => [payload.hook_event_name, payload]))('%s: the same event from the kept fields as from the whole payload', (_, payload) => {
+    expect(eventFromHook(statusFields(payload), 'session_01AbCdEf')).toEqual(eventFromHook(payload, 'session_01AbCdEf'));
+  });
+});
+
+describe('reading the payload from stdin', () => {
+  it('reads to the end, which Windows reports on a pipe as an EOF error', () => {
+    stdin('{"session_id":', '"abc"}');
+
+    expect(readInput()).toBe('{"session_id":"abc"}');
+  });
+
+  it('reads a payload of exactly the limit, and skips one a byte over it', () => {
+    for (const size of [MAX_INPUT_BYTES, MAX_INPUT_BYTES + 1]) {
+      let left = size;
+      vi.mocked(readSync).mockImplementation(((_fd: number, buffer: Buffer) => {
+        const read = Math.min(left, buffer.length);
+        left -= read;
+        return read;
+      }) as never);
+
+      expect(readInput()?.length ?? null).toBe(size === MAX_INPUT_BYTES ? MAX_INPUT_BYTES : null);
+    }
+  });
+
+  it("skips a payload it can't read", () => {
+    vi.mocked(readSync).mockImplementation(() => {
+      throw Object.assign(new Error('i/o error'), { code: 'EIO' });
+    });
+
+    expect(readInput()).toBeNull();
+  });
+});
+
+describe('the whole run', () => {
+  it('prints {} and sends nothing when no channel folder follows the flag', async () => {
+    await open();
+    vi.mocked(writeSync).mockReturnValue(2);
+
+    stdin(JSON.stringify({ ...stop, session_id: 'no-folder' }));
+    await runForwarder(['electron.exe', HOOK_FLAG], {});
+    stdin(JSON.stringify({ ...stop, session_id: 'with-folder' }));
+    await runForwarder(['electron.exe', HOOK_FLAG, dir], {});
+
+    expect(vi.mocked(writeSync).mock.calls).toEqual([
+      [1, '{}'],
+      [1, '{}'],
+    ]);
+    await expect.poll(() => reported).toMatchObject([{ id: 'with-folder' }]);
+    expect(reported).toHaveLength(1);
   });
 });
 
@@ -161,12 +300,46 @@ describe('when the app is not there', () => {
     expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
   });
 
-  it('is done at once when the app has quit', async () => {
+  it('is done at once when the app has quit, without connecting: Quit deleted the key', async () => {
     await open();
     channel!.close();
     channel = undefined;
 
     expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('gives up on a channel that never answers the connection after CONNECT_TIMEOUT_MS', async () => {
+    await open();
+    const socket = stuckConnection();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let done = false;
+    const run = forwardHook(JSON.stringify(stop), dir, {}).then(() => (done = true));
+
+    await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+
+    expect(socket.end).not.toHaveBeenCalled();
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+
+  it('gives up at FORWARD_DEADLINE_MS on a channel that accepts the connection but never takes the message', async () => {
+    await open();
+    const socket = stuckConnection();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let done = false;
+    const run = forwardHook(JSON.stringify(stop), dir, {}).then(() => (done = true));
+    socket.emit('connect');
+
+    await vi.advanceTimersByTimeAsync(FORWARD_DEADLINE_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+
+    expect(socket.end).toHaveBeenCalledTimes(1);
+    expect(socket.destroy).toHaveBeenCalled();
   });
 
   it('is done at once when the key is not one the app wrote', async () => {
