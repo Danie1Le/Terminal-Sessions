@@ -38,6 +38,9 @@ export interface HotkeyStatus {
   problem: string | null;
 }
 
+/** Claude Code hook entries by event, in the shape of the `hooks` object of its settings (#7). */
+export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'http'; url: string; timeout: number }[] }[]>;
+
 /** What the Settings window's preload exposes to its page as `window.settings`. */
 export interface SettingsApi {
   hotkeyStatus(): Promise<HotkeyStatus>;
