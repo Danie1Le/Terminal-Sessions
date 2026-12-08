@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null };
+const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, lastPage: null };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -271,5 +271,32 @@ describe('clearing a setting', () => {
 
     expect(clearSetting(file, 'claudeHooks')).toBe(false);
     expect(readSettings(file).claudeHooks).toBe(true);
+  });
+});
+
+describe('the page last viewed in the Peek (#8)', () => {
+  it('reads back a claude.ai conversation page saved before a restart', () => {
+    writeSettings(file, { lastPage: 'https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666' });
+
+    expect(readSettings(file).lastPage).toBe('https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666');
+  });
+
+  it.each([
+    ['another site', 'https://evil.example/'],
+    ['a claude.ai page off the allowlist', 'https://claude.ai/settings/billing'],
+    ['plain http', 'http://claude.ai/code'],
+    ['no string', 42],
+  ])('reads %s, edited into the file by hand, as none', (_case, lastPage) => {
+    writeFileSync(file, JSON.stringify({ edge: 'left', lastPage }));
+
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', lastPage: null });
+  });
+
+  it('keeps the other settings when it saves the page', () => {
+    writeSettings(file, { edge: 'left', hookPort: 40000 });
+
+    writeSettings(file, { lastPage: 'https://claude.ai/code' });
+
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, lastPage: 'https://claude.ai/code' });
   });
 });

@@ -73,9 +73,21 @@ function moveCursor(x: number, y: number) {
   }, { x, y });
 }
 
-/** Rests the cursor away from the overlay long enough for the main process to see it. */
+/**
+ * Rests the cursor away from the overlay long enough for the main process to see it: midway across
+ * the free side of the work area, beside the Peek. A fixed point won't do: the Peek is half the
+ * work area wide (#29), so on a small display any one spot is inside it on one edge or the other.
+ */
 async function moveCursorAway() {
-  await moveCursor(800, 100);
+  const x = await app.evaluate(({ BrowserWindow, screen }, title) => {
+    const { workArea } = screen.getPrimaryDisplay();
+    const peek = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)?.getBounds();
+    if (!peek) return workArea.width / 2;
+    const before = peek.x - workArea.x;
+    const after = workArea.x + workArea.width - (peek.x + peek.width);
+    return before > after ? before / 2 : workArea.width - after / 2;
+  }, PEEK);
+  await moveCursor(Math.round(x), 100);
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
 
@@ -85,9 +97,9 @@ type Edge = 'left' | 'right';
 const touchEdge = (edge: Edge) =>
   app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea.width - 1).then((x) => moveCursor(edge === 'left' ? 0 : x, 100));
 
-/** Rests the cursor on the middle of the Indicator's hit area. */
-async function moveCursorOntoIndicator() {
-  const box = (await page.locator('#indicator').boundingBox())!;
+/** Rests the cursor on the middle of the Indicator's hit area, or of another element of its page. */
+async function moveCursorOntoIndicator(selector = '#indicator') {
+  const box = (await page.locator(selector).boundingBox())!;
   // Page coordinates are relative to the Indicator window, which sits against the work area's right side.
   const offset = await app.evaluate(({ BrowserWindow, screen }, title) => {
     const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
@@ -154,9 +166,9 @@ async function peekSlideOnOpen(edge: Edge) {
   }, PEEK);
 }
 
-/** Starts the app with the test's userData folder and waits for the Indicator to show. */
-async function launch() {
-  app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], env });
+/** Starts the app (or `entry`, a script that starts it) with the test's userData folder and waits for the Indicator to show. */
+async function launch(entry = '.') {
+  app = await electron.launch({ args: [entry, `--user-data-dir=${userData}`], env });
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -170,7 +182,7 @@ async function launch() {
   });
 }
 
-beforeAll(launch);
+beforeAll(() => launch());
 
 afterAll(async () => {
   await app?.close();
@@ -432,17 +444,17 @@ describe('Position across restarts', () => {
   });
 });
 
-describe('Status from Claude Code hooks (#6)', () => {
-  /** POSTs a hook payload the way Claude Code's http hook does, to the port saved in settings. */
-  const postHook = (payload: object) =>
-    fetch(`http://127.0.0.1:${hookPort}/hooks`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ cwd: 'C:\\code\\overlay', transcript_path: 'x.jsonl', ...payload }),
-    });
-  const indicator = () => page.locator('#indicator');
-  const card = () => page.locator('#card');
+/** POSTs a hook payload the way Claude Code's http hook does, to the port saved in settings, with any extra headers. */
+const postHook = (payload: object, headers: Record<string, string> = {}) =>
+  fetch(`http://127.0.0.1:${hookPort}/hooks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ cwd: 'C:\\code\\overlay', transcript_path: 'x.jsonl', ...payload }),
+  });
+const indicator = () => page.locator('#indicator');
+const card = () => page.locator('#card');
 
+describe('Status from Claude Code hooks (#6)', () => {
   it('shows the Done card beside the Indicator with the Code session name and first line', async () => {
     // The test before leaves the cursor on the dots, which holds the Indicator up.
     await moveCursorAway();
@@ -469,6 +481,71 @@ describe('Status from Claude Code hooks (#6)', () => {
 
     await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
+  });
+});
+
+describe('Opening the right conversation (#8)', () => {
+  /** Every page the claude.ai view has requested since launch (claude-stand-in.cjs serves them all). */
+  const claudePages = () => app.evaluate(() => (globalThis as unknown as { claudePages: string[] }).claudePages);
+  const savedPage = () => JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')).lastPage;
+  const chat = 'https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666';
+
+  beforeAll(async () => {
+    await app.close();
+    await launch(join(import.meta.dirname, 'claude-stand-in.cjs'));
+  });
+
+  it('hovering the Done card of a Code session with Remote Control on opens its own page', async () => {
+    await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+    await postHook({ session_id: 's4', hook_event_name: 'Stop', last_assistant_message: 'Done.' }, { 'X-Claude-Bridge-Session': 'session_01SmokeTest' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
+
+    await moveCursorOntoIndicator('#card');
+
+    await expect.poll(async () => (await claudePages()).at(-1), { timeout: 5_000 }).toBe('https://claude.ai/code/session_01SmokeTest');
+    await expect.poll(savedPage, { timeout: 2_000 }).toBe('https://claude.ai/code/session_01SmokeTest');
+    await moveCursorAway();
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it('hovering the Done card opens the Peek on the Code session list without a good id, clears the Done, and remembers the page', async () => {
+    await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+    // Hook data is untrusted: a page named in the payload, or a malformed id, is never followed.
+    const payload = { session_id: 's3', hook_event_name: 'Stop', last_assistant_message: 'Done.', page: 'https://evil.example/', url: 'https://evil.example/' };
+    await postHook(payload, { 'X-Claude-Bridge-Session': 'session_01/../../settings' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
+
+    await moveCursorOntoIndicator('#card');
+
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(true);
+    await expect.poll(async () => (await claudePages()).at(-1), { timeout: 5_000 }).toBe('https://claude.ai/code');
+    expect((await claudePages()).every((url) => url.startsWith('https://claude.ai/'))).toBe(true);
+    expect(await indicator().getAttribute('data-status')).toBe('idle');
+    await expect.poll(savedPage, { timeout: 2_000 }).toBe('https://claude.ai/code');
+
+    await moveCursorAway();
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+  });
+
+  it('with nothing new, reopens on the page last viewed, also after a restart', async () => {
+    // claude.ai moves between Chats in-page; a full load counts the same.
+    await inClaudeView({ load: `${chat}?from=sidebar` });
+    await expect.poll(savedPage, { timeout: 2_000 }).toBe(chat);
+    const seen = (await claudePages()).length;
+
+    await hoverIndicatorUntilPeekOpens('left');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await claudePages()).length).toBe(seen);
+    await inClaudeView({ press: 'Escape' });
+
+    await app.close();
+    await launch(join(import.meta.dirname, 'claude-stand-in.cjs'));
+    await expect.poll(async () => (await claudePages())[0], { timeout: 5_000 }).toBe(chat);
+    await hoverIndicatorUntilPeekOpens('left');
+    expect(await claudePages()).toEqual([chat]);
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 });
 
@@ -739,7 +816,18 @@ describe('Claude Code hooks consent (#7)', () => {
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
     expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
     expect(entries.hooks.Notification).toEqual([
-      { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] },
+      {
+        matcher: 'permission_prompt',
+        hooks: [
+          {
+            type: 'http',
+            url: 'http://127.0.0.1:47615/hooks',
+            timeout: 5,
+            headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' },
+            allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'],
+          },
+        ],
+      },
     ]);
     expect(existsSync(claudeFile)).toBe(false);
 

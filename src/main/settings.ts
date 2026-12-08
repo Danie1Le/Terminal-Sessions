@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
+import { claudePage } from './claude-policy';
 import { isObject } from './is-object';
 import type { Edge } from './placement';
 
@@ -45,6 +46,11 @@ export interface Settings {
    * until the first-run consent screen gets an answer, then changed from Settings.
    */
   claudeHooks: boolean | null;
+  /**
+   * The claude.ai page last viewed in the Peek, where it opens after a restart (#8); null for
+   * claude.ai's home. Only an allowlisted claude.ai page (claude-policy.ts) is ever kept.
+   */
+  lastPage: string | null;
 }
 
 /** The JSON object saved in `file`, or an empty one if there is no file, it is unreadable or it holds no object. */
@@ -59,7 +65,7 @@ function readSaved(file: string): Record<string, unknown> {
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
-  const { edge, hookPort, launchAtLogin, hotkey, claudeHooks } = readSaved(file);
+  const { edge, hookPort, launchAtLogin, hotkey, claudeHooks, lastPage } = readSaved(file);
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     // A fixed, unprivileged port: 0 would make the OS pick one the hooks can't know.
@@ -70,6 +76,8 @@ export function readSettings(file: string, platform: NodeJS.Platform = process.p
     launchAtLogin: launchAtLogin !== false,
     hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
+    // Any program running as the user can edit the file, so the page is checked again here.
+    lastPage: claudePage(lastPage),
   };
 }
 

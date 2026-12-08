@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { BrowserWindow, app, nativeTheme, systemPreferences } from 'electron';
 import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import { IPC } from '../shared/ipc';
-import { createClaudeView } from './claude-view';
+import { createClaudeView, openClaudePage, type ClaudePages } from './claude-view';
 import { onBooleanFrom } from './ipc-input';
 import { SANDBOXED, lockDownLocalPage } from './lock-down';
 import type { Placement, Rect } from './placement';
@@ -35,9 +35,15 @@ const FRAME_MS = 16;
  * toward the screen centre, showing claude.ai. It starts hidden; `render` shows it without taking
  * keyboard focus, so hovering never steals typing from the active app; only the hotkey (#5)
  * focuses it. What happens in it (focus, draft, Esc) is reported to `dispatch` as Overlay events;
- * main.ts hit-tests the pointer against the same placement. `place` moves it to another edge or display while it is closed (#18, #10).
+ * main.ts hit-tests the pointer against the same placement. `place` moves it to another edge or
+ * display while it is closed (#18, #10). claude.ai starts on `pages.start`, each page viewed goes to
+ * `pages.onViewed`, and it opens on the view's `peekPage` when there is one (#8).
  */
-export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
+export function createPeekWindow(
+  initial: Placement,
+  dispatch: (event: OverlayEvent) => void,
+  pages: ClaudePages,
+) {
   let current = initial;
 
   const win = new BrowserWindow({
@@ -63,7 +69,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   lockDownLocalPage(win.webContents);
   void win.loadFile(path.join(__dirname, 'renderer', 'peek.html'));
 
-  const claude = createClaudeView();
+  const claude = createClaudeView(pages);
   /** Insets claude.ai in a Peek of `peek`'s size; its size follows the work area (#29). */
   const fitClaude = ({ width, height }: Rect) =>
     claude.setBounds({ x: FRAME_INSET, y: FRAME_INSET, width: width - 2 * FRAME_INSET, height: height - 2 * FRAME_INSET });
@@ -126,6 +132,8 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     opacity = nativeTheme.prefersReducedTransparency ? OPACITY.active : OPACITY[view.peekOpacity];
     const open = view.peek !== 'closed';
     if (open && !win.isVisible()) {
+      // Opening on a new reply or Approval (#8); otherwise it shows the page last viewed, as left.
+      if (view.peekPage) openClaudePage(claude, view.peekPage);
       slideIn();
     } else if (!open && win.isVisible()) {
       stopSlide();
