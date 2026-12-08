@@ -7,9 +7,10 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
-// Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, and
-// the network for claude.ai in the Peek. Runs as a fresh install, in a userData folder of its own,
-// so it starts on the right edge (#18) and never touches the user's settings or claude.ai sign-in.
+// Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
+// the network: every copy starts through claude-stand-in.cjs, which serves a stand-in page for each
+// https request in the Peek. Runs as a fresh install, in a userData folder of its own, so it starts
+// on the right edge (#18) and never touches the user's settings or claude.ai sign-in.
 let app: ElectronApplication;
 let page: Page;
 const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
@@ -166,9 +167,9 @@ async function peekSlideOnOpen(edge: Edge) {
   }, PEEK);
 }
 
-/** Starts the app (or `entry`, a script that starts it) with the test's userData folder and waits for the Indicator to show. */
-async function launch(entry = '.') {
-  app = await electron.launch({ args: [entry, `--user-data-dir=${userData}`], env });
+/** Starts the app, claude.ai stood in for, with the test's userData folder and waits for the Indicator to show. */
+async function launch() {
+  app = await electron.launch({ args: [join(import.meta.dirname, 'claude-stand-in.cjs'), `--user-data-dir=${userData}`], env });
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -373,7 +374,7 @@ describe('Peek window', () => {
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
-  // Loads Google's real sign-in page (network); types nothing into it.
+  // Google's sign-in page is stood in for too (claude-stand-in.cjs serves the whole partition).
   it('opens Google sign-in as a popup in the same partition, and returns to claude.ai in the Peek', async () => {
     const popupState = () =>
       app.evaluate(({ BrowserWindow, session }) => {
@@ -492,7 +493,7 @@ describe('Opening the right conversation (#8)', () => {
 
   beforeAll(async () => {
     await app.close();
-    await launch(join(import.meta.dirname, 'claude-stand-in.cjs'));
+    await launch(); // A fresh list of the pages claude.ai's view requested.
   });
 
   it('hovering the Done card of a Code session with Remote Control on opens its own page', async () => {
@@ -540,10 +541,55 @@ describe('Opening the right conversation (#8)', () => {
     await inClaudeView({ press: 'Escape' });
 
     await app.close();
-    await launch(join(import.meta.dirname, 'claude-stand-in.cjs'));
+    await launch();
     await expect.poll(async () => (await claudePages())[0], { timeout: 5_000 }).toBe(chat);
     await hoverIndicatorUntilPeekOpens('left');
     expect(await claudePages()).toEqual([chat]);
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it("reads a Done once claude.ai switches to its page in-page, remembers that page, and reads the next Done there on arrival", async () => {
+    const rcPage = 'https://claude.ai/code/session_01InPage';
+    const done = () => postHook({ session_id: 's5', hook_event_name: 'Stop', last_assistant_message: 'Done.' }, { 'X-Claude-Bridge-Session': 'session_01InPage' });
+    await hoverIndicatorUntilPeekOpens('left'); // Nothing new: it stays on the Chat.
+    await done();
+    await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('done');
+    const seen = (await claudePages()).length;
+
+    // How claude.ai moves between Chats and Code sessions: no load, just a history entry.
+    await inClaudeView({ run: `history.pushState({}, '', '/code/session_01InPage?from=list')` });
+
+    await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('idle');
+    await expect.poll(savedPage, { timeout: 2_000 }).toBe(rcPage);
+    expect((await claudePages()).length).toBe(seen);
+    await done();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await indicator().getAttribute('data-status')).toBe('idle');
+    await inClaudeView({ press: 'Escape' });
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it('keeps a draft-held Peek where it is when a new reply would open it elsewhere', async () => {
+    await hoverIndicatorUntilPeekOpens('left');
+    await inClaudeView({ run: `document.body.insertAdjacentHTML('beforeend', '<div id="box" contenteditable="true"></div>'); box.focus(); box.textContent = 'unsent'` });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // A display change closes the Peek; the draft still holds it for its next open.
+    await app.evaluate(({ screen }) => void screen.emit('display-metrics-changed'));
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await moveCursorAway();
+    await postHook({ session_id: 's6', hook_event_name: 'Stop', last_assistant_message: 'Done.' }, { 'X-Claude-Bridge-Session': 'session_01Elsewhere' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
+    const seen = (await claudePages()).length;
+
+    await moveCursorOntoIndicator('#card');
+
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect((await claudePages()).length).toBe(seen);
+    expect(await inClaudeView({ run: '[location.pathname, box.textContent]' })).toEqual(['/code/session_01InPage', 'unsent']);
+    expect(await indicator().getAttribute('data-status')).toBe('done'); // Its page was never shown.
+    await inClaudeView({ run: `box.textContent = ''` });
     await inClaudeView({ press: 'Escape' });
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
