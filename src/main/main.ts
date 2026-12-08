@@ -67,7 +67,7 @@ else app.whenReady().then(() => {
   syncLoginItem(settings.launchAtLogin, app);
   // Closing Settings mid-recording gives the hotkey back its chord.
   const settingsWindow = createLocalWindow(
-    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 400, height: 240 },
+    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 400 },
     () => endRecording(),
   );
   tray = createTray(settings, {
@@ -181,8 +181,8 @@ else app.whenReady().then(() => {
     hotkey.pause();
     return hotkeyStatus;
   });
-  // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added.
-  // While on, each start moves them to the current hook port.
+  // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added;
+  // changed from Settings after. While on, each start moves them to the current hook port.
   const hookChoice = hookChoiceFor(settingsFile, settings);
   const consentWindow = createLocalWindow({
     page: 'consent.html',
@@ -191,12 +191,14 @@ else app.whenReady().then(() => {
     width: 520,
     height: 720,
   });
-  handleFrom(IPC.hooksStatus, consentWindow.isPage, isUndefined, hookChoice.status);
+  const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
+  handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);
   handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
     const status = yes ? hookChoice.turn(true) : hookChoice.decline();
     if (status.problem === null) consentWindow.close();
     return status;
   });
+  handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, hookChoice.turn);
   if (settings.claudeHooks === null) consentWindow.open(); // Closed unanswered: asked again next start.
   else {
     const { problem } = hookChoice.refresh();
