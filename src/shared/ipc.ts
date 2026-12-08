@@ -24,6 +24,14 @@ export const IPC = {
   draftEmpty: 'peek:draft-empty',
 } as const;
 
+/** The global hotkey as the Settings window shows it (#5). */
+export interface HotkeyStatus {
+  /** The chord in use, as the keyboard labels it (e.g. "Ctrl+Shift+Space"), or null when there is none. */
+  hotkey: string | null;
+  /** Why the last chord tried couldn't be used, or null. */
+  problem: string | null;
+}
+
 /** What the Indicator window's preload exposes to its page as `window.indicator`. */
 export interface IndicatorApi {
   onView(listener: (view: OverlayView) => void): void;
