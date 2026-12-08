@@ -6,6 +6,8 @@
  * time by hand (spec #1, "Overlay state machine").
  */
 
+import { CODE_SESSIONS_PAGE } from '../main/claude-policy';
+
 /** Source of the current time in milliseconds. Injected so tests can drive time by hand. */
 export interface Clock {
   now(): number;
@@ -162,8 +164,11 @@ export function createOverlay(clock: Clock): Overlay {
    * Done brings the Indicator back with a card; Needs approval brings it back for the usual time.
    * Working never shows it on its own (spec #1): it only colors the dots when they are shown.
    */
-  function onStatus({ id, name, status, firstLine, source, page }: StatusEvent, now: number) {
+  function onStatus({ id, name, status: reported, firstLine, source, page }: StatusEvent, now: number) {
+    let status = reported;
     statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
+    // A Done for the page the open Peek shows is read as it arrives (#8: viewing a Done clears it).
+    if (status === 'done' && peekOpen && peekPage === (page ?? CODE_SESSIONS_PAGE)) status = 'idle';
     statuses.set(id, { status, expiresAt: source === 'hook' ? now + CODE_SESSION_EXPIRY_MS : null, page });
     if (source === 'hook') evictOldestCodeSession();
     rankStatuses();
@@ -194,14 +199,27 @@ export function createOverlay(clock: Clock): Overlay {
   }
 
   /**
-   * The page to open the Peek on for Chat or Code session `id`, or null to stay on the page last
-   * viewed. Every Done shown on that page is read once it opens, so each counts as Idle (#8): all
-   * Code sessions from hooks share the Code session list.
+   * The session to open the Peek for: the carded one while it is still tracked (not ended, evicted
+   * or expired), else the newest Needs approval, then the newest Done, that has a page.
    */
-  function readPageOf(id: string | undefined): string | null {
-    const page = id === undefined ? undefined : statuses.get(id)?.page;
-    if (!page) return null;
-    for (const entry of statuses.values()) if (entry.page === page && entry.status === 'done') entry.status = 'idle';
+  function targetSession(): string | undefined {
+    return card && statuses.has(card.id) ? card.id : newestWithPage('needs-approval') ?? newestWithPage('done');
+  }
+
+  /**
+   * The page to open the Peek on for Chat or Code session `id`, or null to stay on the page last
+   * viewed. A session with no page of its own is on the Code session list. MUTATES: every Done
+   * shown on that page is read once it opens, so each becomes Idle (#8). That is the Code sessions
+   * with no page of their own, which share the list; a Remote Control session's Done is on its own
+   * `/code/session_x` page, so only viewing that page clears it.
+   */
+  function openPageAndMarkRead(id: string | undefined): string | null {
+    const entry = id === undefined ? undefined : statuses.get(id);
+    if (!entry) return null;
+    const page = entry.page || CODE_SESSIONS_PAGE;
+    for (const other of statuses.values()) {
+      if ((other.page || CODE_SESSIONS_PAGE) === page && other.status === 'done') other.status = 'idle';
+    }
     rankStatuses();
     return page;
   }
@@ -210,7 +228,7 @@ export function createOverlay(clock: Clock): Overlay {
     openAt = null;
     // Opening elsewhere would throw away an unsent draft (#4), so a held Peek reopens where it was.
     if (!peekOpen && !draftHolds) {
-      peekPage = readPageOf(card?.id ?? newestWithPage('needs-approval') ?? newestWithPage('done'));
+      peekPage = openPageAndMarkRead(targetSession());
     }
     peekOpen = true;
     card = null; // The user went for it; the Peek now covers where it was.
@@ -300,12 +318,13 @@ export function createOverlay(clock: Clock): Overlay {
           rankStatuses();
           break;
         case 'tick':
+          // Expiry first, so a session that expires now can't be the Peek's target.
+          for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);
+          rankStatuses();
           if (hideAt !== null && now >= hideAt) hideAt = null;
           if (card && now >= card.until) card = null;
           if (openAt !== null && now >= openAt) openPeek();
           if (closeAt !== null && now >= closeAt) closePeek();
-          for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);
-          rankStatuses();
           break;
       }
     },
