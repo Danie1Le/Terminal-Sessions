@@ -4,6 +4,19 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSettings, writeSettings } from './settings';
 
+/** Set to make the next `renameSync` fail, as Windows does (EPERM) while something holds the target open. */
+const rename = vi.hoisted(() => ({ fail: false }));
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    renameSync: (from: string, to: string) => {
+      if (rename.fail) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+      fs.renameSync(from, to);
+    },
+  };
+});
+
 let dir: string;
 let file: string;
 
@@ -13,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rename.fail = false;
   rmSync(dir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
@@ -73,5 +87,17 @@ describe('writing settings', () => {
     expect(() => writeSettings(blocked, { edge: 'right' })).not.toThrow();
     expect(warn).toHaveBeenCalledOnce();
     expect(readSettings(file)).toEqual({ edge: 'left' });
+  });
+
+  it('keeps the old file and leaves no temporary file when the rename fails', () => {
+    writeSettings(file, { edge: 'left' });
+    const before = readFileSync(file, 'utf8');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    rename.fail = true;
+
+    writeSettings(file, { edge: 'right' });
+
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(readdirSync(dir)).toEqual(['settings.json']);
   });
 });
