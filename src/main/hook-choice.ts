@@ -1,6 +1,6 @@
 import type { HooksStatus } from '../shared/ipc';
-import { addHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
-import { changeSettingsFile } from './hook-settings-file';
+import { addHooks, hasHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
+import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
 import { clearSetting, type Settings } from './settings';
 
 /** What the hook choice works on: the Claude Code settings file, the hook port, and the app's saved choice. */
@@ -22,11 +22,19 @@ const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it ap
  * The user's yes or no to Terminal-Sessions' Claude Code hooks (#7), shared by the first-run consent
  * screen and Settings. The choice is saved only once the Claude Code settings file agrees with it,
  * so a file that can't be changed leaves the choice where it was, with the reason in `problem`.
+ * Its status shows what the file holds, read afresh each time, so Settings is right after entries
+ * were taken out by hand or by `--remove-hooks` (#47 review).
  */
 export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   let on = saved;
+  /** Why the start-up move failed, shown until a change goes through. */
+  let standing: string | null = null;
   const entries = hookEntries(port);
-  const status = (problem: string | null): HooksStatus => ({ on, file, entries, problem });
+  /** `on` is whether our entries are in the file; the saved choice when the file can't be read. */
+  function status(problem: string | null): HooksStatus {
+    const read = readSettingsFile(file);
+    return { on: (read.ok ? hasHooks(read.text) : null) ?? on, file, entries, problem };
+  }
 
   /** Notes the choice and saves it; the status says so if it couldn't be saved. */
   function record(next: boolean): HooksStatus {
@@ -37,11 +45,13 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   /** Adds (true) or removes (false) exactly our entries, then saves the choice. */
   function turn(next: boolean): HooksStatus {
     const result = changeSettingsFile(file, next ? (text) => addHooks(text, port) : removeHooks);
-    return result.ok ? record(next) : status(result.problem);
+    if (!result.ok) return status(result.problem);
+    standing = null;
+    return record(next);
   }
 
   return {
-    status: () => status(null),
+    status: () => status(standing),
     turn,
     /**
      * No on the consent screen, or closing it unanswered: takes out any of our entries first (a yes
@@ -53,7 +63,8 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
     refresh(): HooksStatus {
       if (on !== true) return status(null);
       const result = changeSettingsFile(file, (text) => moveHooks(text, port));
-      return status(result.ok ? null : result.problem);
+      standing = result.ok ? null : result.problem;
+      return status(standing);
     },
   };
 }

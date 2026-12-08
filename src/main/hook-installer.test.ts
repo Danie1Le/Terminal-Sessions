@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addHooks, claudeSettingsFile, hookEntries, moveHooks, removeHooks } from './hook-installer';
+import { addHooks, claudeSettingsFile, hasHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
 
 const ours = (port: number) => ({ hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hooks`, timeout: 5 }] });
 
@@ -278,5 +278,18 @@ describe('claudeSettingsFile', () => {
 
   it('follows CLAUDE_CONFIG_DIR, as Claude Code does', () => {
     expect(claudeSettingsFile({ CLAUDE_CONFIG_DIR: '/tmp/cc' }, '/home/dan')).toMatch(/^[\\/]tmp[\\/]cc[\\/]settings\.json$/);
+  });
+});
+
+describe('hasHooks', () => {
+  it('is true when any of ours is there, at any port, and false when none or no file', () => {
+    expect(hasHooks(changedText(addHooks(null, 50000)))).toBe(true);
+    expect(hasHooks('{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}')).toBe(false);
+    expect(hasHooks('')).toBe(false);
+    expect(hasHooks(null)).toBe(false);
+  });
+
+  it('is null when the file cannot be read as settings', () => {
+    expect(hasHooks('{ // mine\n}')).toBeNull();
   });
 });
