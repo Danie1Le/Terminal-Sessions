@@ -51,9 +51,14 @@ type FakeTray = EventEmitter & {
   poppedUp: unknown[];
 };
 
-function trayOn(platform: NodeJS.Platform, edge: Edge = 'right', onEdgeChosen = vi.fn()): FakeTray {
+function trayOn(
+  platform: NodeJS.Platform,
+  edge: Edge = 'right',
+  onEdgeChosen = vi.fn(),
+  { launchAtLogin = true, onLaunchAtLoginChosen = vi.fn() } = {},
+): FakeTray {
   vi.stubGlobal('process', { ...process, platform });
-  createTray(edge, onEdgeChosen);
+  createTray({ edge, launchAtLogin }, { onEdgeChosen, onLaunchAtLoginChosen });
   return electron.trays.at(-1) as FakeTray;
 }
 
@@ -106,13 +111,29 @@ describe('Tray', () => {
 
     expect(onEdgeChosen.mock.calls).toEqual([['left'], ['right']]);
   });
+
+  it.each([true, false])('shows Launch at login as a checkbox, checked when it is on (%s)', (launchAtLogin) => {
+    const launch = item(trayOn('win32', 'right', vi.fn(), { launchAtLogin }).contextMenu.items, 'Launch at login');
+
+    expect({ type: launch.type, checked: launch.checked }).toEqual({ type: 'checkbox', checked: launchAtLogin });
+  });
+
+  it('reports Launch at login turned off, then on again', () => {
+    const onLaunchAtLoginChosen = vi.fn();
+    const tray = trayOn('win32', 'right', vi.fn(), { onLaunchAtLoginChosen });
+
+    item(tray.contextMenu.items, 'Launch at login').click!();
+    item(tray.contextMenu.items, 'Launch at login').click!();
+
+    expect(onLaunchAtLoginChosen.mock.calls).toEqual([[false], [true]]);
+  });
 });
 
 describe('Tray note', () => {
   /** Starts a tray and shows a note on it. */
   function trayWithNote(platform: NodeJS.Platform = 'win32') {
     vi.stubGlobal('process', { ...process, platform });
-    const handle = createTray('right', vi.fn());
+    const handle = createTray({ edge: 'right', launchAtLogin: true }, { onEdgeChosen: vi.fn(), onLaunchAtLoginChosen: vi.fn() });
     const tray = electron.trays.at(-1) as FakeTray;
     handle.showNote('Code session Status off: port 47615 in use');
     return { handle, tray };
@@ -124,7 +145,7 @@ describe('Tray note', () => {
 
     expect(note).toMatchObject({ label: 'Code session Status off: port 47615 in use', enabled: false });
     expect(separator.type).toBe('separator');
-    expect(rest.map((i) => i.label ?? i.type)).toEqual(['Position', 'separator', 'Quit Terminal-Sessions']);
+    expect(rest.map((i) => i.label ?? i.type)).toEqual(['Position', 'Launch at login', 'separator', 'Quit Terminal-Sessions']);
   });
 
   it('puts the note in the tooltip, seen on hover without opening the menu', () => {
@@ -135,7 +156,7 @@ describe('Tray note', () => {
 
   it('keeps the edge chosen before the note checked', () => {
     vi.stubGlobal('process', { ...process, platform: 'win32' });
-    const handle = createTray('right', vi.fn());
+    const handle = createTray({ edge: 'right', launchAtLogin: true }, { onEdgeChosen: vi.fn(), onLaunchAtLoginChosen: vi.fn() });
     const tray = electron.trays.at(-1) as FakeTray;
     item(item(tray.contextMenu.items, 'Position').submenu!, 'Left').click!();
 
@@ -146,6 +167,17 @@ describe('Tray note', () => {
       { label: 'Left', checked: true },
       { label: 'Right', checked: false },
     ]);
+  });
+
+  it('keeps Launch at login as last chosen when a note rebuilds the menu', () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    const handle = createTray({ edge: 'right', launchAtLogin: true }, { onEdgeChosen: vi.fn(), onLaunchAtLoginChosen: vi.fn() });
+    const tray = electron.trays.at(-1) as FakeTray;
+    item(tray.contextMenu.items, 'Launch at login').click!();
+
+    handle.showNote('note');
+
+    expect(item(tray.contextMenu.items, 'Launch at login').checked).toBe(false);
   });
 
   it('opens the menu with the note on left-click on Windows', () => {
