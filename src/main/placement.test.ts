@@ -15,8 +15,8 @@ describe('placement on the left edge', () => {
     expect(left.hotZone).toEqual({ x: 1920, y: 0, width: 4, height: 1040 });
   });
 
-  it('opens the 360 x 480 Peek just right of the Indicator, vertically centred', () => {
-    expect(left.peek).toEqual({ x: 1944, y: 280, width: 360, height: 480 });
+  it('opens a half-width, nearly full-height Peek just right of the Indicator, vertically centred', () => {
+    expect(left.peek).toEqual({ x: 1944, y: 16, width: 960, height: 1008 });
   });
 });
 
@@ -31,8 +31,9 @@ describe('placement on the right edge', () => {
     expect(right.hotZone).toEqual({ x: 3836, y: 0, width: 4, height: 1040 });
   });
 
-  it('opens the Peek just left of the Indicator, toward the screen centre', () => {
-    expect(right.peek).toEqual({ x: 3456, y: 280, width: 360, height: 480 });
+  it('opens a half-width, nearly full-height Peek just left of the Indicator, toward the screen centre', () => {
+    // 50% of 1920 = 960; 1040 - 16 top - 16 bottom = 1008; 3840 - 24 (Indicator) - 960 = 2856.
+    expect(right.peek).toEqual({ x: 2856, y: 16, width: 960, height: 1008 });
   });
 });
 
@@ -46,10 +47,34 @@ describe('placement', () => {
     const below = { x: 0, y: 25, width: 1440, height: 875 };
 
     expect(placement('right', below).indicatorWindow).toEqual({ x: 1120, y: 25, width: 320, height: 875 });
-    expect(placement('right', below).peek).toEqual({ x: 1056, y: 223, width: 360, height: 480 });
+    // 50% of 1440 = 720; 875 - 32 = 843, starting 16 below the menu bar; 1440 - 24 - 720 = 696.
+    expect(placement('right', below).peek).toEqual({ x: 696, y: 41, width: 720, height: 843 });
   });
 
-  it('rounds the Peek to whole pixels when the work area height is odd', () => {
-    expect(placement('left', { x: 0, y: 0, width: 1920, height: 1041 }).peek.y).toBe(281);
+  it('follows a work area left of and above the main one (negative origin)', () => {
+    const upperLeft = { x: -1280, y: -200, width: 1280, height: 1000 };
+
+    expect(placement('left', upperLeft).peek).toEqual({ x: -1256, y: -184, width: 640, height: 968 });
+    expect(placement('right', upperLeft).peek).toEqual({ x: -664, y: -184, width: 640, height: 968 });
+  });
+
+  it('keeps the Peek at least 420 wide when half the work area is less', () => {
+    expect(placement('right', { x: 0, y: 0, width: 800, height: 600 }).peek).toEqual({ x: 356, y: 16, width: 420, height: 568 });
+  });
+
+  it('caps the Peek at 960 wide on a very wide work area', () => {
+    expect(placement('right', { x: 0, y: 0, width: 3840, height: 2120 }).peek).toEqual({ x: 2856, y: 16, width: 960, height: 2088 });
+  });
+
+  it('shrinks the Peek to fit beside the Indicator on a tiny work area, never covering it or spilling off', () => {
+    const tiny = { x: 100, y: 50, width: 400, height: 300 };
+
+    // 400 - 24 = 376 is all the room beside the Indicator, under the 420 minimum.
+    expect(placement('left', tiny).peek).toEqual({ x: 124, y: 66, width: 376, height: 268 });
+    expect(placement('right', tiny).peek).toEqual({ x: 100, y: 66, width: 376, height: 268 });
+  });
+
+  it('rounds the Peek to whole pixels when the work area width is odd', () => {
+    expect(placement('right', { x: 0, y: 0, width: 1001, height: 700 }).peek).toEqual({ x: 476, y: 16, width: 501, height: 668 });
   });
 });

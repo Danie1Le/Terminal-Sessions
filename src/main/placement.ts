@@ -31,9 +31,28 @@ const SHADOW_ALLOWANCE = 16;
 const INDICATOR_WINDOW_WIDTH = INDICATOR_HIT_AREA_WIDTH + CARD_GAP + CARD_WIDTH + SHADOW_ALLOWANCE;
 /** Width of the strip along the edge that brings the hidden Indicator back. */
 const EDGE_STRIP_WIDTH = 4;
-/** Spec #1: about 360 x 480. */
-const PEEK_WIDTH = 360;
-const PEEK_HEIGHT = 480;
+/**
+ * #29: the Peek is about as big as a normal claude.ai window: half the work area wide, clamped,
+ * and nearly full height, so a Chat or Code session reads comfortably. It hides as soon as the
+ * pointer leaves it, so its size doesn't get in the way.
+ */
+const PEEK_WIDTH_SHARE = 0.5;
+const PEEK_MIN_WIDTH = 420;
+const PEEK_MAX_WIDTH = 960;
+/** Space left above and below the Peek. */
+const PEEK_MARGIN = 16;
+
+/**
+ * The Peek's size in `workArea`: the #29 rule, shrunk to fit beside the Indicator on a small work
+ * area (the 420 minimum gives way rather than spill off screen or cover the Indicator).
+ */
+function peekSize(workArea: Rect): { width: number; height: number } {
+  const wanted = Math.min(PEEK_MAX_WIDTH, Math.max(PEEK_MIN_WIDTH, Math.round(workArea.width * PEEK_WIDTH_SHARE)));
+  return {
+    width: Math.max(0, Math.min(wanted, workArea.width - INDICATOR_HIT_AREA_WIDTH)),
+    height: Math.max(0, workArea.height - 2 * PEEK_MARGIN),
+  };
+}
 
 /** The overlay's screen rectangles for one edge. */
 export interface Placement {
@@ -49,6 +68,7 @@ export interface Placement {
 /** Places the overlay against `edge` of `workArea` (the primary display's, in DIP). */
 export function placement(edge: Edge, workArea: Rect): Placement {
   const { x, y, width, height } = workArea;
+  const peek = peekSize(workArea);
   /** The x of a box `boxWidth` wide that sits `inset` px in from the chosen edge. */
   const fromEdge = (boxWidth: number, inset = 0) => (edge === 'left' ? x + inset : x + width - inset - boxWidth);
   return {
@@ -56,10 +76,9 @@ export function placement(edge: Edge, workArea: Rect): Placement {
     indicatorWindow: { x: fromEdge(INDICATOR_WINDOW_WIDTH), y, width: INDICATOR_WINDOW_WIDTH, height },
     hotZone: { x: fromEdge(EDGE_STRIP_WIDTH), y, width: EDGE_STRIP_WIDTH, height },
     peek: {
-      x: fromEdge(PEEK_WIDTH, INDICATOR_HIT_AREA_WIDTH),
-      y: Math.round(y + (height - PEEK_HEIGHT) / 2),
-      width: PEEK_WIDTH,
-      height: PEEK_HEIGHT,
+      x: fromEdge(peek.width, INDICATOR_HIT_AREA_WIDTH),
+      y: Math.round(y + (height - peek.height) / 2),
+      ...peek,
     },
   };
 }
