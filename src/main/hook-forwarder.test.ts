@@ -348,7 +348,7 @@ describe('when the app is not there', () => {
     expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
   });
 
-  it('is done at once on a channel that takes the message but never closes (a squatter after the app quit)', async () => {
+  it('is done at once on a channel that takes the message but never closes (a squatter after a crash)', async () => {
     await squat(() => {}, { allowHalfOpen: true }); // Accepts, then holds the connection open.
 
     expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
