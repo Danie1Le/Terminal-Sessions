@@ -22,6 +22,12 @@ export const IPC = {
   indicatorRect: 'overlay:indicator-rect',
   /** claude.ai preload in the Peek -> main: `true` when the text box holds no unsent text. */
   draftEmpty: 'peek:draft-empty',
+  /** Settings page -> main (invoke): the HotkeyStatus to show when the page opens (#5). */
+  hotkeyStatus: 'settings:hotkey-status',
+  /** Settings page -> main (invoke): an accelerator string to use as the hotkey; answers a HotkeyStatus. */
+  chooseHotkey: 'settings:choose-hotkey',
+  /** Settings page -> main (invoke): `true` when the field starts recording a chord, `false` when it gives up. */
+  recordingHotkey: 'settings:recording-hotkey',
 } as const;
 
 /** The global hotkey as the Settings window shows it (#5). */
@@ -30,6 +36,15 @@ export interface HotkeyStatus {
   hotkey: string | null;
   /** Why the last chord tried couldn't be used, or null. */
   problem: string | null;
+}
+
+/** What the Settings window's preload exposes to its page as `window.settings`. */
+export interface SettingsApi {
+  hotkeyStatus(): Promise<HotkeyStatus>;
+  /** Tries `accelerator` (Electron accelerator syntax) as the hotkey; it is saved only if it works. */
+  chooseHotkey(accelerator: string): Promise<HotkeyStatus>;
+  /** The field is recording (the hotkey lets go of its chord meanwhile) or gave up without a choice. */
+  setRecording(recording: boolean): Promise<void>;
 }
 
 /** What the Indicator window's preload exposes to its page as `window.indicator`. */
