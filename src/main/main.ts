@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { app, globalShortcut, screen } from 'electron';
@@ -5,16 +6,19 @@ import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
+import { createHookChoice } from './hook-choice';
+import { claudeSettingsFile, removeHooks } from './hook-installer';
 import { startHookServer, type HookServer } from './hook-server';
+import { changeSettingsFile } from './hook-settings-file';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { handleFrom, isBoolean, onRectFrom } from './ipc-input';
+import { handleFrom, isBoolean, isUndefined, onRectFrom } from './ipc-input';
 import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
 import { isHotkeyText, readSettings, writeSettings } from './settings';
-import { createSettingsWindow } from './settings-window';
+import { createLocalWindow } from './local-window';
 import { createTray, type AppTray } from './tray';
 
 /**
@@ -24,19 +28,38 @@ import { createTray, type AppTray } from './tray';
  */
 const POINTER_POLL_MS = 50;
 
+/**
+ * Run with this to take Terminal-Sessions' hooks out of the user's Claude Code settings and quit
+ * (#7, README): what an uninstaller runs, or the user before deleting the app.
+ */
+const REMOVE_HOOKS_FLAG = '--remove-hooks';
+
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
 
+/** The user's global Claude Code settings, where the hooks go (CLAUDE_CONFIG_DIR, as Claude Code reads it). */
+const claudeFile = () => claudeSettingsFile(process.env, homedir());
+const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+
+if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
+  const result = changeSettingsFile(claudeFile(), removeHooks);
+  if (result.ok) writeSettings(appSettingsFile(), { claudeHooks: false });
+  else console.error(result.problem);
+  app.exit(result.ok ? 0 : 1);
+}
 // One copy at a time (#10): a manual start while the login item's copy runs would add a second
 // Indicator and tray icon. The second launch quits at once; the running copy carries on.
-if (!app.requestSingleInstanceLock()) app.quit();
+else if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(() => {
   app.dock?.hide();
-  const settingsFile = path.join(app.getPath('userData'), 'settings.json');
+  const settingsFile = appSettingsFile();
   const settings = readSettings(settingsFile);
   syncLoginItem(settings.launchAtLogin, app);
   // Closing Settings mid-recording gives the hotkey back its chord.
-  const settingsWindow = createSettingsWindow(() => endRecording());
+  const settingsWindow = createLocalWindow(
+    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 400 },
+    () => endRecording(),
+  );
   tray = createTray(settings, {
     onEdgeChosen: moveToEdge,
     onLaunchAtLoginChosen: (launchAtLogin) => {
@@ -137,7 +160,7 @@ else app.whenReady().then(() => {
   function endRecording() {
     return (hotkeyStatus = resumeHotkey(hotkey, hotkeyStatus, process.platform, hotkeyNote));
   }
-  handleFrom(IPC.hotkeyStatus, settingsWindow.isPage, (value): value is undefined => value === undefined, () => hotkeyStatus);
+  handleFrom(IPC.hotkeyStatus, settingsWindow.isPage, isUndefined, () => hotkeyStatus);
   handleFrom(IPC.chooseHotkey, settingsWindow.isPage, isHotkeyText, (accelerator) => {
     hotkeyStatus = tryHotkey(accelerator);
     if (hotkeyStatus.problem === null) writeSettings(settingsFile, { hotkey: accelerator });
@@ -148,6 +171,35 @@ else app.whenReady().then(() => {
     hotkey.pause();
     return hotkeyStatus;
   });
+  // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added;
+  // changed from Settings after. While on, each start brings them to the current hook port.
+  const hookChoice = createHookChoice({
+    file: claudeFile(),
+    port: settings.hookPort,
+    saved: settings.claudeHooks,
+    save: (changes) => writeSettings(settingsFile, changes),
+  });
+  const consentWindow = createLocalWindow({
+    page: 'consent.html',
+    preload: 'consent-preload.js',
+    title: 'Terminal-Sessions: Code session Status',
+    width: 520,
+    height: 620,
+  });
+  const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
+  handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);
+  handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
+    const status = yes ? hookChoice.turn(true) : hookChoice.decline();
+    if (status.problem === null) consentWindow.close();
+    return status;
+  });
+  handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, hookChoice.turn);
+  if (settings.claudeHooks === null) consentWindow.open(); // Closed unanswered: asked again next start.
+  else {
+    const { problem } = hookChoice.refresh();
+    if (problem) console.warn(problem);
+  }
+
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());
 

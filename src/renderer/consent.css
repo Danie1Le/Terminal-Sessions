@@ -1,0 +1,55 @@
+@import './local-page.css';
+
+/* The first-run hooks consent screen (#7): what and why, the exact entries, then the choice. */
+main {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+}
+
+h2 {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ts-text-secondary);
+}
+
+h2 code {
+  color: var(--ts-text);
+}
+
+/* The entries, verbatim: scrolls on its own so the choice stays in view. */
+pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--ts-field);
+  box-shadow: inset 0 0 0 1px var(--ts-ring);
+  color: var(--ts-text);
+  font: 12px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+pre:focus-visible {
+  outline: 2px solid var(--ts-focus);
+  outline-offset: 2px;
+}
+
+.notes {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.notes li + li {
+  margin-top: 2px;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}

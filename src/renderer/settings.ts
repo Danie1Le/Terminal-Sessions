@@ -1,4 +1,4 @@
-import type { HotkeyStatus, SettingsApi } from '../shared/ipc';
+import type { HooksStatus, HotkeyStatus, SettingsApi } from '../shared/ipc';
 import { chordFromKey } from './chord';
 
 declare global {
@@ -59,3 +59,23 @@ field.addEventListener('keydown', (event) => {
 field.addEventListener('blur', stopRecording);
 
 void window.settings.hotkeyStatus().then((next) => draw(next));
+
+// Claude Code hooks on/off (#7). The switch shows what the file holds: a change that couldn't be
+// written leaves it where it was, and the status line says why.
+const hooks = document.getElementById('hooks') as HTMLButtonElement;
+const hooksStatus = document.getElementById('hooks-status')!;
+
+function drawHooks(next: HooksStatus, saved = false) {
+  hooks.disabled = false;
+  hooks.setAttribute('aria-checked', String(next.on === true));
+  document.getElementById('hooks-file')!.textContent = next.file;
+  hooksStatus.dataset.tone = next.problem ? 'problem' : 'quiet';
+  hooksStatus.textContent = next.problem ?? (saved ? (next.on ? 'Hooks added' : 'Hooks removed') : '');
+}
+
+hooks.addEventListener('click', () => {
+  hooks.disabled = true; // One change at a time.
+  void window.settings.setHooks(hooks.getAttribute('aria-checked') !== 'true').then((next) => drawHooks(next, next.problem === null));
+});
+
+void window.settings.hooksStatus().then((next) => drawHooks(next));
