@@ -4,7 +4,7 @@
  * can't stop the app from starting. Writing replaces the file whole (write a temporary file, then
  * rename it over), so a crash mid-write leaves the old settings, not half a file.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Edge } from './placement';
 
@@ -41,5 +41,10 @@ export function writeSettings(file: string, settings: Settings): void {
     renameSync(temporary, file);
   } catch (error) {
     console.warn(`Could not save settings to ${file}:`, error);
+    try {
+      rmSync(temporary, { force: true }); // Don't leave a stray settings.json.tmp after a failed rename.
+    } catch {
+      // Still held open; nothing more to do, and saving must never throw.
+    }
   }
 }
