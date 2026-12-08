@@ -388,8 +388,10 @@ describe('Session list (#56)', () => {
   });
 
   it('lists a session it cannot read with a short note, and keeps working', async () => {
-    // A folder named like a transcript: listed, but it can never be read.
-    mkdirSync(join(projects, 'C--work-new-app', 'unreadable.jsonl'));
+    // A file with nothing readable in it: listed with the note.
+    writeFileSync(join(projects, 'C--work-new-app', 'unreadable.jsonl'), '\u0000\u0001 not json\n{"type": "user", "message"');
+    // A folder named like a transcript is no file at all: skipped, never opened (a FIFO would block).
+    mkdirSync(join(projects, 'C--work-new-app', 'folder.jsonl'));
     // A half-written line at the end of a live session is skipped, the rest still shown.
     appendFileSync(join(projects, 'C--work-new-app', '4d0a6b32-0e5b-4c7d-9f80-1b2c3d4e5f44.jsonl'), '{"type":"assistant","mess');
 
@@ -398,6 +400,7 @@ describe('Session list (#56)', () => {
       note: 'Couldn’t read this session’s file',
     });
     expect(await titles()).toContain('Scaffold the new app');
+    expect((await rows()).filter((row) => row.note !== null)).toHaveLength(1);
     expect(await peekVisible()).toBe(true);
   });
 
@@ -434,6 +437,26 @@ describe('Session list (#56)', () => {
     const after = snapshot();
     for (const [name, content] of Object.entries(before)) expect(after[name], name).toBe(content);
     expect(existsSync(fakeClaudeLog)).toBe(false);
+  });
+
+  it('says so when there are no Code sessions, and lists them again once they are back', async () => {
+    const saved = mkdtempSync(join(tmpdir(), 'ts-smoke-projects-'));
+    cpSync(projects, saved, { recursive: true });
+    rmSync(projects, { recursive: true, maxRetries: 5 });
+    try {
+      await hoverIndicatorUntilPeekOpens();
+      await expect.poll(() => peekPage().locator('#empty').isVisible(), { timeout: 5_000 }).toBe(true);
+      expect(await peekPage().locator('#scope').textContent()).toBe('0 sessions on this computer');
+      expect(await rows()).toEqual([]);
+    } finally {
+      cpSync(saved, projects, { recursive: true });
+      rmSync(saved, { recursive: true, force: true });
+    }
+
+    await expect.poll(() => peekPage().locator('#empty').isVisible(), { timeout: 5_000 }).toBe(false);
+    expect(await peekPage().locator('#scope').textContent()).toMatch(/^\d+ sessions on this computer$/);
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 });
 
