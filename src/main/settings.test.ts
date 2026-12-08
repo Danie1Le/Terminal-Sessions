@@ -202,12 +202,16 @@ describe('writing settings', () => {
   it.each([
     ['a corrupt file', '{"edge": "le'],
     ['a file that is not an object', '["left"]'],
-  ])('replaces %s with just what it is given', (_case, contents) => {
+  ])('never overwrites %s, which may hold a hand-set hook port: it skips the write and says why', (_case, contents) => {
     writeFileSync(file, contents);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    writeSettings(file, { edge: 'left' });
+    expect(writeSettings(file, { lastPage: 'https://claude.ai/code' })).toBe(false);
 
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'left' });
+    expect(readFileSync(file, 'utf8')).toBe(contents);
+    expect(readdirSync(dir)).toEqual(['settings.json']);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][0])).toContain(file);
   });
 
   it('creates the folder if it is missing, and says it saved', () => {
@@ -262,6 +266,15 @@ describe('clearing a setting', () => {
     expect(clearSetting(file, 'claudeHooks')).toBe(true);
 
     expect(readFileSync(file, 'utf8')).toBe('{ "edge":"left" }');
+  });
+
+  it('leaves a corrupt file untouched: the key already reads as its default', () => {
+    writeFileSync(file, '{"claudeHooks": tr');
+
+    expect(clearSetting(file, 'claudeHooks')).toBe(true);
+
+    expect(readFileSync(file, 'utf8')).toBe('{"claudeHooks": tr');
+    expect(readSettings(file).claudeHooks).toBeNull();
   });
 
   it('says so when the file cannot be written', () => {

@@ -53,19 +53,23 @@ export interface Settings {
   lastPage: string | null;
 }
 
-/** The JSON object saved in `file`, or an empty one if there is no file, it is unreadable or it holds no object. */
-function readSaved(file: string): Record<string, unknown> {
+/**
+ * The JSON object saved in `file`: an empty one if there is no file yet, or null if there is one
+ * that can't be read or holds no object (a hand-edit typo). Null is never written over: it may still
+ * hold a hand-set `hookPort` or the hooks choice the user would want back once it is fixed.
+ */
+function readSaved(file: string): Record<string, unknown> | null {
   try {
     const saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return isObject(saved) ? saved : {};
-  } catch {
-    return {};
+    return isObject(saved) ? saved : null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null;
   }
 }
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
-  const { edge, hookPort, launchAtLogin, hotkey, claudeHooks, lastPage } = readSaved(file);
+  const { edge, hookPort, launchAtLogin, hotkey, claudeHooks, lastPage } = readSaved(file) ?? {};
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     // A fixed, unprivileged port: 0 would make the OS pick one the hooks can't know.
@@ -107,19 +111,26 @@ export function isHotkeyText(value: unknown, platform: NodeJS.Platform = process
 /**
  * Saves `changes` to `file`, keeping every other key already there (a hand-set `hookPort`, or keys
  * a newer version wrote). Returns whether it saved. A failure is logged, never thrown: the choice
- * still applies until the app quits, and the previous file is left intact.
+ * still applies until the app quits, and the previous file is left intact. A file that exists but
+ * can't be read is never replaced (it would lose every other setting); the write is skipped and
+ * logged until the user fixes it (#8 review: `lastPage` is saved on every page viewed).
  */
 export function writeSettings(file: string, changes: Partial<Settings>): boolean {
-  return save(file, { ...readSaved(file), ...changes });
+  const saved = readSaved(file);
+  if (saved === null) {
+    console.warn(`Not saving settings: ${file} can't be read as a JSON object; fix or delete it.`);
+    return false;
+  }
+  return save(file, { ...saved, ...changes });
 }
 
 /**
  * Takes `key` out of `file`, so it reads as its default again (`--remove-hooks` forgets the hooks
- * choice, #7). A missing file, or one without the key, is left as it is. Returns false if it
- * couldn't save.
+ * choice, #7). A missing file, one without the key, or one that can't be read (every key already
+ * reads as its default) is left as it is. Returns false if it couldn't save.
  */
 export function clearSetting(file: string, key: keyof Settings): boolean {
-  const { [key]: cleared, ...rest } = readSaved(file);
+  const { [key]: cleared, ...rest } = readSaved(file) ?? {};
   return cleared === undefined || save(file, rest);
 }
 
