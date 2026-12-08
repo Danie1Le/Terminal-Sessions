@@ -708,6 +708,8 @@ describe('Hotkey in Settings (#5)', () => {
     expect(await settings.locator('#hotkey kbd').allTextContents()).toEqual(
       process.platform === 'darwin' ? ['Control', 'Option', 'Shift', 'F9'] : ['Ctrl', 'Alt', 'Shift', 'F9'],
     );
+    // Keycaps carry no empty class attribute.
+    expect(await settings.locator('#hotkey kbd[class]').count()).toBe(0);
     expect((await trayLabels()).some((label) => label?.startsWith('Hotkey off'))).toBe(false);
 
     // While recording, the chord is let go, so pressing it reaches the field, not the hotkey; Esc takes it back.

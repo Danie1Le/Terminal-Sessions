@@ -1,9 +1,16 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeConfigDir, createClaudeCodeProvider } from './claude-code';
+
+// `open` stays the real one, watched, so a test can see which files the reader opens or make one fail.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
 
 // The Claude Code Provider, tested through the Provider interface every later Provider implements
 // (spec #54, Testing Decisions) on a copy of the fixture Claude config folder, never the user's own.
@@ -15,7 +22,10 @@ beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), 'ts-claude-config-'));
   cpSync(FIXTURE, configDir, { recursive: true });
 });
-afterEach(() => rmSync(configDir, { recursive: true, force: true }));
+afterEach(() => {
+  rmSync(configDir, { recursive: true, force: true });
+  vi.mocked(open).mockReset(); // Back to the real open, calls forgotten.
+});
 
 describe('claudeConfigDir', () => {
   it('is ~/.claude by default', () => {
@@ -99,8 +109,14 @@ describe('Claude Code Provider: list', () => {
   });
 
   it('lists a file it cannot read, or with nothing readable in it, with a short note, and the rest as usual', async () => {
-    // A folder by a transcript's name can be listed but never read, on every OS.
-    mkdirSync(join(projects(), 'C--work-portfolio-site', 'unreadable.jsonl'));
+    // A file its owner can't read: open fails, as it does for a file without read permission.
+    const unreadable = join(projects(), 'C--work-portfolio-site', 'unreadable.jsonl');
+    writeFileSync(unreadable, '{}\n');
+    const realOpen = vi.mocked(open).getMockImplementation()!;
+    vi.mocked(open).mockImplementation(async (path, ...rest) => {
+      if (path === unreadable) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return realOpen(path, ...rest);
+    });
     writeFileSync(join(projects(), 'C--work-portfolio-site', 'garbage.jsonl'), '\u0000\u0001 not json\n{"type": "user", "message"');
 
     const sessions = await createClaudeCodeProvider(configDir).list();
@@ -109,6 +125,20 @@ describe('Claude Code Provider: list', () => {
       expect(sessions.find((s) => s.id === id)).toMatchObject({ title: 'Untitled session', project: null, problem: 'Couldn’t read this session’s file' });
     }
     expect(sessions.filter((s) => s.problem === null)).toHaveLength(3);
+  });
+
+  it('never opens anything but a regular file: a folder (or, off Windows, a FIFO) named *.jsonl is skipped', async () => {
+    // Opening a FIFO blocks until a writer comes, and every later list would wait behind it. A FIFO
+    // can't be made on Windows, so a folder by a transcript's name stands in for every entry stat
+    // says isn't a regular file.
+    const folder = join(projects(), 'C--work-portfolio-site', 'not-a-file.jsonl');
+    mkdirSync(folder);
+
+    const sessions = await createClaudeCodeProvider(configDir).list();
+
+    expect(sessions.map((s) => s.id)).not.toContain('not-a-file');
+    expect(sessions).toHaveLength(3);
+    expect(vi.mocked(open).mock.calls.map(([path]) => path)).not.toContain(folder);
   });
 
   it('skips a just-created empty file and subagent transcripts, and lists nothing without a projects folder', async () => {
@@ -129,8 +159,8 @@ describe('Claude Code Provider: list', () => {
     expect(long.title).toHaveLength(200);
   });
 
-  /** The title of a session holding just the user prompts `prompts`, in order. */
-  async function titleOf(...prompts: string[]) {
+  /** The title of a session holding just the user prompts `prompts` (each a message's content), in order. */
+  async function titleOf(...prompts: unknown[]) {
     const lines = prompts.map((content) => JSON.stringify({ type: 'user', message: { role: 'user', content } }));
     writeFileSync(join(projects(), 'C--work-portfolio-site', 'prompts.jsonl'), `${lines.join('\n')}\n`);
     return (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'prompts')!.title;
@@ -147,6 +177,20 @@ describe('Claude Code Provider: list', () => {
       expect(await titleOf(`<${tag}>/clear</${tag}>`, 'Fix the flaky test')).toBe('Fix the flaky test');
     },
   );
+
+  const reminder = { type: 'text', text: '<system-reminder>Context the user never typed</system-reminder>' };
+
+  it("finds the prompt in a message sent as a list of parts, past Claude Code's own wrapper parts", async () => {
+    expect(await titleOf([reminder, { type: 'text', text: 'Fix the login bug' }], 'second prompt')).toBe('Fix the login bug');
+    expect(await titleOf([{ type: 'image', source: {} }, reminder, { type: 'text', text: '  ' }, { type: 'text', text: 'Why is this red?' }])).toBe(
+      'Why is this red?',
+    );
+  });
+
+  it('passes over a message of parts with no prompt in it: images only, or only wrappers', async () => {
+    const command = { type: 'text', text: '<command-name>/clear</command-name>' };
+    expect(await titleOf([{ type: 'image', source: {} }], [reminder, command], 'The real one')).toBe('The real one');
+  });
 });
 
 describe('Claude Code Provider: watch', () => {
