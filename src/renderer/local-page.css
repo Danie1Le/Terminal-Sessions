@@ -1,0 +1,53 @@
+@import './tokens.css';
+
+/* The app's own ordinary windows (Settings #5, hooks consent #7): headings, help, status lines, buttons. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--ts-surface-opaque);
+  color: var(--ts-text);
+  font: 14px/1.45 var(--ts-font);
+}
+
+main {
+  padding: 24px;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.help {
+  margin: 0 0 16px;
+  color: var(--ts-text-secondary);
+}
+
+.status {
+  min-height: 1.45em;
+  margin: 8px 0 0;
+  color: var(--ts-text-secondary);
+}
+
+/* A problem reads in the full text color with a marker, so color is never the only cue. */
+.status[data-tone='problem'] {
+  color: var(--ts-text);
+}
+
+.status[data-tone='problem']::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  border-radius: var(--ts-radius-round);
+  background: var(--ts-problem);
+  vertical-align: middle;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}

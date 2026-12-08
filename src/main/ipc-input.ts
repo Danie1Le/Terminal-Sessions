@@ -14,6 +14,9 @@ function onValidFrom<T>(channel: string, sender: WebContents, isValid: (value: u
 /** True for a boolean, the shape of a page's yes/no messages. */
 export const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 
+/** True for no value, the shape of a page's requests that take no argument. */
+export const isUndefined = (value: unknown): value is undefined => value === undefined;
+
 /** True for a plain `{x, y, width, height}` of finite numbers with no negative size. */
 export function isPageRect(value: unknown): value is PageRect {
   if (typeof value !== 'object' || value === null) return false;
