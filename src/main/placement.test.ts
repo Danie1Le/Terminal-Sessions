@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placement } from './placement';
+import { fitWindow, placement } from './placement';
 
 // A 1920 x 1080 primary display with a 40 px taskbar, placed right of a second monitor.
 const workArea = { x: 1920, y: 0, width: 1920, height: 1040 };
@@ -76,5 +76,23 @@ describe('placement', () => {
 
   it('rounds the Peek to whole pixels when the work area width is odd', () => {
     expect(placement('right', { x: 0, y: 0, width: 1001, height: 700 }).peek).toEqual({ x: 476, y: 16, width: 501, height: 668 });
+  });
+});
+
+describe('fitWindow (Settings, hooks consent)', () => {
+  it('shrinks a window taller than a 1366x768 display to its work area, less a margin each side', () => {
+    expect(fitWindow({ width: 520, height: 800 }, { x: 0, y: 0, width: 1366, height: 728 })).toEqual({ width: 520, height: 696 });
+  });
+
+  it('keeps a window that fits as it is', () => {
+    expect(fitWindow({ width: 520, height: 800 }, { x: 0, y: 0, width: 1920, height: 1040 })).toEqual({ width: 520, height: 800 });
+  });
+
+  it('keeps exactly the size when it fits with the margin to spare', () => {
+    expect(fitWindow({ width: 520, height: 800 }, { x: 0, y: 0, width: 552, height: 832 })).toEqual({ width: 520, height: 800 });
+  });
+
+  it('shrinks the width too on a narrow work area', () => {
+    expect(fitWindow({ width: 520, height: 800 }, { x: 0, y: 0, width: 400, height: 300 })).toEqual({ width: 368, height: 268 });
   });
 });

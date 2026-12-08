@@ -3,7 +3,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { app, globalShortcut, screen } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
-import { IPC, type HooksStatus, type HotkeyStatus, type PageRect } from '../shared/ipc';
+import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
@@ -178,27 +178,34 @@ else app.whenReady().then(() => {
   });
   // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
   // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
-  // A choice saved from Settings while it is open answers it too.
+  // Quitting (tray Quit, logoff) is no answer: nothing is written and the next start asks again.
+  // Using the Settings switch while it is open answers it, even if that change fails, so closing
+  // it after can never undo what the user just did there.
   let answered = false;
   const consentWindow = createLocalWindow(
     { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
-    () => {
-      if (answered) return;
+    (quitting) => {
+      if (answered || quitting) return;
       const { problem } = hookChoice.decline();
       if (problem) console.warn(problem);
     },
   );
   const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
   handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);
-  const settle = (status: HooksStatus) => {
-    if (status.problem === null) {
-      answered = true;
-      consentWindow.close();
-    }
-    return status;
+  const answer = () => {
+    answered = true;
+    consentWindow.close();
   };
-  handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => settle(yes ? hookChoice.turn(true) : hookChoice.decline()));
-  handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, (on) => settle(hookChoice.turn(on)));
+  handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
+    const status = yes ? hookChoice.turn(true) : hookChoice.decline();
+    if (status.problem === null) answer();
+    return status;
+  });
+  handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, (on) => {
+    const status = hookChoice.turn(on);
+    answer();
+    return status;
+  });
   if (settings.claudeHooks === null) consentWindow.open();
   else {
     const { problem } = hookChoice.refresh();

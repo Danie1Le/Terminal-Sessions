@@ -835,4 +835,38 @@ describe('Claude Code hooks consent (#7)', () => {
     await expect.poll(titles).toContain(INDICATOR);
     expect(await titles()).not.toContain('Terminal-Sessions: Code session Status');
   });
+
+  it('quitting while it is open is no answer: nothing is written, and the next start asks again', async () => {
+    await fresh.close();
+    rmSync(join(freshData, 'settings.json'));
+    writeFileSync(claudeFile, before);
+    fresh = await launchFresh();
+    await windowOf('consent.html');
+
+    await fresh.close();
+
+    expect(existsSync(join(freshData, 'settings.json')) ? savedChoice() : undefined).toBeUndefined();
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before);
+    fresh = await launchFresh();
+    await windowOf('consent.html');
+  });
+
+  it('using the Settings switch while it is open answers it, even when the change fails', async () => {
+    const commented = '{\n  // mine\n}\n';
+    writeFileSync(claudeFile, commented);
+    await windowOf('consent.html');
+    await fresh.evaluate(() => {
+      const menu = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
+      menu.find((item) => item.label === 'Settings…')!.click!();
+    });
+    const settings = await windowOf('settings.html');
+
+    await settings.locator('#hooks').click();
+
+    await expect.poll(() => settings.locator('#hooks-status').textContent()).toMatch(/not plain JSON/);
+    await expect.poll(consentOpen).toBe(false);
+    await settings.waitForTimeout(500); // Room for the consent window's closed handler, which must not decline.
+    expect(readFileSync(claudeFile, 'utf8')).toBe(commented);
+    expect(existsSync(join(freshData, 'settings.json')) ? savedChoice() : undefined).toBeUndefined();
+  });
 });

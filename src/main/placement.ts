@@ -65,6 +65,21 @@ export interface Placement {
   peek: Rect;
 }
 
+/** Space kept between one of the app's own windows and each edge of the work area. */
+const WINDOW_MARGIN = 16;
+
+/**
+ * The size for one of the app's own windows (Settings, hooks consent): `wanted`, shrunk to fit
+ * `workArea` with a margin each side, so on a small display (1366x768) its page scrolls inside a
+ * window that is all on screen rather than running off the bottom.
+ */
+export function fitWindow(wanted: { width: number; height: number }, workArea: Rect): { width: number; height: number } {
+  return {
+    width: Math.min(wanted.width, workArea.width - 2 * WINDOW_MARGIN),
+    height: Math.min(wanted.height, workArea.height - 2 * WINDOW_MARGIN),
+  };
+}
+
 /** Places the overlay against `edge` of `workArea` (the primary display's, in DIP). */
 export function placement(edge: Edge, workArea: Rect): Placement {
   const { x, y, width, height } = workArea;
