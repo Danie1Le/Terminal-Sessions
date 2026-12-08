@@ -10,6 +10,15 @@ import type { OverlayEvent, Status } from '../overlay/overlay';
 /** What a hook can tell the overlay. */
 export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnded' }>;
 
+/**
+ * The events read below that Claude Code can send as http hooks: what the hook installer adds (#7).
+ * SessionStart is read too, but Claude Code allows only command hooks on it.
+ */
+export const HTTP_HOOK_EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
+
+/** The Notification type for an Approval waiting; it also fires for idle prompts and sign-in, which don't matter (#6). */
+export const APPROVAL_NOTIFICATION = 'permission_prompt';
+
 /** Longest first line kept for the Done card; the card cuts it shorter on screen. */
 const FIRST_LINE_MAX = 200;
 /** Longest `session_id` kept: Claude Code's are UUIDs, and a local poster must not pin megabytes (#6 ruling). */
@@ -48,7 +57,7 @@ export function eventFromHook(payload: unknown): HookEvent | null {
       // The turn ended on an API error (rate limit, expired sign-in) and no Stop follows; there is no reply to announce.
       return report('done');
     case 'Notification':
-      return hook.notification_type === 'permission_prompt' ? report('needs-approval') : null;
+      return hook.notification_type === APPROVAL_NOTIFICATION ? report('needs-approval') : null;
     case 'SessionStart':
       // Discovery. A compaction restarts the Code session mid-turn, so it says nothing about Status.
       return hook.source === 'compact' ? null : report('idle');
