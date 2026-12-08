@@ -13,9 +13,20 @@ const README_HOOKS = {
   SessionEnd: [ours(47615)],
 };
 
-const changed = (result: ReturnType<typeof addHooks>) => {
+const changedText = (result: ReturnType<typeof addHooks>) => {
   if (result.kind !== 'changed') throw new Error(`expected a change, got ${JSON.stringify(result)}`);
-  return JSON.parse(result.text) as Record<string, unknown>;
+  return result.text;
+};
+const changed = (result: ReturnType<typeof addHooks>) => JSON.parse(changedText(result)) as Record<string, unknown>;
+const addedText = (text: string) => changedText(addHooks(text, 47615));
+
+/** `hooks` without its Stop entry, as a user who opted out of Done alone would leave it. */
+const withoutStop = <T extends { Stop?: unknown }>({ Stop: _, ...rest }: T) => rest;
+
+/** Our Notification entry as a user might tune it: wider matcher, longer timeout, a header. */
+const TUNED = {
+  matcher: 'permission_prompt|idle_prompt',
+  hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 30, headers: { A: '1' } }],
 };
 
 describe('hookEntries', () => {
@@ -84,22 +95,30 @@ describe('addHooks', () => {
     expect(JSON.stringify(after)).not.toContain(':47615/');
   });
 
-  it('takes its handler out of a group the user added hooks to, and adds its own group', () => {
+  it('leaves its handler in a group the user added hooks to, moving it there', () => {
     const shared = { hooks: [{ type: 'command', command: 'say done' }, ours(47615).hooks[0]] };
     const before = { hooks: { ...README_HOOKS, Stop: [shared] } };
 
-    const after = changed(addHooks(JSON.stringify(before), 47615));
+    expect(addHooks(JSON.stringify(before), 47615)).toEqual({ kind: 'unchanged' });
+    expect((changed(addHooks(JSON.stringify(before), 50000)).hooks as Record<string, unknown>).Stop).toEqual([
+      { hooks: [{ type: 'command', command: 'say done' }, ours(50000).hooks[0]] },
+    ]);
+  });
 
-    expect((after.hooks as Record<string, unknown>).Stop).toEqual([{ hooks: [{ type: 'command', command: 'say done' }] }, ours(47615)]);
+  it('keeps the user tweaks to its entries, and adds only the events that hold none of them', () => {
+    const before = { hooks: { ...withoutStop(README_HOOKS), Notification: [TUNED] } };
+
+    const after = changed(addHooks(JSON.stringify(before), 47615)).hooks as Record<string, unknown>;
+
+    expect(after.Notification).toEqual([TUNED]);
+    expect(after.Stop).toEqual([ours(47615)]);
   });
 
   it('keeps the file indentation, line endings and final newline', () => {
     const before = '{\r\n    "model": "opus"\r\n}\r\n';
 
-    const result = addHooks(before, 47615);
+    const text = addedText(before);
 
-    expect(result.kind).toBe('changed');
-    const text = (result as { text: string }).text;
     expect(text.startsWith('{\r\n    "model": "opus",\r\n    "hooks": {\r\n        "UserPromptSubmit"')).toBe(true);
     expect(text.endsWith('}\r\n')).toBe(true);
     expect(text.replace(/\r\n/g, '')).not.toContain('\n');
@@ -107,19 +126,15 @@ describe('addHooks', () => {
 
   it('reads a file that starts with a UTF-8 byte order mark and keeps the mark', () => {
     // Windows PowerShell 5.1 and some editors write one (hands-on test, #7).
-    const result = addHooks('\uFEFF{\r\n  "model": "opus"\r\n}\r\n', 47615);
+    const text = addedText('\uFEFF{\r\n  "model": "opus"\r\n}\r\n');
 
-    expect(result.kind).toBe('changed');
-    const text = (result as { text: string }).text;
     expect(text.startsWith('\uFEFF{\r\n  "model": "opus",')).toBe(true);
     expect(text.lastIndexOf('\uFEFF')).toBe(0);
     expect(changed({ kind: 'changed', text: text.slice(1) })).toEqual({ model: 'opus', hooks: README_HOOKS });
   });
 
   it('does not add a byte order mark to a file without one', () => {
-    const result = addHooks('{"model": "opus"}', 47615);
-
-    expect((result as { text: string }).text.startsWith('{')).toBe(true);
+    expect(addedText('{"model": "opus"}').startsWith('{')).toBe(true);
   });
 
   it.each([
@@ -132,6 +147,15 @@ describe('addHooks', () => {
     ['an event that is not a list', '{"hooks": {"Stop": {"hooks": []}}}'],
   ])('refuses a file with %s, changing nothing', (_, text) => {
     expect(addHooks(text, 47615)).toMatchObject({ kind: 'unreadable' });
+  });
+
+  it('refuses a file nested too deeply to write back, instead of throwing', () => {
+    // V8 parses deep nesting, but its stringify recurses and runs out of stack.
+    const deep = `{"x":${'['.repeat(200_000)}${']'.repeat(200_000)}}`;
+
+    expect(addHooks(deep, 47615)).toMatchObject({ kind: 'unreadable' });
+    expect(removeHooks(deep)).toMatchObject({ kind: 'unreadable' });
+    expect(moveHooks(deep, 50000)).toMatchObject({ kind: 'unreadable' });
   });
 });
 
@@ -220,6 +244,25 @@ describe('moveHooks', () => {
   it('does not add back entries the user took out by hand', () => {
     expect(moveHooks('{"model":"opus"}', 50000)).toEqual({ kind: 'unchanged' });
     expect(moveHooks(null, 50000)).toEqual({ kind: 'unchanged' });
+  });
+
+  it('does not add back events the user took out by hand while keeping others', () => {
+    const partial = JSON.stringify({ hooks: withoutStop(README_HOOKS) });
+
+    expect(changed(moveHooks(partial, 50000))).toEqual({ hooks: withoutStop(hookEntries(50000)) });
+    expect(moveHooks(partial, 47615)).toEqual({ kind: 'unchanged' });
+  });
+
+  it('changes only the port, keeping the user tweaks and a group the user shares', () => {
+    const shared = { hooks: [{ type: 'command', command: 'say done' }, ours(47615).hooks[0]] };
+    const before = { hooks: { Notification: [TUNED], Stop: [shared] } };
+
+    expect(changed(moveHooks(JSON.stringify(before), 50000))).toEqual({
+      hooks: {
+        Notification: [{ ...TUNED, hooks: [{ ...TUNED.hooks[0], url: 'http://127.0.0.1:50000/hooks' }] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'say done' }, ours(50000).hooks[0]] }],
+      },
+    });
   });
 
   it('changes nothing when they are already on the port, and refuses what it cannot read', () => {

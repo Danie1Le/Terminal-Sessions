@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
+import { isObject } from './is-object';
 import type { Edge } from './placement';
 
 /** A fresh install's edge: a hard screen edge on most setups, where a second monitor sits to the left (#18). */
@@ -45,7 +46,7 @@ export interface Settings {
 function readSaved(file: string): Record<string, unknown> {
   try {
     const saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {};
+    return isObject(saved) ? saved : {};
   } catch {
     return {};
   }
