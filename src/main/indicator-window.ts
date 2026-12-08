@@ -15,7 +15,7 @@ const WINDOW_WIDTH = INDICATOR_HIT_AREA_WIDTH + SHADOW_ALLOWANCE;
  * Creates the Indicator window: a frameless, transparent, always-on-top strip along the primary
  * display's left edge that never takes focus. It starts fully click-through; `setInteractive`
  * turns pointer capture on only while the pointer is over the hot zone or Indicator (spec #1,
- * "Window shell"). Mouse moves are still forwarded while click-through so the page can see hover.
+ * "Window shell").
  */
 export function createIndicatorWindow() {
   const { x, y, height } = screen.getPrimaryDisplay().workArea;
@@ -43,9 +43,13 @@ export function createIndicatorWindow() {
     },
   });
 
-  /** Captures clicks while true; passes them through to apps underneath while false (`forward` applies only then). */
+  /**
+   * Captures clicks while true; passes them through to apps underneath while false. No mouse-move
+   * forwarding: hover is hit-tested from the cursor position in the main process, because switching
+   * this with forwarding on made Windows fire spurious mouseleaves (#4).
+   */
   function setInteractive(interactive: boolean) {
-    win.setIgnoreMouseEvents(!interactive, { forward: true });
+    win.setIgnoreMouseEvents(!interactive);
   }
 
   // Above full-screen apps and the taskbar, not just normal windows.
@@ -57,5 +61,5 @@ export function createIndicatorWindow() {
   win.once('ready-to-show', () => win.showInactive());
   void win.loadFile(path.join(__dirname, 'renderer', 'indicator.html'));
 
-  return { webContents: win.webContents, setInteractive };
+  return { webContents: win.webContents, bounds: () => win.getBounds(), setInteractive };
 }

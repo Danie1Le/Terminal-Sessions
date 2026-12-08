@@ -1,11 +1,22 @@
 import type { OverlayView } from '../overlay/overlay';
 
+/** A rectangle in CSS pixels, relative to the page's window. */
+export interface PageRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /** IPC channels between the main process and the overlay's pages. */
 export const IPC = {
-  /** main -> renderer: the latest OverlayView to draw. */
+  /** main -> Indicator page: the latest OverlayView to draw. */
   view: 'overlay:view',
-  /** renderer -> main: `true` when the pointer enters the hot zone (edge strip or visible Indicator), `false` when it leaves. */
-  pointerInHotZone: 'overlay:pointer-in-hot-zone',
+  /**
+   * Indicator page -> main: where the Indicator's hit area is (a PageRect), whenever its layout
+   * changes. The main process hit-tests the cursor against it (main/pointer-regions.ts).
+   */
+  indicatorRect: 'overlay:indicator-rect',
   /** claude.ai preload in the Peek -> main: `true` when the text box holds no unsent text. */
   draftEmpty: 'peek:draft-empty',
 } as const;
@@ -13,5 +24,5 @@ export const IPC = {
 /** What the Indicator window's preload exposes to its page as `window.indicator`. */
 export interface IndicatorApi {
   onView(listener: (view: OverlayView) => void): void;
-  setPointerInHotZone(inside: boolean): void;
+  setIndicatorRect(rect: PageRect): void;
 }

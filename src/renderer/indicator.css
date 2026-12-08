@@ -1,6 +1,9 @@
 @import './tokens.css';
 
-/* The window is transparent and full-height at the screen's left edge; only the hot zone is drawn. */
+/*
+ * The window is transparent and full-height at the screen's left edge; only the Indicator is drawn.
+ * The hot zone (edge strip) is not drawn: the main process hit-tests the cursor (pointer-regions.ts).
+ */
 html,
 body {
   margin: 0;
@@ -10,22 +13,7 @@ body {
   pointer-events: none;
 }
 
-/* The hot zone: the thin edge strip plus the Indicator while it is visible. */
-#hot-zone {
-  position: absolute;
-  inset: 0;
-}
-
-.edge-strip {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 4px;
-  pointer-events: auto;
-}
-
-/* Hit area (24 px wide, above the 20 px desktop minimum) around the drawn strip of dots. */
+/* Hit area (24 px wide, above the 20 px desktop minimum) around the drawn strip of dots. Its rect is reported to the main process. */
 #indicator {
   position: absolute;
   top: 50%;

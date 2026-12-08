@@ -6,14 +6,18 @@ declare global {
   }
 }
 
-// Draws the OverlayView it is sent and reports the pointer; all decisions live in the main process.
-const hotZone = document.getElementById('hot-zone')!;
+// Draws the OverlayView it is sent and reports where the Indicator is; the main process watches the
+// pointer and makes all decisions.
 const indicator = document.getElementById('indicator')!;
 
 window.indicator.onView((view) => {
   indicator.dataset.state = view.indicator;
 });
 
-// The hot zone contains the visible Indicator, so moving from the edge onto the dots is not a leave.
-hotZone.addEventListener('mouseenter', () => window.indicator.setPointerInHotZone(true));
-hotZone.addEventListener('mouseleave', () => window.indicator.setPointerInHotZone(false));
+function reportRect() {
+  const { x, y, width, height } = indicator.getBoundingClientRect();
+  window.indicator.setIndicatorRect({ x, y, width, height });
+}
+// Its size follows its contents; its position follows the window's height (it is centred).
+new ResizeObserver(reportRect).observe(indicator);
+window.addEventListener('resize', reportRect);
