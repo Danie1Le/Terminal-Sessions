@@ -43,8 +43,11 @@ export interface SettingsApi {
   hotkeyStatus(): Promise<HotkeyStatus>;
   /** Tries `accelerator` (Electron accelerator syntax) as the hotkey; it is saved only if it works. */
   chooseHotkey(accelerator: string): Promise<HotkeyStatus>;
-  /** The field is recording (the hotkey lets go of its chord meanwhile) or gave up without a choice. */
-  setRecording(recording: boolean): Promise<void>;
+  /**
+   * The field is recording (the hotkey lets go of its chord meanwhile) or gave up without a choice;
+   * either way, the hotkey's status after the change.
+   */
+  setRecording(recording: boolean): Promise<HotkeyStatus>;
 }
 
 /** What the Indicator window's preload exposes to its page as `window.indicator`. */

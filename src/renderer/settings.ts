@@ -11,7 +11,8 @@ declare global {
 // saved only if the OS gives it to us; otherwise the old one stays and the status line says why.
 const field = document.getElementById('hotkey') as HTMLButtonElement;
 const status = document.getElementById('hotkey-status')!;
-let shown: HotkeyStatus = { hotkey: null, problem: null };
+// Electron reads accelerator letters by layout on Windows, by position on macOS (chord.ts).
+const mac = navigator.platform.startsWith('Mac');
 
 /** Fills the field with one keycap per key, or a prompt while recording. Text only, never markup. */
 function drawField(text: string | null) {
@@ -23,7 +24,6 @@ function drawField(text: string | null) {
 }
 
 function draw(next: HotkeyStatus, saved = false) {
-  shown = next;
   delete field.dataset.recording;
   drawField(next.hotkey);
   status.dataset.tone = next.problem ? 'problem' : 'quiet';
@@ -32,8 +32,9 @@ function draw(next: HotkeyStatus, saved = false) {
 
 function stopRecording() {
   if (field.dataset.recording === undefined) return;
-  void window.settings.setRecording(false);
-  draw(shown);
+  delete field.dataset.recording;
+  // The status as it is now: the paused chord may have been taken by another app meanwhile.
+  void window.settings.setRecording(false).then((next) => draw(next));
 }
 
 field.addEventListener('click', () => {
@@ -49,7 +50,7 @@ field.addEventListener('keydown', (event) => {
   if (field.dataset.recording === undefined) return; // Enter and Space press the button as usual.
   event.preventDefault();
   if (event.key === 'Escape') return stopRecording();
-  const chord = chordFromKey(event);
+  const chord = chordFromKey(event, mac);
   if (chord === null) return; // Not a whole chord yet: keep listening.
   delete field.dataset.recording; // Chosen: the answer, not a blur, ends this recording.
   void window.settings.chooseHotkey(chord).then((next) => draw(next, next.problem === null));
