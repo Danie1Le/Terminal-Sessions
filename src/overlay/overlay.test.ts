@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_HIDE_MS, PEEK_CLOSE_GRACE_MS, PEEK_OPEN_DELAY_MS, createOverlay, type Clock } from './overlay';
+import {
+  AUTO_HIDE_MS,
+  CARD_MS,
+  PEEK_CLOSE_GRACE_MS,
+  PEEK_OPEN_DELAY_MS,
+  SESSION_EXPIRY_MS,
+  createOverlay,
+  type Clock,
+  type Status,
+  type StatusEvent,
+} from './overlay';
 
 /** A clock the test moves by hand, so timing is deterministic. */
 function fakeClock(start = 1_000): Clock & { advance(ms: number): void } {
@@ -356,7 +366,7 @@ describe('Peek close-on-leave', () => {
     overlay.dispatch({ type: 'tick' });
     overlay.dispatch({ type: 'peekBlurred' }); // Hiding the focused Peek takes its focus away.
     settle(clock, overlay);
-    expect(overlay.view()).toEqual({ indicator: 'hidden', peek: 'closed', peekOpacity: 'idle' });
+    expect(overlay.view()).toMatchObject({ indicator: 'hidden', peek: 'closed', peekOpacity: 'idle' });
 
     overlay.dispatch({ type: 'hotZoneEntered' });
     overlay.dispatch({ type: 'indicatorEntered' });
@@ -556,5 +566,290 @@ describe('Peek opacity', () => {
 
     overlay.dispatch({ type: 'peekBlurred' });
     expect(overlay.view().peekOpacity).toBe('idle');
+  });
+});
+
+/** A Status event from a Code session's hooks, named after its id. */
+function status(id: string, status: Status, firstLine?: string): { type: 'status' } & StatusEvent {
+  return { type: 'status', id, name: `Code session ${id}`, status, firstLine, source: 'hook' };
+}
+
+/** Moves the clock `ms` on and lets the overlay see it. */
+function after(clock: ReturnType<typeof fakeClock>, overlay: ReturnType<typeof createOverlay>, ms: number) {
+  clock.advance(ms);
+  overlay.dispatch({ type: 'tick' });
+}
+
+describe('Status', () => {
+  it('starts Idle with no card', () => {
+    const view = createOverlay(fakeClock()).view();
+
+    expect(view.status).toBe('idle');
+    expect(view.card).toBeNull();
+  });
+
+  it('keeps a discovered Code session Idle and hidden', () => {
+    const { overlay } = hiddenOverlay();
+
+    overlay.dispatch(status('a', 'idle'));
+
+    expect(overlay.view()).toMatchObject({ indicator: 'hidden', status: 'idle', card: null });
+  });
+
+  it('does not show the Indicator on its own while an Agent is Working', () => {
+    const { clock, overlay } = hiddenOverlay();
+
+    overlay.dispatch(status('a', 'working'));
+
+    expect(overlay.view()).toMatchObject({ indicator: 'hidden', status: 'working', card: null });
+    // The only wake-up is the Code session's expiry.
+    expect(overlay.nextWakeAt()).toBe(clock.now() + SESSION_EXPIRY_MS);
+  });
+
+  it('shows Working (orange) when the pointer enters the hot zone', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'working'));
+
+    overlay.dispatch({ type: 'hotZoneEntered' });
+
+    expect(overlay.view()).toMatchObject({ indicator: 'visible', status: 'working' });
+  });
+
+  it('does not keep the start-up Indicator up any longer for Working', () => {
+    const clock = fakeClock();
+    const overlay = createOverlay(clock);
+    clock.advance(1_000);
+    overlay.dispatch(status('a', 'working'));
+
+    after(clock, overlay, AUTO_HIDE_MS - 1_000);
+
+    expect(overlay.view().indicator).toBe('hidden');
+  });
+
+  it('shows the Indicator in Done with a card naming the Code session and the first line of its reply', () => {
+    const { overlay } = hiddenOverlay();
+
+    overlay.dispatch(status('a', 'done', 'All tests pass.'));
+
+    expect(overlay.view()).toMatchObject({
+      indicator: 'visible',
+      status: 'done',
+      card: { name: 'Code session a', firstLine: 'All tests pass.' },
+    });
+  });
+
+  it('shows a card with just the name when the reply has no first line', () => {
+    const { overlay } = hiddenOverlay();
+
+    overlay.dispatch(status('a', 'done'));
+
+    expect(overlay.view().card).toEqual({ name: 'Code session a' });
+  });
+
+  it('keeps the card and the Indicator up for about 5 s, then hides both', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'All tests pass.'));
+
+    expect(overlay.nextWakeAt()).toBe(clock.now() + CARD_MS);
+    after(clock, overlay, CARD_MS - 1);
+    expect(overlay.view()).toMatchObject({ indicator: 'visible', card: { name: 'Code session a' } });
+
+    after(clock, overlay, 1);
+    expect(overlay.view()).toMatchObject({ indicator: 'hidden', card: null, status: 'done' });
+    expect(CARD_MS).toBeGreaterThanOrEqual(4_000);
+    expect(CARD_MS).toBeLessThanOrEqual(6_000);
+  });
+
+  it('keeps the Indicator after the card while the pointer is in the hot zone', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch({ type: 'hotZoneEntered' });
+    overlay.dispatch(status('a', 'done', 'All tests pass.'));
+
+    after(clock, overlay, CARD_MS);
+
+    expect(overlay.view()).toMatchObject({ indicator: 'visible', card: null, status: 'done' });
+  });
+
+  it('shows the latest reply when a second Code session finishes, for a fresh 5 s', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'First.'));
+    clock.advance(3_000);
+
+    overlay.dispatch(status('b', 'done', 'Second.'));
+    after(clock, overlay, CARD_MS - 1);
+
+    expect(overlay.view().card).toEqual({ name: 'Code session b', firstLine: 'Second.' });
+  });
+
+  it('shows the Indicator in Needs approval (blue), then hides it on the usual schedule', () => {
+    const { clock, overlay } = hiddenOverlay();
+
+    overlay.dispatch(status('a', 'needs-approval'));
+    expect(overlay.view()).toMatchObject({ indicator: 'visible', status: 'needs-approval', card: null });
+
+    after(clock, overlay, AUTO_HIDE_MS - 1);
+    expect(overlay.view().indicator).toBe('visible');
+    after(clock, overlay, 1);
+    expect(overlay.view()).toMatchObject({ indicator: 'hidden', status: 'needs-approval' });
+  });
+
+  it('shows Needs approval for its full time even when the Indicator was about to hide', () => {
+    const clock = fakeClock();
+    const overlay = createOverlay(clock);
+    clock.advance(AUTO_HIDE_MS - 1);
+
+    overlay.dispatch(status('a', 'needs-approval'));
+    after(clock, overlay, AUTO_HIDE_MS - 1);
+
+    expect(overlay.view().indicator).toBe('visible');
+  });
+
+  it.each([
+    [['working', 'idle'], 'working'],
+    [['done', 'working'], 'done'],
+    [['needs-approval', 'done'], 'needs-approval'],
+    [['needs-approval', 'working', 'done', 'idle'], 'needs-approval'],
+  ] as [Status[], Status][])('shows the most important Status across Code sessions: %j -> %s, in either order', (statuses, shown) => {
+    for (const order of [statuses, [...statuses].reverse()]) {
+      const { overlay } = hiddenOverlay();
+      // One Code session per Status, each named after it.
+      order.forEach((s) => overlay.dispatch(status(s, s)));
+
+      expect(overlay.view().status).toBe(shown);
+    }
+  });
+
+  it("follows a Code session's latest Status, not its most important one", () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'needs-approval'));
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+    expect(overlay.view().status).toBe('done');
+
+    overlay.dispatch(status('a', 'working'));
+    expect(overlay.view().status).toBe('working');
+  });
+
+  it('keeps the card for a finished Code session while another one Needs approval', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+
+    overlay.dispatch(status('b', 'needs-approval'));
+
+    expect(overlay.view()).toMatchObject({ status: 'needs-approval', card: { name: 'Code session a' } });
+  });
+
+  it('keeps the card when the same Code session starts Working again', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+
+    overlay.dispatch(status('a', 'working'));
+
+    expect(overlay.view()).toMatchObject({ indicator: 'visible', status: 'working', card: { name: 'Code session a' } });
+  });
+
+  it('dismisses the card when the Peek opens', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+    overlay.dispatch({ type: 'hotZoneEntered' });
+    overlay.dispatch({ type: 'indicatorEntered' });
+
+    after(clock, overlay, PEEK_OPEN_DELAY_MS);
+
+    expect(overlay.view()).toMatchObject({ peek: 'open-unfocused', card: null, status: 'done' });
+  });
+
+  it('forgets a Code session that ended, so its Status no longer colors the dots', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'needs-approval'));
+    overlay.dispatch(status('b', 'working'));
+
+    overlay.dispatch({ type: 'sessionEnded', id: 'a' });
+    expect(overlay.view().status).toBe('working');
+
+    overlay.dispatch({ type: 'sessionEnded', id: 'b' });
+    expect(overlay.view().status).toBe('idle');
+  });
+
+  it('ignores the end of a Code session it never heard of', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+
+    overlay.dispatch({ type: 'sessionEnded', id: 'unknown' });
+
+    expect(overlay.view()).toMatchObject({ status: 'done', card: { name: 'Code session a' } });
+  });
+
+  it('tracks a Code session again when it reports after ending', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'working'));
+    overlay.dispatch({ type: 'sessionEnded', id: 'a' });
+
+    overlay.dispatch(status('a', 'working'));
+
+    expect(overlay.view().status).toBe('working');
+  });
+
+  it('forgets a Code session after 30 minutes with no hook event, e.g. one closed while an Approval waits', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'needs-approval'));
+
+    expect(overlay.nextWakeAt()).toBe(clock.now() + AUTO_HIDE_MS);
+    after(clock, overlay, AUTO_HIDE_MS);
+    expect(overlay.nextWakeAt()).toBe(clock.now() + 30 * 60_000 - AUTO_HIDE_MS);
+    after(clock, overlay, 30 * 60_000 - AUTO_HIDE_MS - 1_000);
+    expect(overlay.view().status).toBe('needs-approval');
+
+    after(clock, overlay, 1_000);
+    expect(overlay.view().status).toBe('idle');
+    expect(overlay.nextWakeAt()).toBeNull();
+    expect(SESSION_EXPIRY_MS).toBe(30 * 60_000);
+  });
+
+  it('restarts the 30 minutes on each hook event from that Code session', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'working'));
+    clock.advance(20 * 60_000);
+    overlay.dispatch(status('a', 'needs-approval'));
+
+    after(clock, overlay, 30 * 60_000 - 1);
+    expect(overlay.view().status).toBe('needs-approval');
+
+    after(clock, overlay, 1);
+    expect(overlay.view().status).toBe('idle');
+  });
+
+  it('forgets only the silent Code session, and the dots show the next most important Status', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'needs-approval'));
+    clock.advance(10 * 60_000);
+    overlay.dispatch(status('b', 'done', 'Finished.'));
+    clock.advance(10 * 60_000);
+    overlay.dispatch(status('c', 'working'));
+
+    after(clock, overlay, 10 * 60_000);
+    expect(overlay.view().status).toBe('done');
+
+    after(clock, overlay, 10 * 60_000);
+    expect(overlay.view().status).toBe('working');
+
+    after(clock, overlay, 10 * 60_000);
+    expect(overlay.view().status).toBe('idle');
+  });
+
+  it('does not expire a Chat, which reports from the page rather than hooks', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch({ ...status('chat', 'done'), source: 'page' });
+
+    after(clock, overlay, SESSION_EXPIRY_MS);
+
+    expect(overlay.view().status).toBe('done');
+  });
+
+  it('shows no card for a reply that finishes while the Peek is open', () => {
+    const { overlay } = openPeek();
+
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+
+    expect(overlay.view()).toMatchObject({ card: null, status: 'done' });
   });
 });
