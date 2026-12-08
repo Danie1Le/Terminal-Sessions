@@ -178,11 +178,12 @@ else app.whenReady().then(() => {
   });
   // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
   // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
+  // Quitting (tray Quit, logoff) is no answer: nothing is written and the next start asks again.
   let answered = false;
   const consentWindow = createLocalWindow(
     { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
-    () => {
-      if (answered) return;
+    (quitting) => {
+      if (answered || quitting) return;
       const { problem } = hookChoice.decline();
       if (problem) console.warn(problem);
     },
