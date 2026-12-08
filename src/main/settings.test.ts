@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space' };
+const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -102,12 +102,22 @@ describe('reading settings', () => {
     expect(readSettings(file).launchAtLogin).toBe(true);
   });
 
+  it.each([true, false])('reads back the Claude Code hooks choice %s (#7)', (claudeHooks) => {
+    writeSettings(file, { claudeHooks });
+    expect(readSettings(file)).toEqual({ ...defaults, claudeHooks });
+  });
+
+  it.each(['"true"', '1', '{}'])('has not asked about Claude Code hooks when the saved choice is %s, not a boolean', (value) => {
+    writeFileSync(file, `{"claudeHooks": ${value}}`);
+    expect(readSettings(file).claudeHooks).toBeNull();
+  });
+
   it('reads back a hotkey changed in Settings, keeping the other settings (#5)', () => {
     writeFileSync(file, '{"edge": "left", "hookPort": 40000, "futureSetting": 1}');
 
     writeSettings(file, { hotkey: 'Alt+Shift+K' });
 
-    expect(readSettings(file)).toEqual({ edge: 'left', hookPort: 40000, launchAtLogin: true, hotkey: 'Alt+Shift+K' });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, hotkey: 'Alt+Shift+K' });
     expect(JSON.parse(readFileSync(file, 'utf8')).futureSetting).toBe(1);
   });
 
