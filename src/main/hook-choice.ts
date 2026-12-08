@@ -1,6 +1,6 @@
 import type { HooksStatus } from '../shared/ipc';
 import type { ForwarderCommand } from './hook-forwarder';
-import { addHooks, hookEntries, removeHooks, updateHooks } from './hook-installer';
+import { addHooks, hookEntries, removeHooks, removeOldHooks, updateHooks } from './hook-installer';
 import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
 import { clearSetting, type Settings } from './settings';
 
@@ -14,6 +14,10 @@ export interface HookChoiceDeps {
   saved: boolean | null;
   /** Saves a new choice to the app's settings; false if it couldn't. */
   save(changes: Pick<Settings, 'claudeHooks'>): boolean;
+  /** Told each time a failed start-up update starts or stops standing (null), so the tray can say so. */
+  onStartupProblem?(problem: string | null): void;
+  /** Where a start-up change worth knowing about is logged. */
+  log?(message: string): void;
 }
 
 /** Shown when the Claude Code settings agree with a choice the app's own settings couldn't keep. */
@@ -26,23 +30,34 @@ const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it ap
  * Its status shows what the file holds, read afresh each time, so Settings is right after entries
  * were taken out by hand or by `--remove-hooks` (#47 review).
  */
-export function createHookChoice({ file, forwarder, saved, save }: HookChoiceDeps) {
+export function createHookChoice({ file, forwarder, saved, save, onStartupProblem, log = console.info }: HookChoiceDeps) {
   let on = saved;
-  /** Why the start-up update (where the app is, an earlier version's http hooks) failed, shown until a change goes through or the file is fixed by hand. */
+  /**
+   * Why the start-up update (where the app is; an earlier version's http hooks upgraded, or taken
+   * out while off) failed, shown in Settings and the tray until a change goes through or the file
+   * is fixed by hand.
+   */
   let standing: string | null = null;
+  const stand = (problem: string | null) => {
+    if (problem === standing) return;
+    standing = problem;
+    onStartupProblem?.(problem);
+  };
   const entries = hookEntries(forwarder);
 
   /**
    * What the file holds now, read without writing: whether any of our entries are there (exactly
-   * what removeHooks would take out), or why it can't be read. Ours already up to date (running the
-   * app where it now is) mean a failed start-up update no longer matters.
+   * what removeHooks would take out), or why it can't be read. A failed start-up update no longer
+   * matters once, with hooks on, ours already run the app where it now is, or, with hooks off, no
+   * earlier version's http hook is left.
    */
   function inFile(): { on: boolean | null; problem: string | null } {
     const read = readSettingsFile(file);
     if (!read.ok) return { on: null, problem: read.problem };
     const ours = removeHooks(read.text);
     if (ours.kind === 'unreadable') return { on: null, problem: `Couldn't read ${file}: ${ours.reason}.` };
-    if (ours.kind === 'changed' && updateHooks(read.text, forwarder).kind === 'unchanged') standing = null;
+    const settled = on === true ? ours.kind === 'changed' && updateHooks(read.text, forwarder).kind === 'unchanged' : removeOldHooks(read.text).kind === 'unchanged';
+    if (settled) stand(null);
     return { on: ours.kind === 'changed', problem: null };
   }
 
@@ -65,7 +80,7 @@ export function createHookChoice({ file, forwarder, saved, save }: HookChoiceDep
   function turn(next: boolean): HooksStatus {
     const result = changeSettingsFile(file, next ? (text) => addHooks(text, forwarder) : removeHooks);
     if (!result.ok) return status(result.problem);
-    standing = null;
+    stand(null);
     return record(next);
   }
 
@@ -79,13 +94,29 @@ export function createHookChoice({ file, forwarder, saved, save }: HookChoiceDep
      */
     decline: (): HooksStatus => turn(false),
     /**
-     * At start, with hooks on: brings the entries up to date (where the app is; an earlier version's http hooks, #65),
-     * in place; not back, if removed by hand.
+     * At start. With hooks on: brings the entries up to date (where the app is; an earlier version's
+     * http hooks, #65), in place; not back, if removed by hand. Off or not chosen yet: takes an
+     * earlier version's http hooks out, adding nothing, since nothing listens on their port any more
+     * (#65). Either way a failure stands until fixed (Settings, tray).
      */
     refresh(): HooksStatus {
-      if (on !== true) return status(null);
-      const result = changeSettingsFile(file, (text) => updateHooks(text, forwarder));
-      standing = result.ok ? null : result.problem;
+      if (on === true) {
+        const result = changeSettingsFile(file, (text) => updateHooks(text, forwarder));
+        stand(result.ok ? null : result.problem);
+        return status();
+      }
+      let removed = false;
+      const result = changeSettingsFile(file, (text) => {
+        const change = removeOldHooks(text);
+        removed = change.kind === 'changed';
+        return change;
+      });
+      if (!result.ok) {
+        stand(`Couldn't check for, or take out, an earlier version's hooks, which send to a port nothing listens on any more: ${result.problem}`);
+        return status();
+      }
+      stand(null);
+      if (removed) log(`Took an earlier version's http hooks out of ${file}: Code session Status is off, and nothing listens on their port any more.`);
       return status();
     },
   };

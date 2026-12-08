@@ -38,7 +38,9 @@ const OLD_HTTP = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ typ
 
 const choice = (saved: boolean | null, forwarder = FWD, saves = true) => {
   const save = vi.fn(() => saves);
-  return { save, hooks: createHookChoice({ file, forwarder, saved, save }) };
+  const log = vi.fn();
+  const onStartupProblem = vi.fn();
+  return { save, log, onStartupProblem, hooks: createHookChoice({ file, forwarder, saved, save, log, onStartupProblem }) };
 };
 /** The command each of our handlers in the file runs. */
 const ourHandlers = () => JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(/"command":"[^"]*","args":\["--terminal-sessions-hook"/g) ?? [];
@@ -167,13 +169,82 @@ describe('createHookChoice', () => {
     expect(readFileSync(file, 'utf8')).toBe(settled);
   });
 
-  it("on start, leaves an earlier version's hooks alone while the choice is off or unasked", () => {
+  it.each([false, null])("on start with the choice %s, takes an earlier version's http hooks out, adds nothing, logs it and shows off (#65)", (saved) => {
     writeFileSync(file, OLD_HTTP);
+    const { hooks, log, onStartupProblem } = choice(saved);
 
-    choice(false).hooks.refresh();
-    choice(null).hooks.refresh();
+    expect(hooks.refresh()).toMatchObject({ on: false, problem: null });
 
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/earlier version's http hooks/));
+    expect(onStartupProblem).not.toHaveBeenCalled();
+  });
+
+  it("with the choice off, takes out only an earlier version's http hooks: the user's, another program's and a current one of ours stay", () => {
+    const user = { type: 'command', command: 'notify-send done' };
+    const otherProgram = { type: 'http', url: 'http://127.0.0.1:9000/hooks' };
+    const current = { type: 'command', ...FWD, timeout: 5 };
+    const oldWithHeader = { type: 'http', url: 'http://127.0.0.1:50000/hooks', headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' } };
+    writeFileSync(
+      file,
+      JSON.stringify({
+        hooks: {
+          Stop: [{ hooks: [user, { type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }, { hooks: [otherProgram] }],
+          PostToolUse: [{ hooks: [oldWithHeader] }],
+          UserPromptSubmit: [{ hooks: [current] }],
+        },
+      }),
+    );
+    const { hooks, log } = choice(false);
+
+    expect(hooks.refresh()).toMatchObject({ on: true, problem: null }); // A current one of ours is still there: the switch says so.
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      hooks: { Stop: [{ hooks: [user] }, { hooks: [otherProgram] }], UserPromptSubmit: [{ hooks: [current] }] },
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("with the choice off and none of an earlier version's hooks there, writes nothing and logs nothing", () => {
+    writeFileSync(file, '{"model":"opus"}');
+    const { hooks, log } = choice(false);
+
+    hooks.refresh();
+
+    expect(readFileSync(file, 'utf8')).toBe('{"model":"opus"}');
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("with the choice off, says why an earlier version's hooks couldn't be taken out, in Settings and to the tray, until they are gone", () => {
+    writeFileSync(file, OLD_HTTP);
+    rename.blocked = file;
+    const { hooks, onStartupProblem } = choice(false);
+
+    const status = hooks.refresh();
+
+    expect(status).toMatchObject({ on: true, problem: expect.stringMatching(/earlier version's hooks.*EPERM/) });
+    expect(onStartupProblem).toHaveBeenLastCalledWith(status.problem);
     expect(readFileSync(file, 'utf8')).toBe(OLD_HTTP);
+    expect(hooks.status().problem).toBe(status.problem); // Still standing.
+
+    writeFileSync(file, '{"model":"opus"}'); // Taken out by hand.
+    expect(hooks.status()).toMatchObject({ on: false, problem: null });
+    expect(onStartupProblem).toHaveBeenLastCalledWith(null);
+  });
+
+  it('with hooks on, tells the tray when the start-up update fails, and when that stops mattering', () => {
+    writeFileSync(file, OLD_HTTP);
+    rename.blocked = file;
+    const { hooks, onStartupProblem } = choice(true);
+
+    const status = hooks.refresh();
+
+    expect(status).toMatchObject({ on: true, problem: expect.stringMatching(/EPERM/) });
+    expect(onStartupProblem).toHaveBeenCalledTimes(1);
+    expect(onStartupProblem).toHaveBeenLastCalledWith(status.problem);
+    rename.blocked = '';
+    expect(hooks.turn(true).problem).toBeNull();
+    expect(onStartupProblem).toHaveBeenLastCalledWith(null);
   });
 
   it('on start, does not add back hooks the user took out by hand', () => {

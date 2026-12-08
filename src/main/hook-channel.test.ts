@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookEvent } from './hook-adapter';
-import { channelEndpoint, KEY_FILE, MAX_MESSAGE_BYTES, readKey, seal, startHookChannel, unseal, type HookChannel } from './hook-channel';
+import { channelEndpoint, CONNECTION_TIMEOUT_MS, KEY_FILE, MAX_MESSAGE_BYTES, readKey, seal, startHookChannel, unseal, type HookChannel } from './hook-channel';
 
 let dir: string;
 let channel: HookChannel;
@@ -79,6 +79,52 @@ describe('the hook channel', () => {
     await expect.poll(() => reported).toHaveLength(1);
   });
 
+  it('closes a connection at the cap even while it keeps trickling bytes, and keeps serving', async () => {
+    await open();
+    const start = performance.now();
+    const stalled = connect(channel.endpoint);
+    const trickle = setInterval(() => stalled.write('A'), CONNECTION_TIMEOUT_MS / 4); // Never idle for long.
+    const closedAfter = new Promise<number>((resolve) => stalled.on('close', () => resolve(performance.now() - start)));
+    stalled.on('error', () => {});
+
+    const after = await closedAfter;
+    clearInterval(trickle);
+    await send(seal(readKey(dir)!, stop));
+
+    expect(after).toBeGreaterThanOrEqual(CONNECTION_TIMEOUT_MS - 100);
+    expect(after).toBeLessThan(CONNECTION_TIMEOUT_MS + 1_000);
+    await expect.poll(() => reported).toHaveLength(1);
+  }, 10_000);
+
+  it('deletes its key on close, so a forwarder run after Quit finds none', async () => {
+    await open();
+    expect(readKey(dir)).not.toBeNull();
+
+    channel.close();
+
+    expect(readKey(dir)).toBeNull();
+    expect(existsSync(join(dir, KEY_FILE))).toBe(false);
+  });
+
+  it("leaves a newer start's key in place when an older channel closes late", async () => {
+    await open();
+    const older = channel;
+    writeFileSync(join(dir, KEY_FILE), randomBytes(32).toString('hex')); // A later start wrote its own.
+
+    older.close();
+
+    expect(readKey(dir)).not.toBeNull();
+  });
+
+  it('refuses a channel folder that is a link to another folder, and writes no key there', async () => {
+    const elsewhere = join(dir, '..', 'elsewhere');
+    mkdirSync(elsewhere, { mode: 0o700 });
+    symlinkSync(elsewhere, dir, 'junction'); // A junction on Windows (no admin needed), a symlink elsewhere.
+
+    await expect(open()).rejects.toThrow(/not a folder of this account/);
+    expect(existsSync(join(elsewhere, KEY_FILE))).toBe(false);
+  });
+
   it('reads no key from a missing or malformed key file', () => {
     expect(readKey(dir)).toBeNull();
     mkdirSync(dir, { recursive: true });
@@ -133,6 +179,40 @@ describe.runIf(process.platform === 'win32')('who can open it (Windows)', () => 
     expect(channelEndpoint(dir, a)).toMatch(/^\\\\\.\\pipe\\terminal-sessions-[0-9a-f]{32}$/);
     expect(channelEndpoint(dir, a)).toBe(channelEndpoint(dir, a));
     expect(channelEndpoint(dir, a)).not.toBe(channelEndpoint(dir, b));
+  });
+
+  /** The ACL of the folder or file at `path`: whether it is cut off from inheritance, and each entry as `SID|type|inherited`. */
+  const aclOf = (path: string) => {
+    const script = `$a = Get-Acl -LiteralPath '${path.replace(/'/g, "''")}'; $a.AreAccessRulesProtected; $a.Access | ForEach-Object { "$($_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value)|$($_.AccessControlType)|$($_.IsInherited)" }; [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value`;
+    const lines = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).trim().split(/\r?\n/);
+    const me = lines.pop()!;
+    return { me, protected: lines[0] === 'True', entries: lines.slice(1) };
+  };
+
+  it('gives the folder and the key an ACL that lets in this account alone, whatever the profile folder lets in', async () => {
+    // The profile folder (here a stand-in) lets another account in, as some tools' entries do: Everyone, read.
+    execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'icacls.exe'), [join(dir, '..'), '/grant', '*S-1-1-0:(OI)(CI)RX', '/q']);
+    mkdirSync(dir);
+    expect(aclOf(dir).entries.some((entry) => entry.startsWith('S-1-1-0|'))).toBe(true);
+
+    await open();
+
+    const folder = aclOf(dir);
+    expect(folder.protected).toBe(true);
+    expect(folder.entries).toEqual([`${folder.me}|Allow|False`]);
+    const key = aclOf(join(dir, KEY_FILE));
+    expect(key.entries.length).toBeGreaterThan(0);
+    expect(key.entries.every((entry) => entry.startsWith(`${key.me}|Allow|`))).toBe(true);
+  }, 30_000);
+
+  it("doesn't start, and writes no key, when the folder's ACL can't be set", async () => {
+    vi.stubEnv('SystemRoot', join(dir, '..', 'no-such-windows'));
+    try {
+      await expect(open()).rejects.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(existsSync(join(dir, KEY_FILE))).toBe(false);
   });
 
   it('lets only this account, SYSTEM and Administrators write to the pipe; others may at most read', async () => {

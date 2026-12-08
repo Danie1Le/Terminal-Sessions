@@ -30,13 +30,16 @@
           <li>Your other hooks and settings stay as they are, and a copy of the file is kept beside it.</li>
           <li>
             Claude Code hands each hook the event’s full details: your prompt, each tool’s input and output, and the reply. Terminal-Sessions
-            keeps only the Code session’s id, the kind of event, the reply’s first line, its title or folder name and, while Remote
-            Control is on, its Remote Control id. It passes those to this app over a channel only your account can open, and drops the rest.
+            keeps only the Code session’s id, the kind of event and how a session started, the kind of notification, the reply’s first
+            line, the Code session’s title and its folder’s name (not its path) and, while Remote Control is on, its Remote Control id.
+            It sends those to this app over a channel only your account can send on, sealed with a key kept where only your account can
+            read it, so another account sees nothing readable, and drops the rest.
           </li>
           <li>
             The entries stay in your Claude Code settings while Terminal-Sessions isn’t running (after Quit, or before it starts at login):
-            each hook then finds no app, passes nothing on, and ends at once. Turn them off in Settings before deleting the app, or Claude
-            Code reports them as failed.
+            each hook then finds no app, passes nothing on, and ends at once. After a crash, until the app starts again, each hook may wait
+            up to about 2 seconds and passes on only sealed data. Turn them off in Settings before deleting the app, or Claude Code
+            reports them as failed.
           </li>
           <li>Turning this off in Settings removes exactly these entries.</li>
           <li>Without them the app still works; Code sessions on this computer just don’t color the dots.</li>

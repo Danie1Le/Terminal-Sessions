@@ -22,7 +22,7 @@ const TIMEOUT_S = 5;
 
 /**
  * An http hook of an earlier version (#6-#8) went to the endpoint's path on a loopback port: the
- * default one (#7 and the README's hand-made setup), or any port with the Remote Control header #8
+ * default one (#7 and an earlier README's hand-made setup), or any port with the Remote Control header #8
  * added. Another program's http hook on another port, even at /hooks, is not ours to replace.
  */
 const OLD_URL = /^http:\/\/127\.0\.0\.1:(\d+)\/hooks$/;
@@ -44,8 +44,7 @@ export function hookEntries(forwarder: ForwarderCommand): HookEntries {
   return Object.fromEntries(
     INSTALLED_HOOK_EVENTS.map((event) => {
       const matcher = MATCHERS[event];
-      const handler = { type: 'command' as const, ...forwarder, timeout: TIMEOUT_S };
-      return [event, [{ ...(matcher && { matcher }), hooks: [handler] }]];
+      return [event, [{ ...(matcher && { matcher }), hooks: [handlerFor(forwarder)] }]];
     }),
   );
 }
@@ -58,6 +57,9 @@ export function claudeSettingsFile(env: NodeJS.ProcessEnv, home: string): string
   return join(claudeConfigDir(env, home), 'settings.json');
 }
 
+/** Our handler: the command hook that runs `forwarder`, both as install adds it and as an upgrade leaves it. */
+const handlerFor = (forwarder: ForwarderCommand, timeout = TIMEOUT_S) => ({ type: 'command' as const, ...forwarder, timeout });
+
 /** A command hook that runs our forwarder, wherever the app was when it was added. */
 const isCurrent = (handler: Json) => handler.type === 'command' && Array.isArray(handler.args) && handler.args.includes(HOOK_FLAG);
 /** An http hook an earlier version added (OLD_URL). */
@@ -67,7 +69,10 @@ function isOld(handler: Json): boolean {
   return port === OLD_PORT || (isObject(handler.headers) && Object.keys(handler.headers).some((name) => name.toLowerCase() === OLD_HEADER));
 }
 const isOurs = (handler: unknown): handler is Json => isObject(handler) && (isCurrent(handler) || isOld(handler));
-const holdsOurs = (group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurs);
+const isOldHandler = (handler: unknown): handler is Json => isObject(handler) && isOld(handler);
+/** Whether hook group `group` holds a handler `which` picks. */
+const holds = (group: unknown, which: (handler: unknown) => boolean) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(which);
+const holdsOurs = (group: unknown) => holds(group, isOurs);
 
 /**
  * Adds our hooks for `forwarder` to the settings `text` (null: no file), keeping everything else.
@@ -88,12 +93,26 @@ export function addHooks(text: string | null, forwarder: ForwarderCommand): Sett
 
 /** Takes our hooks, of this version or an earlier one, out of the settings `text`, and nothing else. */
 export function removeHooks(text: string | null): SettingsChange {
+  return removeWhere(text, isOurs);
+}
+
+/**
+ * Takes only an earlier version's http hooks out of the settings `text` (#65): what start-up does
+ * while hooks are off or not chosen yet. They post every payload to a port nothing listens on any
+ * more, which any account could take. Nothing is added in their place.
+ */
+export function removeOldHooks(text: string | null): SettingsChange {
+  return removeWhere(text, isOldHandler);
+}
+
+/** Takes the handlers `which` picks out of the settings `text`, and nothing else. */
+function removeWhere(text: string | null, which: (handler: unknown) => handler is Json): SettingsChange {
   if (text === null) return { kind: 'unchanged' };
   return change(text, (settings, hooks) => {
     let removed = false;
     for (const [event, groups] of Object.entries(hooks)) {
-      if (!Array.isArray(groups) || !groups.some(holdsOurs)) continue; // Nothing of ours in it.
-      const others = withoutOurs(groups);
+      if (!Array.isArray(groups) || !groups.some((group) => holds(group, which))) continue; // Nothing of ours in it.
+      const others = withoutOurs(groups, which);
       if (others.length) hooks[event] = others;
       else delete hooks[event]; // Install made it, or emptied it of everything but ours.
       removed = true;
@@ -132,16 +151,16 @@ export function updateHooks(text: string | null, forwarder: ForwarderCommand): S
 function updatedTo(groups: Group[], forwarder: ForwarderCommand): Group[] {
   const upgrade = (handler: Json): Json => {
     if (isCurrent(handler)) return { ...handler, ...forwarder };
-    return { type: 'command', ...forwarder, timeout: typeof handler.timeout === 'number' ? handler.timeout : TIMEOUT_S };
+    return handlerFor(forwarder, typeof handler.timeout === 'number' ? handler.timeout : TIMEOUT_S);
   };
   return groups.map((group) => (holdsOurs(group) ? { ...group, hooks: (group.hooks as unknown[]).map((h) => (isOurs(h) ? upgrade(h) : h)) } : group));
 }
 
-/** `groups` with our handlers taken out, and any group left with none dropped. Others are kept as they are. */
-function withoutOurs(groups: Group[]): Group[] {
+/** `groups` with the handlers `which` picks taken out, and any group left with none dropped. Others are kept as they are. */
+function withoutOurs(groups: Group[], which: (handler: unknown) => boolean): Group[] {
   return groups.flatMap((group) => {
-    if (!holdsOurs(group)) return [group];
-    const kept = (group.hooks as unknown[]).filter((handler) => !isOurs(handler));
+    if (!holds(group, which)) return [group];
+    const kept = (group.hooks as unknown[]).filter((handler) => !which(handler));
     return kept.length ? [{ ...group, hooks: kept }] : [];
   });
 }
