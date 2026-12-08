@@ -1,0 +1,131 @@
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { BrowserWindow, nativeTheme, screen, systemPreferences, type Rectangle } from 'electron';
+import type { OverlayEvent, OverlayView } from '../overlay/overlay';
+import { IPC } from '../shared/ipc';
+import { createClaudeView } from './claude-view';
+import { INDICATOR_HIT_AREA_WIDTH } from './indicator-window';
+import { onBooleanFrom } from './ipc-input';
+
+/** Spec #1: about 360 x 480. */
+const WIDTH = 360;
+const HEIGHT = 480;
+/** How much of the blurred frame shows around claude.ai (on the 4 px grid). */
+const FRAME_INSET = 8;
+/**
+ * claude.ai's corner radius. Nested in the OS-rounded window (8 px on Windows 11) it would be
+ * 8 - inset = 0; 4 is the smallest radius that still reads as deliberate.
+ */
+const VIEW_RADIUS = 4;
+/**
+ * Window opacity: spec #1 asks for 85-90% opaque when idle, fully opaque while hovered or typed in.
+ * On Windows any opacity below 1 makes the window layered, which turns acrylic off, so the blur
+ * shows only while the Peek is active.
+ */
+const OPACITY = { idle: 0.88, active: 1 } as const;
+/**
+ * Slide-out from the Indicator. The main process can't read tokens.css, so the duration mirrors
+ * `--ts-duration-base` and the ease-out approximates `--ts-ease`. Reduced motion fades only.
+ */
+const SLIDE_PX = 12;
+const SLIDE_MS = 200;
+const FRAME_MS = 16;
+
+/**
+ * Creates the Peek (spec #1, #4): a frameless, always-on-top, blurred window just right of the
+ * Indicator, showing claude.ai. It starts hidden; `render` shows it without taking keyboard focus,
+ * so hovering never steals typing from the active app. What happens in it (focus, draft, Esc) is
+ * reported to `dispatch` as Overlay events; the pointer is hit-tested against `bounds` in main.ts.
+ */
+export function createPeekWindow(dispatch: (event: OverlayEvent) => void) {
+  const { workArea } = screen.getPrimaryDisplay();
+  const bounds: Rectangle = {
+    x: workArea.x + INDICATOR_HIT_AREA_WIDTH,
+    y: Math.round(workArea.y + (workArea.height - HEIGHT) / 2),
+    width: WIDTH,
+    height: HEIGHT,
+  };
+
+  const win = new BrowserWindow({
+    ...bounds,
+    frame: false,
+    show: false,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    // Windows: a tool window stays out of Alt-Tab (spec #1, story 34).
+    ...(process.platform === 'win32' && { type: 'toolbar' }),
+    // The OS blurs what is behind the window; the frame page tints it.
+    backgroundColor: '#00000000',
+    backgroundMaterial: 'acrylic',
+    vibrancy: 'under-window',
+    visualEffectState: 'active',
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.setAlwaysOnTop(true, 'screen-saver');
+  // The frame page is local and static: it never opens or navigates anywhere.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  void win.loadFile(path.join(__dirname, 'renderer', 'peek.html'));
+
+  const claude = createClaudeView();
+  claude.setBounds({ x: FRAME_INSET, y: FRAME_INSET, width: WIDTH - 2 * FRAME_INSET, height: HEIGHT - 2 * FRAME_INSET });
+  claude.setBorderRadius(VIEW_RADIUS);
+  win.contentView.addChildView(claude);
+
+  win.on('focus', () => dispatch({ type: 'peekFocused' }));
+  win.on('blur', () => dispatch({ type: 'peekBlurred' }));
+  // Esc still reaches claude.ai too, so its own menus and dialogs keep closing with it.
+  for (const contents of [win.webContents, claude.webContents]) {
+    contents.on('before-input-event', (_event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape') dispatch({ type: 'escPressed' });
+    });
+  }
+  onBooleanFrom(IPC.draftEmpty, claude.webContents, (empty) => dispatch({ type: 'draftChanged', empty }));
+
+  let opacity: number = OPACITY.idle;
+  /** Set only while the slide-in runs. */
+  let slideTimer: NodeJS.Timeout | undefined;
+
+  function stopSlide() {
+    clearInterval(slideTimer);
+    slideTimer = undefined;
+  }
+
+  /** Slides the Peek out from the Indicator while fading it in. Never focuses it. */
+  function slideIn() {
+    const travel = systemPreferences.getAnimationSettings().prefersReducedMotion ? 0 : SLIDE_PX;
+    const start = performance.now();
+    const step = () => {
+      const t = Math.min(1, (performance.now() - start) / SLIDE_MS);
+      const eased = 1 - (1 - t) ** 3;
+      win.setPosition(Math.round(bounds.x - travel * (1 - eased)), bounds.y);
+      win.setOpacity(opacity * eased);
+      if (t === 1) stopSlide();
+    };
+    step();
+    win.showInactive();
+    slideTimer = setInterval(step, FRAME_MS);
+  }
+
+  /** Shows, hides and fades the Peek as the view says. */
+  function render(view: OverlayView) {
+    // Reduce transparency (Windows and macOS accessibility setting) keeps it fully opaque.
+    opacity = nativeTheme.prefersReducedTransparency ? OPACITY.active : OPACITY[view.peekOpacity];
+    const open = view.peek !== 'closed';
+    if (open && !win.isVisible()) {
+      slideIn();
+    } else if (!open && win.isVisible()) {
+      stopSlide();
+      win.hide();
+    } else if (open && slideTimer === undefined && win.getOpacity() !== opacity) {
+      // While sliding, each animation step already fades toward the current opacity.
+      win.setOpacity(opacity);
+    }
+  }
+
+  return { bounds, render };
+}
