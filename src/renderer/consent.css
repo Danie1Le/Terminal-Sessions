@@ -1,6 +1,28 @@
 @import './local-page.css';
 
 /* The first-run hooks consent screen (#7): what and why, the exact entries, then the choice. */
+
+/* The window may be shrunk to fit a small display: the content scrolls, the choice stays in view. */
+main {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 24px 24px 16px;
+}
+
+footer {
+  padding: 0 24px 24px;
+  border-top: 1px solid var(--ts-ring);
+}
 h1 {
   text-wrap: balance;
 }
