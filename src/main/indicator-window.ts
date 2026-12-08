@@ -2,7 +2,7 @@ import path from 'node:path';
 import { BrowserWindow, screen } from 'electron';
 
 /** `#indicator` in renderer/indicator.css: 12 px strip of dots plus 6 px hit padding on each side. */
-const INDICATOR_HIT_AREA_WIDTH = 24;
+export const INDICATOR_HIT_AREA_WIDTH = 24;
 /** Room past the hit area for the strip's drop shadow and the dots' glow (`--ts-shadow`, `--ts-dot-glow`). */
 const SHADOW_ALLOWANCE = 8;
 /**
