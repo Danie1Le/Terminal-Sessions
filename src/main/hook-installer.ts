@@ -7,7 +7,7 @@
 import { join } from 'node:path';
 import type { HookEntries } from '../shared/ipc';
 import { APPROVAL_NOTIFICATION, HTTP_HOOK_EVENTS } from './hook-adapter';
-import { BRIDGE_SESSION_HEADER, HOOK_PATH } from './hook-server';
+import { BRIDGE_SESSION_HEADER, BRIDGE_SESSION_HEADER_LOWER, HOOK_PATH } from './hook-server';
 import { isObject } from './is-object';
 
 /** Notification fires for more than Approvals; only the Approval ones are sent (#6). */
@@ -122,7 +122,8 @@ export function updateHooks(text: string | null, port: number): SettingsChange {
 
 /**
  * `groups` with each handler of ours brought up to date: pointed at `port`, with our header and its
- * env var added beside any the user set. Nothing else changes, so a current one stays as it is.
+ * env var added beside any the user set. Nothing else changes, so a current one stays as it is
+ * (its headers too, whatever their order or spelling: see sendsOurs).
  */
 function updatedTo(groups: Group[], port: number): Group[] {
   const upgrade = (handler: Json) => {
@@ -130,11 +131,22 @@ function updatedTo(groups: Group[], port: number): Group[] {
     return {
       ...handler,
       url: urlFor(port),
-      headers: { ...otherHeaders(handler.headers), ...BRIDGE.headers },
+      headers: sendsOurs(handler.headers) ? handler.headers : { ...otherHeaders(handler.headers), ...BRIDGE.headers },
       allowedEnvVars: allowed.includes(BRIDGE_SESSION_ENV) ? allowed : [...allowed, BRIDGE_SESSION_ENV],
     };
   };
   return groups.map((group) => (holdsOurs(group) ? { ...group, hooks: (group.hooks as unknown[]).map((h) => (isOurs(h) ? upgrade(h) : h)) } : group));
+}
+
+/**
+ * Whether `headers` already send our header as they should: exactly one header of that name (any
+ * letter case) whose value is the env var, as `$VAR` or `${VAR}`. Such a handler is current, so it
+ * is left as the user wrote it instead of being rebuilt with ours last.
+ */
+function sendsOurs(headers: unknown): boolean {
+  if (!isObject(headers)) return false;
+  const named = Object.entries(headers).filter(([name]) => name.toLowerCase() === BRIDGE_SESSION_HEADER_LOWER);
+  return named.length === 1 && [`$${BRIDGE_SESSION_ENV}`, `\${${BRIDGE_SESSION_ENV}}`].includes(String(named[0][1]));
 }
 
 /**
@@ -143,7 +155,7 @@ function updatedTo(groups: Group[], port: number): Group[] {
  */
 function otherHeaders(headers: unknown): Json {
   if (!isObject(headers)) return {};
-  return Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== BRIDGE_SESSION_HEADER.toLowerCase()));
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== BRIDGE_SESSION_HEADER_LOWER));
 }
 
 /** `groups` with our handlers taken out, and any group left with none dropped. Others are kept as they are. */
