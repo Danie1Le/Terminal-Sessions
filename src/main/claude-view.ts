@@ -1,12 +1,13 @@
 import path from 'node:path';
 import { WebContentsView, session, shell, type BrowserWindow, type WebContents } from 'electron';
+import { SANDBOXED } from './lock-down';
 import { claudeNavigation, claudePermission, isGoogleSignIn } from './claude-policy';
 
 /** claude.ai's cookies and storage live here, on disk, apart from the app's own pages, so sign-in survives restarts. */
 const CLAUDE_PARTITION = 'persist:claude';
 const CLAUDE_URL = 'https://claude.ai/';
 /** Locked-down page settings shared by the claude.ai view and its Google sign-in popup. */
-const LOCKED_DOWN = { partition: CLAUDE_PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false };
+const LOCKED_DOWN = { partition: CLAUDE_PARTITION, ...SANDBOXED, webviewTag: false };
 
 /**
  * How long after a click or key press in the view a page may still open a link in the default
