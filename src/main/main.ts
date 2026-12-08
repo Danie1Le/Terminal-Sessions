@@ -176,20 +176,25 @@ else app.whenReady().then(() => {
     saved: settings.claudeHooks,
     save: (changes) => writeSettings(settingsFile, changes),
   });
-  const consentWindow = createLocalWindow({
-    page: 'consent.html',
-    preload: 'consent-preload.js',
-    title: 'Terminal-Sessions: Code session Status',
-    width: 520,
-    height: 720,
-  });
+  // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
+  // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
+  let answered = false;
+  const consentWindow = createLocalWindow(
+    { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
+    () => {
+      if (answered) return;
+      const { problem } = hookChoice.decline();
+      if (problem) console.warn(problem);
+    },
+  );
   handleFrom(IPC.hooksStatus, consentWindow.isPage, isUndefined, hookChoice.status);
   handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
     const status = yes ? hookChoice.turn(true) : hookChoice.decline();
-    if (status.problem === null) consentWindow.close();
+    answered = status.problem === null;
+    if (answered) consentWindow.close();
     return status;
   });
-  if (settings.claudeHooks === null) consentWindow.open(); // Closed unanswered: asked again next start.
+  if (settings.claudeHooks === null) consentWindow.open();
   else {
     const { problem } = hookChoice.refresh();
     if (problem) console.warn(problem);
