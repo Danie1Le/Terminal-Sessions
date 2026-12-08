@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { app, screen, type Tray } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { IPC, type PageRect } from '../shared/ipc';
+import { moveOverlay } from './edge-move';
 import { createIndicatorWindow } from './indicator-window';
 import { onRectFrom } from './ipc-input';
 import { createPeekWindow } from './peek-window';
@@ -64,14 +65,16 @@ app.whenReady().then(() => {
 
   /** Moves the overlay to the edge chosen in the tray, at once, and remembers it (#18). */
   function moveToEdge(edge: Edge) {
-    if (edge === layout.edge) return;
-    writeSettings(settingsFile, { edge });
-    // Closes the Peek before it moves, so it never jumps across the screen while open.
-    dispatch({ type: 'edgeChanged' });
-    layout = placement(edge, screen.getPrimaryDisplay().workArea);
-    indicatorRect = null; // Stale until the page reports where the dots now are.
-    indicator.place(layout);
-    peek.place(layout);
+    moveOverlay(layout.edge, edge, {
+      save: (edge) => writeSettings(settingsFile, { edge }),
+      placeIndicator: (edge) => {
+        layout = placement(edge, screen.getPrimaryDisplay().workArea);
+        indicatorRect = null; // Stale until the page reports where the dots now are.
+        indicator.place(layout);
+      },
+      announce: () => dispatch({ type: 'edgeChanged' }),
+      placePeek: () => peek.place(layout),
+    });
   }
 
   // Messages sent before the page loads are dropped: once it has, tell it its edge, then draw, so
