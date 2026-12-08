@@ -98,6 +98,15 @@ async function hiddenDotsSide() {
 /** Whether the Indicator page asks for reduced motion (the slides then become fades). */
 const reducedMotion = () => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
 
+/**
+ * Where the #29 rule puts the Peek on the right edge of `workArea`: half its width (420-960, but
+ * never past the 24 px Indicator), full height less 16 px above and below.
+ */
+function largePeekOnRight(workArea: Electron.Rectangle): Electron.Rectangle {
+  const width = Math.min(960, Math.max(420, Math.round(workArea.width / 2)), workArea.width - 24);
+  return { x: workArea.x + workArea.width - 24 - width, y: workArea.y + 16, width, height: workArea.height - 32 };
+}
+
 /** Opens the Peek by hovering, recording every x it passes through on the way (the slide-in). */
 async function peekSlideOnOpen(edge: Edge) {
   await app.evaluate(({ BrowserWindow }, title) => {
@@ -109,11 +118,13 @@ async function peekSlideOnOpen(edge: Edge) {
 
   await hoverIndicatorUntilPeekOpens(edge);
   await new Promise((resolve) => setTimeout(resolve, 500));
-  return app.evaluate(({ BrowserWindow, systemPreferences }, title) => {
+  return app.evaluate(({ BrowserWindow, screen, systemPreferences }, title) => {
     const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
     return {
       xs: (globalThis as { peekXs?: number[] }).peekXs!,
       final: w.getBounds().x,
+      bounds: w.getBounds(),
+      workArea: screen.getPrimaryDisplay().workArea,
       reducedMotion: systemPreferences.getAnimationSettings().prefersReducedMotion,
     };
   }, PEEK);
@@ -193,7 +204,7 @@ describe('Indicator window', () => {
 });
 
 describe('Peek window', () => {
-  it('is created hidden, frameless and always-on-top, 360 x 480 just left of the right-edge Indicator', async () => {
+  it('is created hidden, frameless and always-on-top, large, just left of the right-edge Indicator', async () => {
     const win = await app.evaluate(({ BrowserWindow, screen }, title) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
       return {
@@ -201,6 +212,7 @@ describe('Peek window', () => {
         alwaysOnTop: w.isAlwaysOnTop(),
         bounds: w.getBounds(),
         contentBounds: w.getContentBounds(),
+        viewBounds: w.contentView.children[0].getBounds(),
         workArea: screen.getPrimaryDisplay().workArea,
       };
     }, PEEK);
@@ -208,7 +220,9 @@ describe('Peek window', () => {
     expect(win.visible).toBe(false);
     expect(win.alwaysOnTop).toBe(true);
     expect(win.contentBounds).toEqual(win.bounds);
-    expect(win.bounds).toMatchObject({ x: win.workArea.x + win.workArea.width - 24 - 360, width: 360, height: 480 });
+    expect(win.bounds).toEqual(largePeekOnRight(win.workArea));
+    // claude.ai fills the Peek inside the 8 px frame rim.
+    expect(win.viewBounds).toEqual({ x: 8, y: 8, width: win.bounds.width - 16, height: win.bounds.height - 16 });
   });
 
   it('shows claude.ai with no Node, in a persistent partition of its own', async () => {
@@ -315,6 +329,8 @@ describe('Peek window', () => {
       expect(slide.xs.every((x) => x >= slide.final)).toBe(true);
       expect(slide.xs.at(-1)).toBe(slide.final);
     }
+    // Open, it is still the large Peek, fully inside the work area (the slide never resizes it).
+    expect(slide.bounds).toEqual(largePeekOnRight(slide.workArea));
     await inClaudeView({ press: 'Escape' });
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
