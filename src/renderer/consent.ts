@@ -1,4 +1,5 @@
 import type { ConsentApi, HooksStatus } from '../shared/ipc';
+import { element } from './element';
 import { hookRows } from './hook-rows';
 import { drawStatus } from './status-line';
 
@@ -14,9 +15,6 @@ declare global {
 const buttons = [document.getElementById('decline'), document.getElementById('accept')] as HTMLButtonElement[];
 const status = document.getElementById('status')!;
 let drawn = false;
-
-/** Text-only elements: nothing from the main process is ever parsed as markup. */
-const element = (tag: string, className: string, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 
 function draw(next: HooksStatus) {
   const hooks = next.entries;

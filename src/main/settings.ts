@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
 import { claudePage } from './claude-policy';
-import { isObject } from './is-object';
+import { isObject } from '../shared/is-object';
 import type { Edge } from './placement';
 
 /** A fresh install's edge: a hard screen edge on most setups, where a second monitor sits to the left (#18). */

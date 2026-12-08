@@ -6,6 +6,7 @@
  * (code.claude.com/docs/en/hooks, "Hook input").
  */
 import type { OverlayEvent, Status } from '../overlay/overlay';
+import { folderName } from '../shared/folder-name';
 import { CODE_SESSION_ID, CODE_SESSIONS_PAGE, claudePage } from './claude-policy';
 
 /** What a hook can tell the overlay. */
@@ -92,10 +93,8 @@ function nameOf(hook: Record<string, unknown>): string {
   if (typeof hook.session_title === 'string' && hook.session_title.trim()) {
     return hook.session_title.trim().slice(0, NAME_MAX);
   }
-  if (typeof hook.cwd !== 'string') return FALLBACK_NAME;
-  const folder = hook.cwd.split(/[\\/]/).filter(Boolean).at(-1);
-  // A drive root like `C:\` has no folder name worth showing.
-  return folder && !folder.endsWith(':') ? folder.slice(0, NAME_MAX) : FALLBACK_NAME;
+  const folder = typeof hook.cwd === 'string' ? folderName(hook.cwd) : null;
+  return folder ? folder.slice(0, NAME_MAX) : FALLBACK_NAME;
 }
 
 /** The first non-blank line of `text`, trimmed and capped, or undefined if there is none. */
