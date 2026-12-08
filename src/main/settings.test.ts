@@ -116,6 +116,15 @@ describe('reading settings', () => {
     expect(readSettings(file).hotkey).toBe(DEFAULT_HOTKEY);
   });
 
+  it('keeps a saved hotkey of exactly 64 characters and refuses one of 65', () => {
+    const longest = `Alt+${'K'.repeat(60)}`;
+    writeFileSync(file, JSON.stringify({ hotkey: longest }));
+    expect(readSettings(file).hotkey).toBe(longest);
+
+    writeFileSync(file, JSON.stringify({ hotkey: `${longest}K` }));
+    expect(readSettings(file).hotkey).toBe(DEFAULT_HOTKEY);
+  });
+
   it('falls back to the defaults when the path is not a readable file', () => {
     expect(readSettings(dir)).toEqual(defaults);
   });
