@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <meta name="color-scheme" content="dark" />
+    <title>Terminal-Sessions: Code session Status</title>
+    <link rel="stylesheet" href="consent.css" />
+    <script defer src="consent.js"></script>
+  </head>
+  <body>
+    <main aria-labelledby="title" aria-describedby="lede">
+      <h1 id="title">Show the Status of your Code sessions?</h1>
+      <p id="lede" class="help">
+        Terminal-Sessions can add hooks to your Claude Code settings. Claude Code then tells this app, on this computer only,
+        when a Code session here is Working, Done or Needs approval, and the dots show it.
+      </p>
+
+      <h2 id="entries-label">Adds to <code id="file"></code></h2>
+      <!-- One row per hook entry, with the Status it gives; the exact JSON is below. -->
+      <ul id="entries" class="entries" aria-labelledby="entries-label"></ul>
+      <p class="handler">Each posts the event to <code id="handler"></code>, waiting at most <span id="timeout"></span>&nbsp;s.</p>
+      <details>
+        <summary>Exact JSON</summary>
+        <pre id="json" tabindex="0"></pre>
+      </details>
+
+      <ul class="help notes">
+        <li>Your other hooks and settings stay as they are, and a copy of the file is kept beside it.</li>
+        <li>Turning this off in Settings removes exactly these entries.</li>
+        <li>Without them the app still works; Code sessions on this computer just don’t color the dots.</li>
+      </ul>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button id="decline" class="button" type="button">Don’t add</button>
+        <button id="accept" class="button primary" type="button">Add hooks</button>
+      </div>
+    </main>
+  </body>
+</html>

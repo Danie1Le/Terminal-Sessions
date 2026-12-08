@@ -181,6 +181,28 @@ else app.whenReady().then(() => {
     hotkey.pause();
     return hotkeyStatus;
   });
+  // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added.
+  // While on, each start moves them to the current hook port.
+  const hookChoice = hookChoiceFor(settingsFile, settings);
+  const consentWindow = createLocalWindow({
+    page: 'consent.html',
+    preload: 'consent-preload.js',
+    title: 'Terminal-Sessions: Code session Status',
+    width: 520,
+    height: 720,
+  });
+  handleFrom(IPC.hooksStatus, consentWindow.isPage, isUndefined, hookChoice.status);
+  handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
+    const status = yes ? hookChoice.turn(true) : hookChoice.decline();
+    if (status.problem === null) consentWindow.close();
+    return status;
+  });
+  if (settings.claudeHooks === null) consentWindow.open(); // Closed unanswered: asked again next start.
+  else {
+    const { problem } = hookChoice.refresh();
+    if (problem) console.warn(problem);
+  }
+
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());
 

@@ -52,8 +52,12 @@ export function createLocalWindow(spec: LocalWindowSpec, onClosed: () => void = 
     void win.loadFile(path.join(__dirname, 'renderer', spec.page));
   }
 
+  function close() {
+    if (win && !win.isDestroyed()) win.close();
+  }
+
   /** Whether `contents` is this window's page, the only page allowed on its IPC channels. */
   const isPage = (contents: WebContents) => win !== null && !win.isDestroyed() && contents === win.webContents;
 
-  return { open, isPage };
+  return { open, close, isPage };
 }
