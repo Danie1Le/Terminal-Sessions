@@ -6,6 +6,7 @@
  * (code.claude.com/docs/en/hooks, "Hook input").
  */
 import type { OverlayEvent, Status } from '../overlay/overlay';
+import { CODE_SESSION_ID, CODE_SESSIONS_PAGE, claudePage } from './claude-policy';
 
 /** What a hook can tell the overlay. */
 export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnded' }>;
@@ -30,8 +31,11 @@ const NAME_MAX = 200;
 /** Name for a Code session with neither a title nor a folder to go by. */
 const FALLBACK_NAME = 'Code session';
 
-/** The event `payload` reports, or null if it reports none (unknown, irrelevant or malformed). */
-export function eventFromHook(payload: unknown): HookEvent | null {
+/**
+ * The event `payload` reports, or null if it reports none (unknown, irrelevant or malformed).
+ * `codeSessionPageId` is the Code session's Remote Control id from the hook's header (hook-server.ts), if it sent one.
+ */
+export function eventFromHook(payload: unknown, codeSessionPageId?: string): HookEvent | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const hook = payload as Record<string, unknown>;
   if (typeof hook.session_id !== 'string' || hook.session_id === '') return null;
@@ -44,6 +48,7 @@ export function eventFromHook(payload: unknown): HookEvent | null {
     status,
     firstLine,
     source: 'hook',
+    page: pageOf(codeSessionPageId),
   });
 
   switch (hook.hook_event_name) {
@@ -69,6 +74,17 @@ export function eventFromHook(payload: unknown): HookEvent | null {
     default:
       return null;
   }
+}
+
+/**
+ * Where the Peek opens for the Code session (#8): its own claude.ai page when it sent a well-formed
+ * Remote Control id (Claude Code's own URL is claude.ai/code/<that id>), else the Code session list,
+ * as the payload's `session_id` is Claude Code's local id, not the one in the page's URL. Every
+ * page goes through claudePage, the one allowlist.
+ */
+function pageOf(codeSessionPageId: string | undefined): string {
+  const own = codeSessionPageId && CODE_SESSION_ID.test(codeSessionPageId) ? claudePage(`${CODE_SESSIONS_PAGE}/${codeSessionPageId}`) : null;
+  return own ?? CODE_SESSIONS_PAGE;
 }
 
 /** The title the user gave the Code session, else the folder it runs in (Windows or POSIX path). */
