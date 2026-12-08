@@ -17,7 +17,7 @@
   --ts-text-secondary: rgb(245 245 247 / 0.64);
   /* The OS's own UI face: Segoe UI Variable on Windows 11, SF Pro on macOS. */
   --ts-font: system-ui, 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
-  /* Code and file paths (the hooks consent screen and Settings, #7). */
+  /* Code and file paths (the hooks consent screen, #7). */
   --ts-font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
   /* Status colors (GLOSSARY: Status). Orange and blue are hard to tell apart for some people,
