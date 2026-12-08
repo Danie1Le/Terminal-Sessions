@@ -31,7 +31,13 @@ export const CARD_MS = 5_000;
  * How long a Code session's Status lasts with no hook event for it. Closing its terminal fires no
  * SessionEnd, so without this a waiting Approval would stay blue until restart (#6 ruling).
  */
-export const SESSION_EXPIRY_MS = 30 * 60_000;
+export const CODE_SESSION_EXPIRY_MS = 30 * 60_000;
+
+/**
+ * How many Code sessions are tracked at once. A new one past this evicts the one heard from least
+ * recently, so a local program posting endless distinct ids can't grow the map without bound.
+ */
+export const MAX_CODE_SESSIONS = 64;
 
 /** Where a Chat or Code session stands right now (GLOSSARY: Status). */
 export type Status = 'idle' | 'working' | 'done' | 'needs-approval';
@@ -70,7 +76,7 @@ export type OverlayEvent =
   /** A Chat or Code session reported its Status (#6: from Claude Code hooks). */
   | ({ type: 'status' } & StatusEvent)
   /** A Code session ended (closed, cleared or switched away from): its Status no longer counts. */
-  | { type: 'sessionEnded'; id: string }
+  | { type: 'codeSessionEnded'; id: string }
   | { type: 'tick' };
 
 /** Statuses from least to most important: the Indicator shows the most important one (spec #1). */
@@ -120,7 +126,21 @@ export function createOverlay(clock: Clock): Overlay {
   let card: { shown: Card; until: number } | null = null;
 
   function rankStatuses() {
-    topStatus = PRIORITY[Math.max(0, ...[...statuses.values()].map((s) => PRIORITY.indexOf(s.status)))];
+    let top = 0; // A loop, not Math.max(...spread), which throws on a huge map.
+    for (const { status } of statuses.values()) top = Math.max(top, PRIORITY.indexOf(status));
+    topStatus = PRIORITY[top];
+  }
+
+  /** Drops the Code session heard from least recently once more than MAX_CODE_SESSIONS are tracked. */
+  function evictOldestCodeSession() {
+    let count = 0;
+    let oldest: string | null = null;
+    for (const [id, { expiresAt }] of statuses) {
+      if (expiresAt === null) continue; // Chats don't expire and aren't capped.
+      count++;
+      oldest ??= id;
+    }
+    if (count > MAX_CODE_SESSIONS && oldest !== null) statuses.delete(oldest);
   }
 
   /**
@@ -128,7 +148,9 @@ export function createOverlay(clock: Clock): Overlay {
    * Working never shows it on its own (spec #1): it only colors the dots when they are shown.
    */
   function onStatus({ id, name, status, firstLine, source }: StatusEvent, now: number) {
-    statuses.set(id, { status, expiresAt: source === 'hook' ? now + SESSION_EXPIRY_MS : null });
+    statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
+    statuses.set(id, { status, expiresAt: source === 'hook' ? now + CODE_SESSION_EXPIRY_MS : null });
+    if (source === 'hook') evictOldestCodeSession();
     rankStatuses();
     if (status === 'done' && !peekOpen) {
       // An open Peek is where the user reads replies already; a card would sit over it.
@@ -210,7 +232,7 @@ export function createOverlay(clock: Clock): Overlay {
         case 'status':
           onStatus(event, now);
           break;
-        case 'sessionEnded':
+        case 'codeSessionEnded':
           // A card already up for it stays its ~5 s: the reply it announces is still there to read.
           statuses.delete(event.id);
           rankStatuses();
@@ -237,8 +259,11 @@ export function createOverlay(clock: Clock): Overlay {
       // Both are false while closed: they are only set while open, and cleared on close.
       peekOpacity: pointerInPeek || peekFocused ? 'active' : 'idle',
     }),
-    nextWakeAt: () =>
-      earliest(hideAt, openAt, closeAt, card?.until ?? null, ...[...statuses.values()].map((s) => s.expiresAt)),
+    nextWakeAt: () => {
+      let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);
+      for (const { expiresAt } of statuses.values()) next = earliest(next, expiresAt);
+      return next;
+    },
   };
 }
 
