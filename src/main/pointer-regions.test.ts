@@ -1,14 +1,38 @@
 import { describe, expect, it } from 'vitest';
+import { placement, type Edge } from './placement';
 import { pointerEvents, pointerRegions, type PointerLayout } from './pointer-regions';
 
-const layout: PointerLayout = {
-  workArea: { x: 0, y: 0, width: 1920, height: 1040 },
-  indicator: { x: 0, y: 490, width: 24, height: 60 },
-  peek: { x: 24, y: 280, width: 360, height: 480 },
-};
+const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+
+/** The layout main.ts builds: hot zone and Peek from placement, the Indicator's hit area as its page reports it. */
+function layoutOn(edge: Edge, indicatorX: number): PointerLayout {
+  const { hotZone, peek } = placement(edge, workArea);
+  return { hotZone, peek, indicator: { x: indicatorX, y: 490, width: 24, height: 60 } };
+}
+
+const layout = layoutOn('left', 0);
 const nowhere = { inHotZone: false, onIndicator: false, inPeek: false };
 
-describe('pointer regions', () => {
+describe('pointer regions on the right edge', () => {
+  const right = layoutOn('right', 1896);
+
+  it('counts the thin strip at the right edge as the hot zone, top to bottom', () => {
+    expect(pointerRegions({ x: 1919, y: 0 }, right, false)).toEqual({ ...nowhere, inHotZone: true });
+    expect(pointerRegions({ x: 1916, y: 1039 }, right, false)).toEqual({ ...nowhere, inHotZone: true });
+    expect(pointerRegions({ x: 1915, y: 100 }, right, false)).toEqual(nowhere);
+  });
+
+  it('no longer counts the left edge once the Indicator has moved right', () => {
+    expect(pointerRegions({ x: 0, y: 100 }, right, false)).toEqual(nowhere);
+  });
+
+  it('knows the Indicator ends where the Peek begins, to its left', () => {
+    expect(pointerRegions({ x: 1896, y: 520 }, right, true)).toEqual({ ...nowhere, inHotZone: true, onIndicator: true });
+    expect(pointerRegions({ x: 1895, y: 520 }, right, true)).toEqual({ ...nowhere, inPeek: true });
+  });
+});
+
+describe('pointer regions on the left edge', () => {
   it('counts the thin strip at the left edge as the hot zone, top to bottom', () => {
     expect(pointerRegions({ x: 0, y: 0 }, layout, false)).toEqual({ ...nowhere, inHotZone: true });
     expect(pointerRegions({ x: 3, y: 1039 }, layout, false)).toEqual({ ...nowhere, inHotZone: true });

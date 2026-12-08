@@ -1,8 +1,9 @@
 @import './tokens.css';
 
 /*
- * The window is transparent and full-height at the screen's left edge; only the Indicator is drawn.
- * The hot zone (edge strip) is not drawn: the main process hit-tests the cursor (pointer-regions.ts).
+ * The window is transparent and full-height at the chosen screen edge (body[data-edge], #18); only
+ * the Indicator is drawn, against that edge. The hot zone (edge strip) is not drawn: the main process
+ * hit-tests the cursor (pointer-regions.ts).
  */
 html,
 body {
@@ -22,6 +23,11 @@ body {
   pointer-events: auto;
   transform: translateY(-50%);
   transition: opacity var(--ts-duration-base) var(--ts-ease);
+}
+
+[data-edge='right'] #indicator {
+  left: auto;
+  right: 0;
 }
 
 #indicator[data-state='hidden'] {
@@ -44,9 +50,13 @@ body {
   transition: transform var(--ts-duration-base) var(--ts-ease);
 }
 
-/* Slides in from the edge as it appears; reduced motion sets --ts-slide to 0 (fade only). */
+/* Slides in from its edge as it appears; reduced motion sets --ts-slide to 0 (fade only). */
 #indicator[data-state='hidden'] .dots {
   transform: translateX(calc(-1 * var(--ts-slide)));
+}
+
+[data-edge='right'] #indicator[data-state='hidden'] .dots {
+  transform: translateX(var(--ts-slide));
 }
 
 .dot {

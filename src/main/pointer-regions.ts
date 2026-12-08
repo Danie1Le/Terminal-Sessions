@@ -8,6 +8,7 @@
  * Pure, so it is tested apart from Electron.
  */
 import type { OverlayEvent } from '../overlay/overlay';
+import type { Rect } from './placement';
 
 /** A screen position in DIP, as `screen.getCursorScreenPoint()` reports it. */
 export interface Point {
@@ -15,19 +16,10 @@ export interface Point {
   y: number;
 }
 
-/** A screen rectangle in DIP; `x`/`y` is its top-left corner. */
-export interface Rect extends Point {
-  width: number;
-  height: number;
-}
-
-/** Width of the strip at the screen's left edge that brings the hidden Indicator back. */
-export const EDGE_STRIP_WIDTH = 4;
-
-/** Screen rectangles the pointer is tested against. */
+/** Screen rectangles the pointer is tested against; the hot zone and Peek come from `placement`. */
 export interface PointerLayout {
-  /** The primary display's work area: the edge strip runs down its left side. */
-  workArea: Rect;
+  /** The strip along the chosen edge that brings the hidden Indicator back. */
+  hotZone: Rect;
   /** The Indicator's hit area, or null until the Indicator page has reported it. */
   indicator: Rect | null;
   /** The Peek window's bounds (Peek events are ignored while it is closed). */
@@ -50,9 +42,8 @@ function contains(rect: Rect, p: Point): boolean {
 
 /** Which overlay regions the pointer is in. The Indicator only counts while it is visible. */
 export function pointerRegions(p: Point, layout: PointerLayout, indicatorVisible: boolean): PointerRegions {
-  const edgeStrip = { ...layout.workArea, width: EDGE_STRIP_WIDTH };
   const onIndicator = indicatorVisible && layout.indicator !== null && contains(layout.indicator, p);
-  return { inHotZone: contains(edgeStrip, p) || onIndicator, onIndicator, inPeek: contains(layout.peek, p) };
+  return { inHotZone: contains(layout.hotZone, p) || onIndicator, onIndicator, inPeek: contains(layout.peek, p) };
 }
 
 /** The Overlay events a pointer move can produce; none of them carries data beyond its type. */
