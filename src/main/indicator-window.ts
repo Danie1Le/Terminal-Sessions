@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../shared/ipc';
+import { SANDBOXED, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
 
 /**
@@ -28,9 +29,7 @@ export function createIndicatorWindow(initial: Placement) {
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
+      ...SANDBOXED,
     },
   });
 
@@ -46,9 +45,7 @@ export function createIndicatorWindow(initial: Placement) {
   // Above full-screen apps and the taskbar, not just normal windows.
   win.setAlwaysOnTop(true, 'screen-saver');
   setInteractive(false);
-  // The page is local and static: it never opens or navigates anywhere.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  lockDownLocalPage(win.webContents);
   win.once('ready-to-show', () => win.showInactive());
   void win.loadFile(path.join(__dirname, 'renderer', 'indicator.html'));
 

@@ -5,6 +5,7 @@ import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import { IPC } from '../shared/ipc';
 import { createClaudeView } from './claude-view';
 import { onBooleanFrom } from './ipc-input';
+import { SANDBOXED, lockDownLocalPage } from './lock-down';
 import type { Placement, Rect } from './placement';
 
 /** How much of the blurred frame shows around claude.ai (on the 4 px grid). */
@@ -56,12 +57,10 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     backgroundMaterial: 'acrylic',
     vibrancy: 'under-window',
     visualEffectState: 'active',
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: SANDBOXED,
   });
   win.setAlwaysOnTop(true, 'screen-saver');
-  // The frame page is local and static: it never opens or navigates anywhere.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  lockDownLocalPage(win.webContents);
   void win.loadFile(path.join(__dirname, 'renderer', 'peek.html'));
 
   const claude = createClaudeView();
