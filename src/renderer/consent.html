@@ -14,8 +14,8 @@
       <div class="content">
         <h1 id="title">Show the Status of your Code sessions?</h1>
         <p id="lede" class="help">
-          Terminal-Sessions can add hooks to your Claude Code settings. Claude Code then tells this app, on this computer only,
-          when a Code session here is Working, Done or Needs approval, and the dots show it.
+          Terminal-Sessions can add hooks to your Claude Code settings. Each hook briefly runs Terminal-Sessions itself, which tells
+          this app, on this computer only, when a Code session here is Working, Done or Needs approval, and the dots show it.
         </p>
 
         <h2 id="entries-label">Adds to <code id="file"></code></h2>
@@ -28,7 +28,16 @@
 
         <ul class="help notes">
           <li>Your other hooks and settings stay as they are, and a copy of the file is kept beside it.</li>
-          <li>While a Code session has Remote Control on, each hook also sends its Remote Control id, so the Peek opens that Code session’s page.</li>
+          <li>
+            Claude Code hands each hook the event’s full details: your prompt, each tool’s input and output, and the reply. Terminal-Sessions
+            keeps only the Code session’s id, the kind of event, the reply’s first line, its title or folder name and, while Remote
+            Control is on, its Remote Control id. It passes those to this app over a channel only your account can open, and drops the rest.
+          </li>
+          <li>
+            The entries stay in your Claude Code settings while Terminal-Sessions isn’t running (after Quit, or before it starts at login):
+            each hook then finds no app, passes nothing on, and ends at once. Turn them off in Settings before deleting the app, or Claude
+            Code reports them as failed.
+          </li>
           <li>Turning this off in Settings removes exactly these entries.</li>
           <li>Without them the app still works; Code sessions on this computer just don’t color the dots.</li>
           <li>Closing this window is the same as Don’t add. You can turn hooks on later in Settings.</li>

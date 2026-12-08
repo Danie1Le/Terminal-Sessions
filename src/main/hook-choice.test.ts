@@ -30,11 +30,18 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const choice = (saved: boolean | null, port = 47615, saves = true) => {
+/** The forwarder as the app runs it now, and after it moved (#65). */
+const FWD = { command: '/apps/terminal-sessions', args: ['--terminal-sessions-hook', '/data/hook-channel'] };
+const MOVED = { command: '/moved/terminal-sessions', args: ['--terminal-sessions-hook', '/data/hook-channel'] };
+/** An http hook as earlier versions added it (#6-#8). */
+const OLD_HTTP = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } });
+
+const choice = (saved: boolean | null, forwarder = FWD, saves = true) => {
   const save = vi.fn(() => saves);
-  return { save, hooks: createHookChoice({ file, port, saved, save }) };
+  return { save, hooks: createHookChoice({ file, forwarder, saved, save }) };
 };
-const ourUrls = () => JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(/http:\/\/127\.0\.0\.1:\d+\/hooks/g) ?? [];
+/** The command each of our handlers in the file runs. */
+const ourHandlers = () => JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(/"command":"[^"]*","args":\["--terminal-sessions-hook"/g) ?? [];
 
 describe('createHookChoice', () => {
   it('shows the file and the exact entries before anything is written', () => {
@@ -43,9 +50,7 @@ describe('createHookChoice', () => {
     const status = hooks.status();
 
     expect(status).toMatchObject({ on: false, file, problem: null });
-    expect(status.entries.Notification).toEqual([
-      { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5, headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }, allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'] }] },
-    ]);
+    expect(status.entries.Notification).toEqual([{ matcher: 'permission_prompt', hooks: [{ type: 'command', ...FWD, timeout: 5 }] }]);
     expect(existsSync(file)).toBe(false);
   });
 
@@ -54,7 +59,7 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourUrls()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(6);
     expect(save).toHaveBeenCalledWith({ claudeHooks: true });
   });
 
@@ -76,20 +81,20 @@ describe('createHookChoice', () => {
     expect(existsSync(file)).toBe(false);
   });
 
-  it('declining takes out ours already there (added by hand), then saves the choice', () => {
-    writeFileSync(file, JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] }] } }));
+  it("declining takes out ours already there (added by hand, or an earlier version's), then saves the choice", () => {
+    writeFileSync(file, OLD_HTTP);
     const { hooks, save } = choice(null);
 
     expect(hooks.decline()).toMatchObject({ on: false, problem: null });
 
-    expect(ourUrls()).toEqual([]);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
     expect(save).toHaveBeenCalledWith({ claudeHooks: false });
   });
 
   it('declining after a yes whose choice could not be saved takes the added entries out again', () => {
     writeFileSync(file, '{"model":"opus"}');
     const save = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
-    const hooks = createHookChoice({ file, port: 47615, saved: null, save });
+    const hooks = createHookChoice({ file, forwarder: FWD, saved: null, save });
     expect(hooks.turn(true).problem).toMatch(/Couldn't save this choice/);
 
     expect(hooks.decline()).toMatchObject({ on: false, problem: null });
@@ -134,60 +139,41 @@ describe('createHookChoice', () => {
     ['turning on', true],
     ['turning off', false],
   ])('says so when %s changes the file but the choice cannot be saved', (_case, next) => {
-    const { hooks } = choice(null, 47615, false);
+    const { hooks } = choice(null, FWD, false);
 
     expect(hooks.turn(next).problem).toMatch(/Couldn't save this choice/);
   });
 
   it('says so when a no cannot be saved', () => {
-    expect(choice(null, 47615, false).hooks.decline().problem).toMatch(/Couldn't save this choice/);
+    expect(choice(null, FWD, false).hooks.decline().problem).toMatch(/Couldn't save this choice/);
   });
 
-  it('on start, moves hooks that are on to the current port', () => {
-    choice(null, 47615).hooks.turn(true);
+  it('on start, points hooks that are on at the app where it now is', () => {
+    choice(null, FWD).hooks.turn(true);
 
-    expect(choice(true, 50000).hooks.refresh()).toMatchObject({ on: true, problem: null });
+    expect(choice(true, MOVED).hooks.refresh()).toMatchObject({ on: true, problem: null });
 
-    expect(new Set(ourUrls())).toEqual(new Set(['http://127.0.0.1:50000/hooks']));
+    expect(new Set(ourHandlers())).toEqual(new Set(['"command":"/moved/terminal-sessions","args":["--terminal-sessions-hook"']));
   });
 
-  it('on start, upgrades hooks that are on from the #7 shape to carry the Remote Control id (#8)', () => {
-    const old = { hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } };
-    writeFileSync(file, JSON.stringify(old));
+  it("on start, turns an earlier version's http hooks into the command hook, in place, once (#65)", () => {
+    writeFileSync(file, OLD_HTTP);
 
     expect(choice(true).hooks.refresh()).toMatchObject({ on: true, problem: null });
 
-    expect(JSON.parse(readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0]).toMatchObject({
-      headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' },
-      allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'],
-    });
-  });
-
-  it('on start, moves the port and upgrades the #7 shape together', () => {
-    writeFileSync(file, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } }));
-
-    expect(choice(true, 50000).hooks.refresh()).toMatchObject({ on: true, problem: null });
-
-    expect(JSON.parse(readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0]).toEqual({
-      type: 'http',
-      url: 'http://127.0.0.1:50000/hooks',
-      timeout: 5,
-      headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' },
-      allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'],
-    });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', ...FWD, timeout: 5 }] }] } });
     const settled = readFileSync(file, 'utf8');
-    choice(true, 50000).hooks.refresh();
+    choice(true).hooks.refresh();
     expect(readFileSync(file, 'utf8')).toBe(settled);
   });
 
-  it('on start, leaves #7-shape hooks alone while the choice is off or unasked', () => {
-    const old = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } });
-    writeFileSync(file, old);
+  it("on start, leaves an earlier version's hooks alone while the choice is off or unasked", () => {
+    writeFileSync(file, OLD_HTTP);
 
     choice(false).hooks.refresh();
     choice(null).hooks.refresh();
 
-    expect(readFileSync(file, 'utf8')).toBe(old);
+    expect(readFileSync(file, 'utf8')).toBe(OLD_HTTP);
   });
 
   it('on start, does not add back hooks the user took out by hand', () => {
@@ -210,12 +196,12 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourUrls()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(6);
     expect(save).toHaveBeenCalledWith({ claudeHooks: true });
   });
 
   it('shows on when our entries are in the file, whatever the saved choice', () => {
-    writeFileSync(file, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] }] } }));
+    writeFileSync(file, OLD_HTTP);
 
     expect(choice(null).hooks.status().on).toBe(true);
     expect(choice(false).hooks.status().on).toBe(true);
@@ -234,28 +220,28 @@ describe('createHookChoice', () => {
     expect(choice(false).hooks.status()).toMatchObject({ on: false, problem: expect.stringMatching(/^Couldn't read /) });
   });
 
-  it('drops a failed start-up move once the file, fixed by hand, holds ours at the current port, writing nothing', () => {
-    choice(null, 47615).hooks.turn(true);
-    const atOldPort = readFileSync(file, 'utf8');
-    writeFileSync(file, `// mine\n${atOldPort}`);
-    const { hooks } = choice(true, 50000);
+  it('drops a failed start-up update once the file, fixed by hand, runs the app where it now is, writing nothing', () => {
+    choice(null, FWD).hooks.turn(true);
+    const atOldPlace = readFileSync(file, 'utf8');
+    writeFileSync(file, `// mine\n${atOldPlace}`);
+    const { hooks } = choice(true, MOVED);
     expect(hooks.refresh().problem).toMatch(/not plain JSON/);
 
-    writeFileSync(file, atOldPort); // Comment gone, but still at the old port.
+    writeFileSync(file, atOldPlace); // Comment gone, but still the old place.
     expect(hooks.status().problem).toMatch(/not plain JSON/);
-    expect(readFileSync(file, 'utf8')).toBe(atOldPort);
+    expect(readFileSync(file, 'utf8')).toBe(atOldPlace);
 
-    const atNewPort = atOldPort.replaceAll(':47615/', ':50000/');
-    writeFileSync(file, atNewPort);
+    const atNewPlace = atOldPlace.replaceAll(FWD.command, MOVED.command);
+    writeFileSync(file, atNewPlace);
     expect(hooks.status()).toMatchObject({ on: true, problem: null });
-    expect(readFileSync(file, 'utf8')).toBe(atNewPort);
+    expect(readFileSync(file, 'utf8')).toBe(atNewPlace);
   });
 
   it('keeps showing why a start-up move failed, until a change goes through', () => {
-    choice(null, 47615).hooks.turn(true);
+    choice(null, FWD).hooks.turn(true);
     const withComment = `// mine\n${readFileSync(file, 'utf8')}`;
     writeFileSync(file, withComment);
-    const { hooks } = choice(true, 50000);
+    const { hooks } = choice(true, MOVED);
 
     expect(hooks.refresh().problem).toMatch(/not plain JSON/);
 
@@ -276,7 +262,7 @@ describe('createHookChoice', () => {
 
 describe('removeHooksAndForget (--remove-hooks)', () => {
   const appSettings = () => join(dir, 'app-settings.json');
-  const ours = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] }] } });
+  const ours = OLD_HTTP;
 
   it('removes the hooks and clears the saved choice, so a reinstall asks again (exit 0)', () => {
     writeFileSync(file, ours);

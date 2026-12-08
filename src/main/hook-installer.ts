@@ -3,35 +3,31 @@
  * settings and how it takes it out again, as pure functions from the file's text to its new text.
  * Writing the file is hook-settings-file.ts. Nothing here ever turns a file it can't parse into a
  * new one: that would drop whatever it couldn't read, so it reports `unreadable` instead.
+ *
+ * Each entry is a command hook that runs the forwarder (#65, ADR 0003). Earlier versions added http
+ * hooks to a fixed loopback port; those are turned into the command hook in place.
  */
 import { join } from 'node:path';
 import { claudeConfigDir } from '../providers/claude-code';
 import type { HookEntries } from '../shared/ipc';
-import { APPROVAL_NOTIFICATION, HTTP_HOOK_EVENTS } from './hook-adapter';
-import { BRIDGE_SESSION_HEADER, BRIDGE_SESSION_HEADER_LOWER, HOOK_PATH } from './hook-server';
+import { APPROVAL_NOTIFICATION, INSTALLED_HOOK_EVENTS, type InstalledHookEvent } from './hook-adapter';
+import { HOOK_FLAG, type ForwarderCommand } from './hook-forwarder';
 import { isObject } from '../shared/is-object';
 
 /** Notification fires for more than Approvals; only the Approval ones are sent (#6). */
-const MATCHERS: Partial<Record<(typeof HTTP_HOOK_EVENTS)[number], string>> = { Notification: APPROVAL_NOTIFICATION };
+const MATCHERS: Partial<Record<InstalledHookEvent, string>> = { Notification: APPROVAL_NOTIFICATION };
+
+/** How long Claude Code lets the forwarder run; it is done in well under a second. */
+const TIMEOUT_S = 5;
 
 /**
- * How a hook of ours is told apart from the user's: an http hook to our endpoint on any port, so a
- * port change or the README's hand-made setup is updated in place rather than added again.
+ * An http hook of an earlier version (#6-#8) went to the endpoint's path on a loopback port: the
+ * default one (#7 and the README's hand-made setup), or any port with the Remote Control header #8
+ * added. Another program's http hook on another port, even at /hooks, is not ours to replace.
  */
-const OUR_URL = new RegExp(String.raw`^http://127\.0\.0\.1:\d+` + `${HOOK_PATH}$`);
-
-/**
- * The Claude Code environment variable that holds a Code session's Remote Control id while
- * Remote Control is connected (code.claude.com/docs/en/env-vars, v2.1.199+): what our header sends.
- */
-const BRIDGE_SESSION_ENV = 'CLAUDE_CODE_BRIDGE_SESSION_ID';
-
-/**
- * What each hook of ours sends besides the payload (#8): the Code session's Remote Control id, so the
- * Peek can open its own page. Claude Code fills the header from its environment, which holds the id
- * only while Remote Control is on (empty otherwise); it interpolates only variables listed here.
- */
-const BRIDGE = { headers: { [BRIDGE_SESSION_HEADER]: `$${BRIDGE_SESSION_ENV}` }, allowedEnvVars: [BRIDGE_SESSION_ENV] };
+const OLD_URL = /^http:\/\/127\.0\.0\.1:(\d+)\/hooks$/;
+const OLD_PORT = '47615';
+const OLD_HEADER = 'x-claude-bridge-session';
 
 type Json = Record<string, unknown>;
 type Group = Json & { hooks?: unknown };
@@ -43,12 +39,12 @@ export type SettingsChange =
   /** The file isn't plain JSON settings (comments, a typo, an odd shape): left exactly as it is. */
   | { kind: 'unreadable'; reason: string };
 
-/** The hook entries for `port`, by event: exactly what install adds, and what the consent screen shows. */
-export function hookEntries(port: number): HookEntries {
+/** The hook entries that run `forwarder`, by event: exactly what install adds, and what the consent screen shows. */
+export function hookEntries(forwarder: ForwarderCommand): HookEntries {
   return Object.fromEntries(
-    HTTP_HOOK_EVENTS.map((event) => {
+    INSTALLED_HOOK_EVENTS.map((event) => {
       const matcher = MATCHERS[event];
-      const handler = { type: 'http' as const, url: urlFor(port), timeout: 5, ...BRIDGE };
+      const handler = { type: 'command' as const, ...forwarder, timeout: TIMEOUT_S };
       return [event, [{ ...(matcher && { matcher }), hooks: [handler] }]];
     }),
   );
@@ -62,28 +58,35 @@ export function claudeSettingsFile(env: NodeJS.ProcessEnv, home: string): string
   return join(claudeConfigDir(env, home), 'settings.json');
 }
 
-const urlFor = (port: number) => `http://127.0.0.1:${port}${HOOK_PATH}`;
-const isOurs = (handler: unknown): handler is Json => isObject(handler) && handler.type === 'http' && typeof handler.url === 'string' && OUR_URL.test(handler.url);
+/** A command hook that runs our forwarder, wherever the app was when it was added. */
+const isCurrent = (handler: Json) => handler.type === 'command' && Array.isArray(handler.args) && handler.args.includes(HOOK_FLAG);
+/** An http hook an earlier version added (OLD_URL). */
+function isOld(handler: Json): boolean {
+  const port = handler.type === 'http' && typeof handler.url === 'string' ? OLD_URL.exec(handler.url)?.[1] : undefined;
+  if (!port) return false;
+  return port === OLD_PORT || (isObject(handler.headers) && Object.keys(handler.headers).some((name) => name.toLowerCase() === OLD_HEADER));
+}
+const isOurs = (handler: unknown): handler is Json => isObject(handler) && (isCurrent(handler) || isOld(handler));
 const holdsOurs = (group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurs);
 
 /**
- * Adds our hooks for `port` to the settings `text` (null: no file), keeping everything else.
+ * Adds our hooks for `forwarder` to the settings `text` (null: no file), keeping everything else.
  * Idempotent. An event that already holds one of ours keeps it where it is, as the user may have
- * tuned it (timeout, headers, matcher, a group shared with their own hooks); it is only brought up
- * to date (updatedTo).
+ * tuned it (timeout, matcher, a group shared with their own hooks); it is only brought up to date
+ * (updatedTo).
  */
-export function addHooks(text: string | null, port: number): SettingsChange {
+export function addHooks(text: string | null, forwarder: ForwarderCommand): SettingsChange {
   return change(text, (settings, hooks) => {
-    for (const [event, [wanted]] of Object.entries(hookEntries(port))) {
+    for (const [event, [wanted]] of Object.entries(hookEntries(forwarder))) {
       const groups = hooks[event] ?? [];
       if (!Array.isArray(groups)) return `hooks.${event} is not a list`;
-      hooks[event] = groups.some(holdsOurs) ? updatedTo(groups, port) : [...groups, wanted];
+      hooks[event] = groups.some(holdsOurs) ? updatedTo(groups, forwarder) : [...groups, wanted];
     }
     settings.hooks = hooks;
   });
 }
 
-/** Takes our hooks, at any port, out of the settings `text`, and nothing else. */
+/** Takes our hooks, of this version or an earlier one, out of the settings `text`, and nothing else. */
 export function removeHooks(text: string | null): SettingsChange {
   if (text === null) return { kind: 'unchanged' };
   return change(text, (settings, hooks) => {
@@ -103,18 +106,18 @@ export function removeHooks(text: string | null): SettingsChange {
 }
 
 /**
- * Brings our hooks, where the settings `text` has them, up to date at start (updatedTo): moved to
- * `port` (#7: a changed `hookPort`) and carrying the Remote Control id (#8, entries #7 installed),
- * in place. Entries the user took out by hand stay out (only the consent screen and Settings add
- * them), and the ones left keep the user's tweaks.
+ * Brings our hooks, where the settings `text` has them, up to date at start (updatedTo), in place:
+ * running `forwarder` (the app may have moved), and an earlier version's http hooks turned into it
+ * (#65). Entries the user took out by hand stay out (#7: only the consent screen and
+ * Settings add them), and the ones left keep the user's tweaks.
  */
-export function updateHooks(text: string | null, port: number): SettingsChange {
+export function updateHooks(text: string | null, forwarder: ForwarderCommand): SettingsChange {
   if (text === null) return { kind: 'unchanged' };
   return change(text, (settings, hooks) => {
     let ours = false;
     for (const [event, groups] of Object.entries(hooks)) {
       if (!Array.isArray(groups) || !groups.some(holdsOurs)) continue;
-      hooks[event] = updatedTo(groups, port);
+      hooks[event] = updatedTo(groups, forwarder);
       ours = true;
     }
     if (ours) settings.hooks = hooks;
@@ -122,41 +125,16 @@ export function updateHooks(text: string | null, port: number): SettingsChange {
 }
 
 /**
- * `groups` with each handler of ours brought up to date: pointed at `port`, with our header and its
- * env var added beside any the user set. Nothing else changes, so a current one stays as it is
- * (its headers too, whatever their order or spelling: see sendsOurs).
+ * `groups` with each handler of ours running `forwarder`. A command hook of ours keeps everything
+ * else the user set on it, so a current one stays as it is. An earlier version's http hook becomes
+ * the command hook, keeping its timeout; its url, headers and env vars meant nothing to a command.
  */
-function updatedTo(groups: Group[], port: number): Group[] {
-  const upgrade = (handler: Json) => {
-    const allowed = Array.isArray(handler.allowedEnvVars) ? handler.allowedEnvVars : [];
-    return {
-      ...handler,
-      url: urlFor(port),
-      headers: sendsOurs(handler.headers) ? handler.headers : { ...otherHeaders(handler.headers), ...BRIDGE.headers },
-      allowedEnvVars: allowed.includes(BRIDGE_SESSION_ENV) ? allowed : [...allowed, BRIDGE_SESSION_ENV],
-    };
+function updatedTo(groups: Group[], forwarder: ForwarderCommand): Group[] {
+  const upgrade = (handler: Json): Json => {
+    if (isCurrent(handler)) return { ...handler, ...forwarder };
+    return { type: 'command', ...forwarder, timeout: typeof handler.timeout === 'number' ? handler.timeout : TIMEOUT_S };
   };
   return groups.map((group) => (holdsOurs(group) ? { ...group, hooks: (group.hooks as unknown[]).map((h) => (isOurs(h) ? upgrade(h) : h)) } : group));
-}
-
-/**
- * Whether `headers` already send our header as they should: exactly one header of that name (any
- * letter case) whose value is the env var, as `$VAR` or `${VAR}`. Such a handler is current, so it
- * is left as the user wrote it instead of being rebuilt with ours last.
- */
-function sendsOurs(headers: unknown): boolean {
-  if (!isObject(headers)) return false;
-  const named = Object.entries(headers).filter(([name]) => name.toLowerCase() === BRIDGE_SESSION_HEADER_LOWER);
-  return named.length === 1 && [`$${BRIDGE_SESSION_ENV}`, `\${${BRIDGE_SESSION_ENV}}`].includes(String(named[0][1]));
-}
-
-/**
- * The user's own headers on a handler of ours: all but ours, in any letter case (HTTP header names
- * are case-blind, and two would reach the endpoint joined into one bad value).
- */
-function otherHeaders(headers: unknown): Json {
-  if (!isObject(headers)) return {};
-  return Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== BRIDGE_SESSION_HEADER_LOWER));
 }
 
 /** `groups` with our handlers taken out, and any group left with none dropped. Others are kept as they are. */

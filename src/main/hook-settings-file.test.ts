@@ -14,7 +14,10 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const install = () => changeSettingsFile(file, (text) => addHooks(text, 47615));
+/** The forwarder the entries run (#65), and the app after it moved. */
+const FWD = { command: '/apps/terminal-sessions', args: ['--terminal-sessions-hook', '/data/hook-channel'] };
+const MOVED = { ...FWD, command: '/moved/terminal-sessions' };
+const install = () => changeSettingsFile(file, (text) => addHooks(text, FWD));
 const uninstall = () => changeSettingsFile(file, removeHooks);
 
 describe('changeSettingsFile', () => {
@@ -41,7 +44,7 @@ describe('changeSettingsFile', () => {
 
     install();
     uninstall();
-    changeSettingsFile(file, (text) => addHooks(text, 50000));
+    changeSettingsFile(file, (text) => addHooks(text, MOVED));
 
     expect(readFileSync(file + BACKUP_SUFFIX, 'utf8')).toBe('{"model":"opus"}');
   });
@@ -55,7 +58,7 @@ describe('changeSettingsFile', () => {
     const installed = readFileSync(file, 'utf8');
     expect(JSON.parse(installed).hooks.Stop).toEqual([
       { hooks: [{ type: 'command', command: 'say done' }] },
-      { hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5, headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }, allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'] }] },
+      { hooks: [{ type: 'command', ...FWD, timeout: 5 }] },
     ]);
 
     expect(install()).toEqual({ ok: true });

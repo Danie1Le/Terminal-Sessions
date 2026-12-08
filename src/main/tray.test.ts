@@ -146,7 +146,7 @@ describe('Tray note', () => {
     vi.stubGlobal('process', { ...process, platform });
     const handle = createTray({ edge: 'right', launchAtLogin: true }, noChoices());
     const tray = electron.trays.at(-1) as FakeTray;
-    handle.setNote('hooks', 'Code session Status off: port 47615 in use');
+    handle.setNote('hooks', 'Code session Status off: its hook channel couldn’t open');
     return { handle, tray };
   }
 
@@ -154,7 +154,7 @@ describe('Tray note', () => {
     const { tray } = trayWithNote();
     const [note, separator, ...rest] = tray.contextMenu.items;
 
-    expect(note).toMatchObject({ label: 'Code session Status off: port 47615 in use', enabled: false });
+    expect(note).toMatchObject({ label: 'Code session Status off: its hook channel couldn’t open', enabled: false });
     expect(separator.type).toBe('separator');
     expect(rest.map((i) => i.label ?? i.type)).toEqual([
       'Position',
@@ -168,7 +168,7 @@ describe('Tray note', () => {
   it('puts the note in the tooltip, seen on hover without opening the menu', () => {
     const { tray } = trayWithNote();
 
-    expect(tray.toolTip).toBe('Terminal-Sessions: Code session Status off: port 47615 in use');
+    expect(tray.toolTip).toBe('Terminal-Sessions: Code session Status off: its hook channel couldn’t open');
   });
 
   it('shows a note per problem, and drops one once it is fixed (#5)', () => {
@@ -176,11 +176,11 @@ describe('Tray note', () => {
 
     handle.setNote('hotkey', 'Hotkey off: Ctrl+Shift+Space is in use by another app');
     expect(tray.contextMenu.items.filter((i) => i.enabled === false).map((i) => i.label)).toEqual([
-      'Code session Status off: port 47615 in use',
+      'Code session Status off: its hook channel couldn’t open',
       'Hotkey off: Ctrl+Shift+Space is in use by another app',
     ]);
     expect(tray.toolTip).toBe(
-      'Terminal-Sessions: Code session Status off: port 47615 in use; Hotkey off: Ctrl+Shift+Space is in use by another app',
+      'Terminal-Sessions: Code session Status off: its hook channel couldn’t open; Hotkey off: Ctrl+Shift+Space is in use by another app',
     );
 
     handle.setNote('hooks', null);

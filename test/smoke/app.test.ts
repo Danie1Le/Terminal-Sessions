@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { createServer, type AddressInfo } from 'node:net';
+import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -460,22 +460,10 @@ describe('Session list (#56)', () => {
   });
 });
 
-/** A port nothing listens on right now, so the relaunched app's hook endpoint can't clash with a running copy. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
-
-let hookPort: number;
-
 describe('Position across restarts', () => {
   it('starts on the left edge when left was saved, with the Peek just right of the Indicator', async () => {
     await app.close();
-    hookPort = await freePort();
-    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ ...answered, edge: 'left', hookPort }));
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ ...answered, edge: 'left' }));
     await launch();
 
     const placed = await app.evaluate(({ BrowserWindow, screen }, titles) => {
@@ -506,43 +494,85 @@ describe('Position across restarts', () => {
   });
 });
 
-/** POSTs a hook payload the way Claude Code's http hook does, to the port saved in settings, with any extra headers. */
-const postHook = (payload: object, headers: Record<string, string> = {}) =>
-  fetch(`http://127.0.0.1:${hookPort}/hooks`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({ cwd: 'C:\\code\\overlay', transcript_path: 'x.jsonl', ...payload }),
+/**
+ * The environment Claude Code gives a hook: the user's own. The forwarder reads no Claude Code
+ * settings, so the temp config folder doesn't matter to it; and Electron started with stdio piped
+ * and the test's temp USERPROFILE crashed at start (0x80000003) in this test process only, never
+ * from a shell, a console-less parent or another vitest file (scratch t65 probes).
+ */
+const hookEnv = { ...process.env };
+
+/**
+ * Runs the forwarder the way Claude Code runs our command hook (#65): the built app with the flag and
+ * the channel folder of the app under test, the payload on stdin. Resolves with its exit code, stdout
+ * and how long it took.
+ */
+function runHook(payload: object, channelData = userData, extraEnv: Record<string, string> = {}) {
+  const started = performance.now();
+  const forwarder = spawn(electronBinary, [join(import.meta.dirname, '..', '..', 'dist', 'main.js'), '--terminal-sessions-hook', join(channelData, 'hook-channel')], {
+    env: { ...hookEnv, ...extraEnv },
   });
+  let stdout = '';
+  forwarder.stdout.on('data', (chunk) => (stdout += chunk));
+  forwarder.stdin.end(JSON.stringify({ cwd: 'C:\\code\\overlay', transcript_path: 'x.jsonl', prompt: 'private', ...payload }));
+  return new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) =>
+    forwarder.on('close', (code) => resolve({ code, stdout, ms: performance.now() - started })),
+  );
+}
 const indicator = () => page.locator('#indicator');
 const card = () => page.locator('#card');
 
-describe('Status from Claude Code hooks (#6)', () => {
+describe('Status from Claude Code hooks (#6, #65)', () => {
   it('shows the Done card beside the Indicator with the Code session name and first line', async () => {
     // The test before leaves the cursor on the dots, which holds the Indicator up.
     await moveCursorAway();
     await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
-    const res = await postHook({ session_id: 's1', hook_event_name: 'Stop', last_assistant_message: 'All 42 tests pass.\nMore.' });
+    const run = await runHook({ session_id: 's1', hook_event_name: 'Stop', last_assistant_message: 'All 42 tests pass.\nMore.' });
 
-    expect(res.status).toBe(204);
+    // Exit 0 and an empty JSON object: no decision and no context for Claude Code.
+    expect(run).toMatchObject({ code: 0 });
+    expect(run.stdout.trim()).toBe('{}');
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
     expect(await indicator().getAttribute('data-status')).toBe('done');
     expect(await card().locator('.card-name').textContent()).toBe('overlay');
     expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass.');
-    // Left edge: the card sits right of the dots, inside the click-through window.
-    const [dots, box] = [await page.locator('#indicator .dots').boundingBox(), await card().boundingBox()];
-    expect(box!.x).toBeGreaterThan(dots!.x + dots!.width);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
+    // The card sits beside the dots on the screen's side (right of them on the left edge, left of
+    // them on the right edge), inside the click-through window, whichever edge earlier tests left.
+    const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
+    const width = await page.evaluate(() => window.innerWidth);
+    if (dots.x < width / 2) expect(box.x).toBeGreaterThan(dots.x + dots.width);
+    else expect(box.x + box.width).toBeLessThan(dots.x);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
   });
 
   it('hides the card after about 5 s, and turns the dots blue when another Code session Needs approval', async () => {
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
-    await postHook({ session_id: 's2', hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+    await runHook({ session_id: 's2', hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' });
 
     await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
+  });
+
+  it('when the app is not running, the forwarder passes nothing on and exits 0 at once', async () => {
+    const never = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+    try {
+      const noKey = await runHook({ session_id: 's3', hook_event_name: 'Stop' }, never);
+      mkdirSync(join(never, 'hook-channel'));
+      writeFileSync(join(never, 'hook-channel', 'key'), 'ab'.repeat(32)); // A key from a start long gone.
+      const nothingListening = await runHook({ session_id: 's3', hook_event_name: 'Stop' }, never);
+
+      for (const run of [noKey, nothingListening]) {
+        expect(run.code).toBe(0);
+        expect(run.stdout.trim()).toBe('{}');
+        expect(run.ms).toBeLessThan(3_000); // Electron's own start included; the forwarder gives up within 500 ms.
+      }
+    } finally {
+      rmSync(never, { recursive: true, force: true });
+    }
   });
 });
 
@@ -796,7 +826,8 @@ describe('Claude Code hooks consent (#7)', () => {
     );
   const consentOpen = () => fresh.windows().some((p) => p.url().endsWith('consent.html'));
   const savedChoice = () => JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')).claudeHooks;
-  const ourUrls = () => readFileSync(claudeFile, 'utf8').match(/http:\/\/127\.0\.0\.1:\d+\/hooks/g) ?? [];
+  /** Our handlers in the Claude Code settings: each runs the forwarder (#65). */
+  const ourHandlers = () => readFileSync(claudeFile, 'utf8').match(/"--terminal-sessions-hook"/g) ?? [];
   /** Clicks a consent button that closes the window: in page, as Playwright's click fails if the page closes under it. */
   const answer = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
 
@@ -813,20 +844,25 @@ describe('Claude Code hooks consent (#7)', () => {
     await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
     expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
+    // This executable as the forwarder, in exec form; from a checkout, Electron runs the built main.js.
     expect(entries.hooks.Notification).toEqual([
       {
         matcher: 'permission_prompt',
         hooks: [
           {
-            type: 'http',
-            url: 'http://127.0.0.1:47615/hooks',
+            type: 'command',
+            command: electronBinary,
+            args: [join(import.meta.dirname, '..', '..', 'dist', 'main.js'), '--terminal-sessions-hook', join(freshData, 'hook-channel')],
             timeout: 5,
-            headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' },
-            allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'],
           },
         ],
       },
     ]);
+    // What the hooks pass on, and that they stay while the app isn't running (#65).
+    const notes = await consent.locator('.notes').textContent();
+    expect(notes).toMatch(/your prompt, each tool’s input and output, and the reply/);
+    expect(notes).toMatch(/keeps only the Code session’s id/);
+    expect(notes).toMatch(/stay in your Claude Code settings while Terminal-Sessions isn’t running/);
     expect(existsSync(claudeFile)).toBe(false);
 
     await answer(consent, '#decline');
@@ -849,7 +885,7 @@ describe('Claude Code hooks consent (#7)', () => {
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
     expect(await toggle.getAttribute('aria-checked')).toBe('true');
-    expect(ourUrls()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(6);
     expect(JSON.parse(readFileSync(claudeFile, 'utf8')).hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say done' }] });
     expect(savedChoice()).toBe(true);
 
@@ -890,7 +926,7 @@ describe('Claude Code hooks consent (#7)', () => {
     await answer(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
-    expect(ourUrls()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(6);
     expect(savedChoice()).toBe(true);
     await fresh.close();
 
@@ -969,7 +1005,31 @@ describe('Claude Code hooks consent (#7)', () => {
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
-    expect(ourUrls()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(6);
     expect(savedChoice()).toBe(true); // A real answer, given after the removal.
+  });
+
+  it("with hooks on, a start turns an earlier version's http entries into the forwarder in place, and that entry colors the dots", async () => {
+    await fresh.close();
+    const http = { type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5, headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }, allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'] };
+    const parsed = JSON.parse(before);
+    // Only Stop and Notification are left: the user took the other four out by hand.
+    writeFileSync(claudeFile, JSON.stringify({ ...parsed, hooks: { Stop: [...parsed.hooks.Stop, { hooks: [http] }], Notification: [{ matcher: 'permission_prompt', hooks: [http] }] } }, null, 2));
+
+    fresh = await launchFresh();
+
+    await expect.poll(ourHandlers).toHaveLength(2);
+    const hooks = JSON.parse(readFileSync(claudeFile, 'utf8')).hooks;
+    expect(Object.keys(hooks)).toEqual(['Stop', 'Notification']);
+    expect(hooks.Stop[0]).toEqual(parsed.hooks.Stop[0]);
+    expect(readFileSync(claudeFile, 'utf8')).not.toContain('127.0.0.1');
+
+    // Run exactly what Claude Code would run for an Approval.
+    const { command, args } = hooks.Notification[0].hooks[0];
+    const forwarder = spawn(command, args, { env: hookEnv });
+    forwarder.stdin.end(JSON.stringify({ session_id: 'up1', hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: '/code/upgraded' }));
+    expect(await new Promise((resolve) => forwarder.on('close', resolve))).toBe(0);
+    const dots = (await windowOf('indicator.html')).locator('#indicator');
+    await expect.poll(() => dots.getAttribute('data-status'), { timeout: 3_000 }).toBe('needs-approval');
   });
 });
