@@ -2,7 +2,20 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHookChoice } from './hook-choice';
+import { createHookChoice, removeHooksAndForget } from './hook-choice';
+
+/** Set to a path to make the next rename onto it fail, as Windows does (EPERM) while something holds it open. */
+const rename = vi.hoisted(() => ({ blocked: '' }));
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    renameSync: (from: string, to: string) => {
+      if (to === rename.blocked) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+      fs.renameSync(from, to);
+    },
+  };
+});
 
 // A temp Claude Code settings file stands in for the user's real one.
 let dir: string;
@@ -11,10 +24,14 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-choice-'));
   file = join(dir, 'settings.json');
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  rename.blocked = '';
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
 
-const choice = (saved: boolean | null, port = 47615) => {
-  const save = vi.fn();
+const choice = (saved: boolean | null, port = 47615, saves = true) => {
+  const save = vi.fn(() => saves);
   return { save, hooks: createHookChoice({ file, port, saved, save }) };
 };
 const ourUrls = () => JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(/http:\/\/127\.0\.0\.1:\d+\/hooks/g) ?? [];
@@ -73,6 +90,19 @@ describe('createHookChoice', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['turning on', true],
+    ['turning off', false],
+  ])('says so when %s changes the file but the choice cannot be saved', (_case, next) => {
+    const { hooks } = choice(null, 47615, false);
+
+    expect(hooks.turn(next).problem).toMatch(/Couldn't save this choice/);
+  });
+
+  it('says so when a no cannot be saved', () => {
+    expect(choice(null, 47615, false).hooks.decline().problem).toMatch(/Couldn't save this choice/);
+  });
+
   it('on start, moves hooks that are on to the current port', () => {
     choice(null, 47615).hooks.turn(true);
 
@@ -94,5 +124,61 @@ describe('createHookChoice', () => {
     choice(null).hooks.refresh();
 
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+describe('removeHooksAndForget (--remove-hooks)', () => {
+  const appSettings = () => join(dir, 'app-settings.json');
+  const ours = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks' }] }] } });
+
+  it('removes the hooks and clears the saved choice, so a reinstall asks again (exit 0)', () => {
+    writeFileSync(file, ours);
+    writeFileSync(appSettings(), '{"claudeHooks": true, "edge": "left"}');
+
+    expect(removeHooksAndForget(file, appSettings())).toEqual({ code: 0, message: null });
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+    expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({ edge: 'left' });
+  });
+
+  it('clears a saved no as well', () => {
+    writeFileSync(appSettings(), '{"claudeHooks": false}');
+
+    expect(removeHooksAndForget(file, appSettings())).toEqual({ code: 0, message: null });
+
+    expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({});
+  });
+
+  it('creates neither file when they are missing (exit 0)', () => {
+    expect(removeHooksAndForget(file, appSettings())).toEqual({ code: 0, message: null });
+
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(appSettings())).toBe(false);
+  });
+
+  it('leaves a file it cannot parse and the saved choice alone, and says why (exit 1)', () => {
+    const commented = '{ // mine\n}';
+    writeFileSync(file, commented);
+    writeFileSync(appSettings(), '{"claudeHooks": true}');
+
+    const result = removeHooksAndForget(file, appSettings());
+
+    expect(result.code).toBe(1);
+    expect(result.message).toMatch(/not plain JSON/);
+    expect(readFileSync(file, 'utf8')).toBe(commented);
+    expect(readFileSync(appSettings(), 'utf8')).toBe('{"claudeHooks": true}');
+  });
+
+  it('says so when the hooks are out but the saved choice cannot be cleared (exit 1)', () => {
+    writeFileSync(file, ours);
+    writeFileSync(appSettings(), '{"claudeHooks": true}');
+    rename.blocked = appSettings();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = removeHooksAndForget(file, appSettings());
+
+    expect(result.code).toBe(1);
+    expect(result.message).toMatch(/couldn't clear the saved choice/);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
   });
 });

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -82,6 +82,33 @@ describe('changeSettingsFile', () => {
     expect(result).toMatchObject({ problem: expect.stringContaining('not plain JSON') });
     expect(readFileSync(file, 'utf8')).toBe(commented);
     expect(readdirSync(join(dir, '.claude'))).toEqual(['settings.json']);
+  });
+
+  it('refuses a read-only file before any backup, writing nothing', () => {
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(file, '{"model":"opus"}');
+    chmodSync(file, 0o444); // The read-only attribute on Windows.
+
+    try {
+      expect(install()).toEqual({ ok: false, problem: `Didn't change ${file}: it is read-only. Nothing was written.` });
+
+      expect(readFileSync(file, 'utf8')).toBe('{"model":"opus"}');
+      expect(readdirSync(join(dir, '.claude'))).toEqual(['settings.json']);
+    } finally {
+      chmodSync(file, 0o644); // So the temp folder can be removed.
+    }
+  });
+
+  it('leaves a read-only file alone without complaint when nothing would change', () => {
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(file, '{"model":"opus"}');
+    chmodSync(file, 0o444);
+
+    try {
+      expect(uninstall()).toEqual({ ok: true });
+    } finally {
+      chmodSync(file, 0o644);
+    }
   });
 
   it('reports a file it cannot read', () => {
