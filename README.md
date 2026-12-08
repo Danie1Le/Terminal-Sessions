@@ -8,7 +8,7 @@ Current state: the app starts with a tray / menu-bar icon (click it for Position
 
 Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/docs/en/hooks) on `http://127.0.0.1:47615/hooks`. On first run a window lists exactly the entries it would add to your global Claude Code settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` if you set it) and asks:
 
-- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port.
+- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port (entries you deleted by hand stay deleted). Any `http` hook to `http://127.0.0.1:<port>/hooks` counts as Terminal-Sessions' own, so entries added by hand from below are taken over rather than doubled.
 - **Don't add** writes nothing, and the app works as before; Code sessions on this computer just don't color the dots. Closing the window without answering asks again next start.
 - Settings… in the tray has a **Code session Status** switch: off removes exactly these entries (at any port) and nothing else; on adds them.
 - If the file isn't plain JSON (comments, trailing commas or a typo), nothing is written and the window or Settings says so.

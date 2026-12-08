@@ -31,9 +31,9 @@ export const IPC = {
   /** Consent or Settings page -> main (invoke): the HooksStatus to show (#7). */
   hooksStatus: 'hooks:status',
   /** Consent page -> main (invoke): `true` adds the hooks, `false` declines; answers a HooksStatus. */
-  answerHooks: 'consent:answer',
+  answerHooks: 'hooks:answer',
   /** Settings page -> main (invoke): `true` adds the hooks, `false` removes them; answers a HooksStatus. */
-  setHooks: 'settings:set-hooks',
+  setHooks: 'hooks:set',
 } as const;
 
 /** The global hotkey as the Settings window shows it (#5). */

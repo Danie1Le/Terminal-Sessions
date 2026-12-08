@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addHooks, claudeSettingsFile, hookEntries, removeHooks } from './hook-installer';
+import { addHooks, claudeSettingsFile, hookEntries, moveHooks, removeHooks } from './hook-installer';
 
 const ours = (port: number) => ({ hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hooks`, timeout: 5 }] });
 
@@ -172,6 +172,34 @@ describe('removeHooks', () => {
 
   it('refuses a file it cannot read', () => {
     expect(removeHooks('{"hooks": {"Stop": [], }}')).toMatchObject({ kind: 'unreadable' });
+  });
+
+  it('keeps an empty hooks object and an empty event list the user already had', () => {
+    expect(removeHooks('{"hooks": {}}')).toEqual({ kind: 'unchanged' });
+    const before = JSON.stringify({ hooks: { PreToolUse: [] } }, null, 2);
+    const installed = addHooks(before, 47615);
+    if (installed.kind !== 'changed') throw new Error('install changed nothing');
+
+    expect(removeHooks(installed.text)).toEqual({ kind: 'changed', text: before });
+  });
+});
+
+describe('moveHooks', () => {
+  it('moves entries that are there to the new port', () => {
+    const installed = addHooks('{}', 47615);
+    if (installed.kind !== 'changed') throw new Error('install changed nothing');
+
+    expect(changed(moveHooks(installed.text, 50000))).toEqual({ hooks: hookEntries(50000) });
+  });
+
+  it('does not add back entries the user took out by hand', () => {
+    expect(moveHooks('{"model":"opus"}', 50000)).toEqual({ kind: 'unchanged' });
+    expect(moveHooks(null, 50000)).toEqual({ kind: 'unchanged' });
+  });
+
+  it('changes nothing when they are already on the port, and refuses what it cannot read', () => {
+    expect(moveHooks(JSON.stringify({ hooks: README_HOOKS }), 47615)).toEqual({ kind: 'unchanged' });
+    expect(moveHooks('{,}', 47615)).toMatchObject({ kind: 'unreadable' });
   });
 });
 

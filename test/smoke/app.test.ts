@@ -773,9 +773,9 @@ describe('Claude Code hooks consent (#7)', () => {
     expect(savedChoice()).toBe(false);
 
     // Only the Settings page may switch them, and only the consent page may answer.
-    expect(await invokeAs(fresh, 'indicator.html', 'settings:set-hooks', true)).toBe('refused');
-    expect(await invokeAs(fresh, 'settings.html', 'consent:answer', true)).toBe('refused');
-    expect(await invokeAs(fresh, 'settings.html', 'settings:set-hooks', 'yes')).toBe('refused');
+    expect(await invokeAs(fresh, 'indicator.html', 'hooks:set', true)).toBe('refused');
+    expect(await invokeAs(fresh, 'settings.html', 'hooks:answer', true)).toBe('refused');
+    expect(await invokeAs(fresh, 'settings.html', 'hooks:set', 'yes')).toBe('refused');
     expect(readFileSync(claudeFile, 'utf8')).toBe(before);
   });
 

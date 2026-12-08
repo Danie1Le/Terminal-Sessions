@@ -7,9 +7,8 @@ import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { createHookChoice } from './hook-choice';
-import { claudeSettingsFile, removeHooks } from './hook-installer';
+import { claudeSettingsFile } from './hook-installer';
 import { startHookServer, type HookServer } from './hook-server';
-import { changeSettingsFile } from './hook-settings-file';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
 import { handleFrom, isBoolean, isUndefined, onRectFrom } from './ipc-input';
@@ -17,7 +16,7 @@ import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
-import { isHotkeyText, readSettings, writeSettings } from './settings';
+import { isHotkeyText, readSettings, writeSettings, type Settings } from './settings';
 import { createLocalWindow } from './local-window';
 import { createTray, type AppTray } from './tray';
 
@@ -37,15 +36,26 @@ const REMOVE_HOOKS_FLAG = '--remove-hooks';
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
 
-/** The user's global Claude Code settings, where the hooks go (CLAUDE_CONFIG_DIR, as Claude Code reads it). */
-const claudeFile = () => claudeSettingsFile(process.env, homedir());
 const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 
+/**
+ * The user's yes or no to the hooks (#7), on their global Claude Code settings (CLAUDE_CONFIG_DIR,
+ * as Claude Code reads it) and the app's settings at `settingsFile`.
+ */
+function hookChoiceFor(settingsFile: string, settings: Settings) {
+  return createHookChoice({
+    file: claudeSettingsFile(process.env, homedir()),
+    port: settings.hookPort,
+    saved: settings.claudeHooks,
+    save: (changes) => writeSettings(settingsFile, changes),
+  });
+}
+
 if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
-  const result = changeSettingsFile(claudeFile(), removeHooks);
-  if (result.ok) writeSettings(appSettingsFile(), { claudeHooks: false });
-  else console.error(result.problem);
-  app.exit(result.ok ? 0 : 1);
+  const settingsFile = appSettingsFile();
+  const { problem } = hookChoiceFor(settingsFile, readSettings(settingsFile)).turn(false);
+  if (problem) console.error(problem);
+  app.exit(problem ? 1 : 0);
 }
 // One copy at a time (#10): a manual start while the login item's copy runs would add a second
 // Indicator and tray icon. The second launch quits at once; the running copy carries on.
@@ -172,13 +182,8 @@ else app.whenReady().then(() => {
     return hotkeyStatus;
   });
   // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added;
-  // changed from Settings after. While on, each start brings them to the current hook port.
-  const hookChoice = createHookChoice({
-    file: claudeFile(),
-    port: settings.hookPort,
-    saved: settings.claudeHooks,
-    save: (changes) => writeSettings(settingsFile, changes),
-  });
+  // changed from Settings after. While on, each start moves them to the current hook port.
+  const hookChoice = hookChoiceFor(settingsFile, settings);
   const consentWindow = createLocalWindow({
     page: 'consent.html',
     preload: 'consent-preload.js',

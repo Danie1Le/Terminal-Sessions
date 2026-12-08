@@ -35,6 +35,17 @@ describe('changeSettingsFile', () => {
     expect(readdirSync(join(dir, '.claude')).sort()).toEqual(['settings.json', `settings.json${BACKUP_SUFFIX}`]);
   });
 
+  it('keeps the backup of the file as it was before the first change, not a later one', () => {
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(file, '{"model":"opus"}');
+
+    install();
+    uninstall();
+    changeSettingsFile(file, (text) => addHooks(text, 50000));
+
+    expect(readFileSync(file + BACKUP_SUFFIX, 'utf8')).toBe('{"model":"opus"}');
+  });
+
   it('install, re-install and removal: the file before and after each', () => {
     mkdirSync(join(dir, '.claude'));
     const before = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }, null, 2);

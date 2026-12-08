@@ -1,5 +1,5 @@
 import type { HooksStatus } from '../shared/ipc';
-import { addHooks, hookEntries, removeHooks } from './hook-installer';
+import { addHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
 import { changeSettingsFile } from './hook-settings-file';
 import type { Settings } from './settings';
 
@@ -7,8 +7,11 @@ import type { Settings } from './settings';
 export interface HookChoiceDeps {
   /** The Claude Code settings file to change (claudeSettingsFile; a temp file in tests). */
   file: string;
+  /** The hook port the entries name (settings `hookPort`). */
   port: number;
+  /** The choice saved so far; null until the consent screen is answered. */
   saved: boolean | null;
+  /** Saves a new choice to the app's settings. */
   save(changes: Pick<Settings, 'claudeHooks'>): void;
 }
 
@@ -22,7 +25,6 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   const entries = JSON.stringify({ hooks: hookEntries(port) }, null, 2);
   const status = (problem: string | null = null): HooksStatus => ({ on, file, entries, problem });
 
-  /** Saves `next` as the choice. */
   function record(next: boolean) {
     on = next;
     save({ claudeHooks: next });
@@ -42,10 +44,10 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
       record(false);
       return status();
     },
-    /** At start, with hooks on: brings the entries to the current port (and back, if removed by hand). */
+    /** At start, with hooks on: moves the entries to the current port (not back, if removed by hand). */
     refresh(): HooksStatus {
       if (on !== true) return status();
-      const result = changeSettingsFile(file, (text) => addHooks(text, port));
+      const result = changeSettingsFile(file, (text) => moveHooks(text, port));
       return status(result.ok ? null : result.problem);
     },
   };

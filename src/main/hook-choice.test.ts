@@ -81,6 +81,14 @@ describe('createHookChoice', () => {
     expect(new Set(ourUrls())).toEqual(new Set(['http://127.0.0.1:50000/hooks']));
   });
 
+  it('on start, does not add back hooks the user took out by hand', () => {
+    writeFileSync(file, '{"model":"opus"}');
+
+    expect(choice(true).hooks.refresh()).toMatchObject({ on: true, problem: null });
+
+    expect(readFileSync(file, 'utf8')).toBe('{"model":"opus"}');
+  });
+
   it('on start, leaves the file alone when hooks are off or not chosen yet', () => {
     choice(false).hooks.refresh();
     choice(null).hooks.refresh();

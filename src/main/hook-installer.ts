@@ -78,10 +78,20 @@ export function removeHooks(text: string | null): SettingsChange {
       if (!groups.some(holdsOurs)) continue;
       if (others.length) hooks[event] = others;
       else delete hooks[event]; // Install made it, or emptied it of everything but ours.
+      // Likewise the hooks object, once the last of ours goes; one that was already empty stays.
+      if (Object.keys(hooks).length) settings.hooks = hooks;
+      else delete settings.hooks;
     }
-    if (Object.keys(hooks).length) settings.hooks = hooks;
-    else delete settings.hooks;
   });
+}
+
+/**
+ * Moves our hooks, where the settings `text` has them, to `port` (#7: a changed `hookPort`, at
+ * start). Entries the user took out by hand stay out: only the consent screen and Settings add them.
+ */
+export function moveHooks(text: string | null, port: number): SettingsChange {
+  const removed = removeHooks(text);
+  return removed.kind === 'changed' ? addHooks(text, port) : removed;
 }
 
 /** `groups` with our handlers taken out, and any group left with none dropped. Others are kept as they are. */

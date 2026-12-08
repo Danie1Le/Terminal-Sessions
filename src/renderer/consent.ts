@@ -18,7 +18,7 @@ const MEANINGS: Record<string, { status: 'working' | 'done' | 'needs-approval' |
   StopFailure: { status: 'done', text: 'Done, on an error' },
   Notification: { status: 'needs-approval', text: 'Needs approval' },
   PostToolUse: { status: 'working', text: 'Working again' },
-  SessionEnd: { status: 'idle', text: 'Session forgotten' },
+  SessionEnd: { status: 'idle', text: 'Code session forgotten' },
 };
 
 type Group = { matcher?: string; hooks: { url: string; timeout: number }[] };

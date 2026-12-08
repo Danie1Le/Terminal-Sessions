@@ -1,13 +1,14 @@
 /**
  * Applies a hook-installer change (hook-installer.ts) to the Claude Code settings file on disk (#7).
  * The write is atomic (a temporary file beside it, renamed over), so Claude Code never reads half a
- * file, and the file as it was is kept beside it first, so the user can always get it back.
+ * file, and before the first change the file as it was is kept beside it (never overwritten later, so
+ * a second change can't replace the user's original with a file Terminal-Sessions already edited).
  */
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { SettingsChange } from './hook-installer';
 
-/** Appended to the settings file's name for the copy kept before each change. */
+/** Appended to the settings file's name for the copy of it kept from before Terminal-Sessions first changed it. */
 export const BACKUP_SUFFIX = '.terminal-sessions-backup';
 
 /** Whether the change was made (or wasn't needed), or why the file was left alone. */
@@ -32,7 +33,7 @@ export function changeSettingsFile(file: string, change: (text: string | null) =
   const temporary = `${target}.terminal-sessions-tmp`;
   try {
     mkdirSync(dirname(target), { recursive: true });
-    if (text !== null) copyFileSync(target, target + BACKUP_SUFFIX);
+    if (text !== null && !existsSync(target + BACKUP_SUFFIX)) copyFileSync(target, target + BACKUP_SUFFIX);
     writeFileSync(temporary, result.text, text === null ? {} : { mode: statSync(target).mode });
     renameSync(temporary, target);
     return { ok: true };
