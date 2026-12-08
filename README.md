@@ -8,9 +8,9 @@ Current state: the app starts with a tray / menu-bar icon (click it for Position
 
 Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/docs/en/hooks) on `http://127.0.0.1:47615/hooks`. On first run a window lists exactly the entries it would add to your global Claude Code settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` if you set it) and asks:
 
-- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port (entries you deleted by hand stay deleted). Any `http` hook to `http://127.0.0.1:<port>/hooks` counts as Terminal-Sessions' own, so entries added by hand from below are taken over rather than doubled.
+- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port, and entries an older version added get the Remote Control header below (entries you deleted by hand stay deleted; your own timeout, matcher, headers and env vars stay). Any `http` hook to `http://127.0.0.1:<port>/hooks` counts as Terminal-Sessions' own, so entries added by hand from below are taken over rather than doubled.
 - **Don't add** adds nothing (if any of Terminal-Sessions' entries are already there, say added by hand from below, it takes exactly those out), and the app works as before; Code sessions on this computer just don't color the dots. Closing the window or pressing Esc is the same as Don't add, so it isn't asked again; turn the hooks on later in Settings. Quitting the app while it is open isn't an answer: it asks again next start. Using the Settings switch while it is open answers it.
-- Settings… in the tray has a **Code session Status** switch showing whether the entries are in the file now: off removes exactly these entries (at any port) and nothing else; on adds them (also back after you deleted them by hand). If a start can't move them to a new `hookPort`, Settings says why.
+- Settings… in the tray has a **Code session Status** switch showing whether the entries are in the file now: off removes exactly these entries (at any port) and nothing else; on adds them (also back after you deleted them by hand). If a start can't bring them up to date (a new `hookPort`, the Remote Control header), Settings says why.
 - If the file isn't plain JSON (comments, trailing commas or a typo) or is read-only, nothing is written and the window or Settings says so.
 - Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries, forgets your answer so a reinstall asks again, and quits; exit code 1 with the reason if it couldn't): `npx electron . --remove-hooks` from a checkout. The packaged installers ([#11](https://github.com/Danie1Le/Terminal-Sessions/issues/11)) will run it on uninstall; until then, do it yourself. A running copy's Settings switch reads the file again when its window gains focus, so it shows Off after this.
 
@@ -20,25 +20,107 @@ The entries, also how to add them by hand (merge into the `hooks` object; each e
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47615/hooks",
+            "timeout": 5,
+            "headers": {
+              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
+            },
+            "allowedEnvVars": [
+              "CLAUDE_CODE_BRIDGE_SESSION_ID"
+            ]
+          }
+        ]
+      }
     ],
     "Stop": [
-      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47615/hooks",
+            "timeout": 5,
+            "headers": {
+              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
+            },
+            "allowedEnvVars": [
+              "CLAUDE_CODE_BRIDGE_SESSION_ID"
+            ]
+          }
+        ]
+      }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47615/hooks",
+            "timeout": 5,
+            "headers": {
+              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
+            },
+            "allowedEnvVars": [
+              "CLAUDE_CODE_BRIDGE_SESSION_ID"
+            ]
+          }
+        ]
+      }
     ],
     "Notification": [
       {
         "matcher": "permission_prompt",
-        "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }]
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47615/hooks",
+            "timeout": 5,
+            "headers": {
+              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
+            },
+            "allowedEnvVars": [
+              "CLAUDE_CODE_BRIDGE_SESSION_ID"
+            ]
+          }
+        ]
       }
     ],
     "PostToolUse": [
-      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47615/hooks",
+            "timeout": 5,
+            "headers": {
+              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
+            },
+            "allowedEnvVars": [
+              "CLAUDE_CODE_BRIDGE_SESSION_ID"
+            ]
+          }
+        ]
+      }
     ],
     "SessionEnd": [
-      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:47615/hooks", "timeout": 5 }] }
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47615/hooks",
+            "timeout": 5,
+            "headers": {
+              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
+            },
+            "allowedEnvVars": [
+              "CLAUDE_CODE_BRIDGE_SESSION_ID"
+            ]
+          }
+        ]
+      }
     ]
   }
 }
@@ -51,9 +133,17 @@ The entries, also how to add them by hand (merge into the `hooks` object; each e
 - Code sessions are told apart by `session_id` and named after their title, or else the folder they run in.
 - `SessionStart` (discovery) is understood too, but Claude Code only allows command hooks there, and it changes nothing you can see yet, so it is left out.
 - While Terminal-Sessions isn't running, Claude Code reports these hooks as failed (non-blocking) and carries on.
-- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and restart; with the hooks on, the hook URLs follow (added by hand, change them too).
+- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and restart; with the hooks on, the hook URLs follow (added by hand, change them too). If an edit leaves `settings.json` unreadable (not a JSON object; an empty file counts as empty and is simply written), the app runs on the defaults and never writes over it, so nothing it holds is lost; choices made meanwhile last until quit, and are saved again once the file is fixed.
 - Only this computer can reach the endpoint (it binds 127.0.0.1, so Windows Firewall has nothing to ask about). It refuses anything with a browser `Origin` header, a host name other than `127.0.0.1` / `localhost`, a non-JSON body or one over 1 MiB, so a web page can't post to it. There is no secret token in the URL: a program running as you could read one from the same settings files (see `src/main/hook-server.ts`).
-- Status for Chats and for Code sessions hosted on other computers comes later from the Peek's page (#9); opening a Done reply doesn't clear it yet (#8).
+- Status for Chats and for Code sessions hosted on other computers comes later from the Peek's page (#9).
+
+## Which page the Peek opens on
+
+Hovering the Done card, or the Indicator while something is new, opens the Peek on that Chat or Code session: the one whose card is up, else the newest that Needs approval, else the newest Done. Opening it clears that Done, and any other Done on the same page (white goes back to idle); so does going to a page inside the open Peek, and a reply that finishes on the page the Peek shows is never white at all. An Approval stays blue until it is answered. With nothing new, the Peek shows the page you last viewed, also after a restart (`lastPage` in `settings.json`). A Peek held open by an unsent draft reopens where it was instead, so the draft isn't lost.
+
+A Code session reporting through hooks opens on its own page, `https://claude.ai/code/session_…`, while it has Remote Control on. The hook payload's `session_id` is Claude Code's local id, not the one in that URL, so each hook also sends the `X-Claude-Bridge-Session` header, which Claude Code fills from `CLAUDE_CODE_BRIDGE_SESSION_ID`: set to the Remote Control session id (`session_…`, the id in that Code session's claude.ai URL) while Remote Control is connected, and empty otherwise (Claude Code 2.1.199 or later; an organization's managed `httpHookAllowedEnvVars` that leaves this variable out blanks the header too). Claude Code 2.1.302 filling the header from this variable was confirmed in a live Remote Control session during the #8 hands-on test. Without Remote Control, or with a header that isn't a well-formed `session_` id, it opens on [claude.ai/code](https://claude.ai/code), the Code session list. Opening that list clears the Done of Code sessions without their own page (Remote Control off); a Remote Control session's Done clears only on its own page.
+
+The Peek only ever opens, and only remembers, claude.ai conversation pages: `https://claude.ai/` with `/new`, `/recents`, `/projects`, `/code`, `/chat/<id>`, `/code/<id>` or `/project/<id>`, without query or fragment. A hook can only name a Remote Control id, which must be `session_` followed by up to 120 letters, digits, `_` or `-` before it becomes part of a URL; every page is checked again before it loads, and a saved one when it is read, so nothing a local program posts or writes can send the Peek off claude.ai.
 
 ## Hotkey
 
@@ -77,7 +167,7 @@ npm start
 ```sh
 npm run typecheck   # TypeScript, no emit
 npm test            # unit tests (the Overlay state machine); runs in CI
-npm run test:smoke  # builds, launches the real app and checks the Indicator and Peek windows; needs a display and network
+npm run test:smoke  # builds, launches the real app and checks the Indicator and Peek windows; needs a display (claude.ai is stood in for, no network)
 ```
 
 The main process polls the cursor position for hover; the smoke test feeds it a fake cursor, so it can't see OS-level pointer behaviour. Check these by hand after `npm start` (Windows 11 and macOS):
@@ -107,6 +197,8 @@ With the hooks set up, in a Code session on this computer:
 - Exit that Code session (or `/clear` it): its color no longer shows.
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
 - Start anything else on port 47615 before the app: the tray menu and tooltip say `Code session Status off: port 47615 is in use`.
+- With Remote Control on in that Code session (`/remote-control`), when a reply finishes, rest the pointer on its card: the Peek opens on that Code session's own page, the same URL as its `/rc active` link. With Remote Control off, it opens on claude.ai/code (the Code session list). Move away: the Indicator hides after about 4 s, and touching the edge shows the dots idle, not white.
+- Open a Chat in the Peek, quit from the tray, start again and hover the dots: the Peek opens on that Chat.
 
 The hotkey (#5), by hand:
 

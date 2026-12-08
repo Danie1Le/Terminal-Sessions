@@ -71,7 +71,18 @@ else app.whenReady().then(() => {
   // Monotonic, so a system clock change can't stretch or skip the auto-hide.
   const clock = performance;
   const overlay = createOverlay(clock);
-  const peek = createPeekWindow(layout, dispatch);
+  // The Peek reopens on the page last viewed, across restarts too, when nothing is new (#8). The
+  // state machine hears each page too, so a Done clears against the page actually on screen.
+  let lastPage = settings.lastPage;
+  const peek = createPeekWindow(layout, dispatch, {
+    start: lastPage,
+    onViewed: (page) => {
+      dispatch({ type: 'pageViewed', page });
+      if (!page || page === lastPage) return; // A refused page is never the one to reopen on.
+      lastPage = page;
+      writeSettings(settingsFile, { lastPage });
+    },
+  });
   let wakeTimer: NodeJS.Timeout | undefined;
   let hooks: HookServer | undefined;
   // The windows are destroyed while the app quits; nothing may draw into or measure them after.

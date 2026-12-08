@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null };
+const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, lastPage: null };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -191,6 +191,22 @@ describe('writing settings', () => {
     expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, launchAtLogin: false });
   });
 
+  it.each(['', '  \r\n\t'])('treats an empty file (%j) as nothing to lose, and writes it', (blank) => {
+    writeFileSync(file, blank);
+
+    expect(writeSettings(file, { edge: 'left' })).toBe(true);
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'left' });
+  });
+
+  it('never overwrites a non-empty file that does not parse', () => {
+    writeFileSync(file, '{"hookPort": 40000,');
+
+    expect(writeSettings(file, { edge: 'left' })).toBe(false);
+
+    expect(readFileSync(file, 'utf8')).toBe('{"hookPort": 40000,');
+  });
+
   it('keeps keys it does not know, so a newer or hand-edited file loses nothing', () => {
     writeFileSync(file, '{"edge": "left", "futureSetting": [1, 2]}');
 
@@ -202,12 +218,16 @@ describe('writing settings', () => {
   it.each([
     ['a corrupt file', '{"edge": "le'],
     ['a file that is not an object', '["left"]'],
-  ])('replaces %s with just what it is given', (_case, contents) => {
+  ])('never overwrites %s, which may hold a hand-set hook port: it skips the write and says why', (_case, contents) => {
     writeFileSync(file, contents);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    writeSettings(file, { edge: 'left' });
+    expect(writeSettings(file, { lastPage: 'https://claude.ai/code' })).toBe(false);
 
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'left' });
+    expect(readFileSync(file, 'utf8')).toBe(contents);
+    expect(readdirSync(dir)).toEqual(['settings.json']);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][0])).toContain(file);
   });
 
   it('creates the folder if it is missing, and says it saved', () => {
@@ -264,6 +284,15 @@ describe('clearing a setting', () => {
     expect(readFileSync(file, 'utf8')).toBe('{ "edge":"left" }');
   });
 
+  it('leaves a corrupt file untouched: the key already reads as its default', () => {
+    writeFileSync(file, '{"claudeHooks": tr');
+
+    expect(clearSetting(file, 'claudeHooks')).toBe(true);
+
+    expect(readFileSync(file, 'utf8')).toBe('{"claudeHooks": tr');
+    expect(readSettings(file).claudeHooks).toBeNull();
+  });
+
   it('says so when the file cannot be written', () => {
     writeFileSync(file, '{"claudeHooks": true}');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -271,5 +300,32 @@ describe('clearing a setting', () => {
 
     expect(clearSetting(file, 'claudeHooks')).toBe(false);
     expect(readSettings(file).claudeHooks).toBe(true);
+  });
+});
+
+describe('the page last viewed in the Peek (#8)', () => {
+  it('reads back a claude.ai conversation page saved before a restart', () => {
+    writeSettings(file, { lastPage: 'https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666' });
+
+    expect(readSettings(file).lastPage).toBe('https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666');
+  });
+
+  it.each([
+    ['another site', 'https://evil.example/'],
+    ['a claude.ai page off the allowlist', 'https://claude.ai/settings/billing'],
+    ['plain http', 'http://claude.ai/code'],
+    ['no string', 42],
+  ])('reads %s, edited into the file by hand, as none', (_case, lastPage) => {
+    writeFileSync(file, JSON.stringify({ edge: 'left', lastPage }));
+
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', lastPage: null });
+  });
+
+  it('keeps the other settings when it saves the page', () => {
+    writeSettings(file, { edge: 'left', hookPort: 40000 });
+
+    writeSettings(file, { lastPage: 'https://claude.ai/code' });
+
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, lastPage: 'https://claude.ai/code' });
   });
 });

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { WebContentsView, session, shell, type BrowserWindow, type WebContents } from 'electron';
 import { SANDBOXED } from './lock-down';
-import { claudeNavigation, claudePermission, isGoogleSignIn } from './claude-policy';
+import { claudeNavigation, claudePage, claudePermission, isGoogleSignIn } from './claude-policy';
 
 /** claude.ai's cookies and storage live here, on disk, apart from the app's own pages, so sign-in survives restarts. */
 const CLAUDE_PARTITION = 'persist:claude';
@@ -18,11 +18,22 @@ const USER_ACTIVATION_MS = 5_000;
 /** Input that counts as the user acting on the page, as Chromium's user activation counts it. */
 const ACTIVATING_INPUT = new Set(['mouseDown', 'mouseUp', 'rawKeyDown', 'keyDown', 'touchEnd']);
 
+/** Where the claude.ai view starts, and who hears which page the user views (#8). */
+export interface ClaudePages {
+  /** The page last viewed before a restart, or null for claude.ai's home. */
+  start: string | null;
+  /**
+   * Called with each page the user views, allowlisted and stripped of its query (claude-policy.ts),
+   * or null when the Peek shows one `claudePage` refuses (/login, /settings): nothing allowed is on screen.
+   */
+  onViewed: (page: string | null) => void;
+}
+
 /** The shape of Electron's `will-navigate` / `will-redirect` events that the guards read. */
 type NavigationEvent = { url: string; isMainFrame: boolean; preventDefault(): void };
 
 /**
- * Creates the claude.ai view shown in the Peek (ADR 0001) and starts loading claude.ai. No Node,
+ * Creates the claude.ai view shown in the Peek (ADR 0001) and starts loading `pages.start`. No Node,
  * sandboxed, in its own persistent partition. It may only show claude.ai and Google's sign-in
  * pages (claude-policy.ts); other web links open in the default browser. The one window it may
  * open is Google's sign-in popup; every other new window opens in the default browser, but only
@@ -30,7 +41,7 @@ type NavigationEvent = { url: string; isMainFrame: boolean; preventDefault(): vo
  * claude.ai's clipboard writes. The only script added to the page is the draft detector,
  * claude-preload.ts.
  */
-export function createClaudeView(): WebContentsView {
+export function createClaudeView(pages: ClaudePages): WebContentsView {
   const claudeSession = session.fromPartition(CLAUDE_PARTITION);
   claudeSession.setPermissionRequestHandler((_contents, permission, grant, details) =>
     grant(claudePermission(permission, details.requestingUrl)),
@@ -63,8 +74,26 @@ export function createClaudeView(): WebContentsView {
   };
   contents.on('will-navigate', guard);
   contents.on('will-redirect', guard);
-  void contents.loadURL(CLAUDE_URL);
+  // claude.ai moves between Chats without loading a page, so in-page navigations count too.
+  const viewed = (url: string) => {
+    pages.onViewed(claudePage(url));
+  };
+  contents.on('did-navigate', (_event, url) => viewed(url));
+  contents.on('did-navigate-in-page', (_event, url, isMainFrame) => isMainFrame && viewed(url));
+  openClaudePage(view, pages.start ?? CLAUDE_URL);
   return view;
+}
+
+/**
+ * Loads `page` in the claude.ai view, unless it already shows it (a reload would blank claude.ai
+ * for nothing). Only an allowlisted claude.ai page (claude-policy.ts) is ever loaded; anything else
+ * is ignored. Its callers' pages were checked where they came in (settings file, Status events),
+ * but they reach here from input any local program can write, so the Peek's one way to navigate
+ * checks again rather than trust every future caller to (#8).
+ */
+export function openClaudePage(view: WebContentsView, page: string) {
+  const allowed = claudePage(page);
+  if (allowed && claudePage(view.webContents.getURL()) !== allowed) void view.webContents.loadURL(allowed);
 }
 
 /**

@@ -16,16 +16,28 @@ const cardLine = card.querySelector('.card-line')!;
 window.indicator.onView((view) => {
   indicator.dataset.state = view.indicator;
   indicator.dataset.status = view.status;
-  card.dataset.state = view.card ? 'visible' : 'hidden';
+  const cardState = view.card ? 'visible' : 'hidden';
+  const cardChanged = card.dataset.state !== cardState;
+  card.dataset.state = cardState;
   // On hide, the old text stays so the card fades out as it was. textContent: hook text is never markup.
   if (view.card) {
     cardName.textContent = view.card.name;
     cardLine.textContent = view.card.firstLine ?? '';
   }
+  if (cardChanged) reportRect(); // The card comes and goes by opacity, which no observer sees.
 });
 
+/**
+ * Reports the hit area: the Indicator, and the Done card while it is up, so hovering the card opens
+ * the Peek on its Chat or Code session as hovering the dots does (#8). The gap between them counts
+ * too, so moving from one to the other never leaves.
+ */
 function reportRect() {
-  const { x, y, width, height } = indicator.getBoundingClientRect();
+  const parts = [indicator, ...(card.dataset.state === 'visible' ? [card] : [])].map((part) => part.getBoundingClientRect());
+  const x = Math.min(...parts.map((r) => r.left));
+  const y = Math.min(...parts.map((r) => r.top));
+  const width = Math.max(...parts.map((r) => r.right)) - x;
+  const height = Math.max(...parts.map((r) => r.bottom)) - y;
   window.indicator.setIndicatorRect({ x, y, width, height });
 }
 
@@ -36,5 +48,7 @@ window.indicator.onEdge((edge) => {
   reportRect();
 });
 // Its size follows its contents; its position follows the window's height (it is centred).
-new ResizeObserver(reportRect).observe(indicator);
+const resized = new ResizeObserver(reportRect);
+resized.observe(indicator);
+resized.observe(card); // A longer reply line makes the card taller.
 window.addEventListener('resize', reportRect);

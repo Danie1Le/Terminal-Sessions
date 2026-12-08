@@ -109,7 +109,8 @@ body {
 
 /*
  * The Done card (#6): beside the Indicator, toward the screen centre, vertically centred with it.
- * Click-through like the rest of the window; it only reads out which Code session finished.
+ * It reads out which Code session finished, and is part of the Indicator's hit area while up:
+ * hovering it opens the Peek on that Code session (#8), and it takes clicks while hovered.
  * Width and gap match CARD_WIDTH / CARD_GAP in main/placement.ts.
  */
 #card {
