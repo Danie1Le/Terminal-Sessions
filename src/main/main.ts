@@ -1,16 +1,17 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { app, screen, type Tray } from 'electron';
+import { app, screen } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { IPC, type PageRect } from '../shared/ipc';
 import { moveOverlay } from './edge-move';
+import { startHookServer, type HookServer } from './hook-server';
 import { createIndicatorWindow } from './indicator-window';
 import { onRectFrom } from './ipc-input';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
 import { readSettings, writeSettings } from './settings';
-import { createTray } from './tray';
+import { createTray, type AppTray } from './tray';
 
 /**
  * How often the cursor is hit-tested against the overlay. Keep it well under PEEK_CLOSE_GRACE_MS
@@ -20,26 +21,28 @@ import { createTray } from './tray';
 const POINTER_POLL_MS = 50;
 
 // Module scope keeps the tray alive for the app's lifetime.
-let tray: Tray | undefined;
+let tray: AppTray | undefined;
 
 app.whenReady().then(() => {
   app.dock?.hide();
   const settingsFile = path.join(app.getPath('userData'), 'settings.json');
-  const { edge } = readSettings(settingsFile);
-  tray = createTray(edge, moveToEdge);
+  const settings = readSettings(settingsFile);
+  tray = createTray(settings.edge, moveToEdge);
 
   /** Where the windows are and the pointer is hit-tested: one placement, so they never disagree. */
-  let layout = placement(edge, screen.getPrimaryDisplay().workArea);
+  let layout = placement(settings.edge, screen.getPrimaryDisplay().workArea);
   const indicator = createIndicatorWindow(layout);
   // Monotonic, so a system clock change can't stretch or skip the auto-hide.
   const clock = performance;
   const overlay = createOverlay(clock);
   const peek = createPeekWindow(layout, dispatch);
   let wakeTimer: NodeJS.Timeout | undefined;
+  let hooks: HookServer | undefined;
   // The windows are destroyed while the app quits; nothing may draw into or measure them after.
   let quitting = false;
   app.on('before-quit', () => {
     tray?.destroy();
+    hooks?.close();
     quitting = true;
     clearInterval(pointerPoll);
     clearTimeout(wakeTimer);
@@ -83,6 +86,17 @@ app.whenReady().then(() => {
     indicator.place(layout);
     render();
   });
+
+  // Status from this computer's Code sessions, via Claude Code http hooks (#6, README). Without the
+  // port, everything else still works; the tray says why the dots never change.
+  startHookServer(settings.hookPort, dispatch).then(
+    (server) => (quitting ? server.close() : (hooks = server)),
+    (error: NodeJS.ErrnoException) => {
+      console.warn(`Could not receive Claude Code hooks on port ${settings.hookPort}:`, error);
+      if (quitting) return; // The tray is already destroyed.
+      tray?.showNote(`Code session Status off: port ${settings.hookPort} ${error.code === 'EADDRINUSE' ? 'is in use' : 'unavailable'}`);
+    },
+  );
 
   let indicatorRect: PageRect | null = null;
   onRectFrom(IPC.indicatorRect, indicator.webContents, (rect) => (indicatorRect = rect));
