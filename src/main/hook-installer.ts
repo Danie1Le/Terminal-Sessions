@@ -7,7 +7,7 @@
 import { join } from 'node:path';
 import type { HookEntries } from '../shared/ipc';
 import { APPROVAL_NOTIFICATION, HTTP_HOOK_EVENTS } from './hook-adapter';
-import { HOOK_PATH } from './hook-server';
+import { BRIDGE_SESSION_HEADER, BRIDGE_SESSION_HEADER_LOWER, HOOK_PATH } from './hook-server';
 import { isObject } from './is-object';
 
 /** Notification fires for more than Approvals; only the Approval ones are sent (#6). */
@@ -18,6 +18,19 @@ const MATCHERS: Partial<Record<(typeof HTTP_HOOK_EVENTS)[number], string>> = { N
  * port change or the README's hand-made setup is updated in place rather than added again.
  */
 const OUR_URL = new RegExp(String.raw`^http://127\.0\.0\.1:\d+` + `${HOOK_PATH}$`);
+
+/**
+ * The Claude Code environment variable that holds a Code session's Remote Control id while
+ * Remote Control is connected (code.claude.com/docs/en/env-vars, v2.1.199+): what our header sends.
+ */
+const BRIDGE_SESSION_ENV = 'CLAUDE_CODE_BRIDGE_SESSION_ID';
+
+/**
+ * What each hook of ours sends besides the payload (#8): the Code session's Remote Control id, so the
+ * Peek can open its own page. Claude Code fills the header from its environment, which holds the id
+ * only while Remote Control is on (empty otherwise); it interpolates only variables listed here.
+ */
+const BRIDGE = { headers: { [BRIDGE_SESSION_HEADER]: `$${BRIDGE_SESSION_ENV}` }, allowedEnvVars: [BRIDGE_SESSION_ENV] };
 
 type Json = Record<string, unknown>;
 type Group = Json & { hooks?: unknown };
@@ -34,7 +47,7 @@ export function hookEntries(port: number): HookEntries {
   return Object.fromEntries(
     HTTP_HOOK_EVENTS.map((event) => {
       const matcher = MATCHERS[event];
-      const handler = { type: 'http' as const, url: urlFor(port), timeout: 5 };
+      const handler = { type: 'http' as const, url: urlFor(port), timeout: 5, ...BRIDGE };
       return [event, [{ ...(matcher && { matcher }), hooks: [handler] }]];
     }),
   );
@@ -55,14 +68,15 @@ const holdsOurs = (group: unknown) => isObject(group) && Array.isArray(group.hoo
 /**
  * Adds our hooks for `port` to the settings `text` (null: no file), keeping everything else.
  * Idempotent. An event that already holds one of ours keeps it where it is, as the user may have
- * tuned it (timeout, headers, matcher, a group shared with their own hooks); only its port is set.
+ * tuned it (timeout, headers, matcher, a group shared with their own hooks); it is only brought up
+ * to date (updatedTo).
  */
 export function addHooks(text: string | null, port: number): SettingsChange {
   return change(text, (settings, hooks) => {
     for (const [event, [wanted]] of Object.entries(hookEntries(port))) {
       const groups = hooks[event] ?? [];
       if (!Array.isArray(groups)) return `hooks.${event} is not a list`;
-      hooks[event] = groups.some(holdsOurs) ? pointedAt(groups, port) : [...groups, wanted];
+      hooks[event] = groups.some(holdsOurs) ? updatedTo(groups, port) : [...groups, wanted];
     }
     settings.hooks = hooks;
   });
@@ -88,29 +102,60 @@ export function removeHooks(text: string | null): SettingsChange {
 }
 
 /**
- * Moves our hooks, where the settings `text` has them, to `port` (#7: a changed `hookPort`, at
- * start): only their URL changes, in place. Entries the user took out by hand stay out (only the
- * consent screen and Settings add them), and the ones left keep the user's tweaks.
+ * Brings our hooks, where the settings `text` has them, up to date at start (updatedTo): moved to
+ * `port` (#7: a changed `hookPort`) and carrying the Remote Control id (#8, entries #7 installed),
+ * in place. Entries the user took out by hand stay out (only the consent screen and Settings add
+ * them), and the ones left keep the user's tweaks.
  */
-export function moveHooks(text: string | null, port: number): SettingsChange {
+export function updateHooks(text: string | null, port: number): SettingsChange {
   if (text === null) return { kind: 'unchanged' };
   return change(text, (settings, hooks) => {
     let ours = false;
     for (const [event, groups] of Object.entries(hooks)) {
       if (!Array.isArray(groups) || !groups.some(holdsOurs)) continue;
-      hooks[event] = pointedAt(groups, port);
+      hooks[event] = updatedTo(groups, port);
       ours = true;
     }
     if (ours) settings.hooks = hooks;
   });
 }
 
-/** `groups` with each handler of ours pointed at `port`, and nothing else changed. */
-function pointedAt(groups: Group[], port: number): Group[] {
-  const url = urlFor(port);
-  return groups.map((group) =>
-    holdsOurs(group) ? { ...group, hooks: (group.hooks as unknown[]).map((handler) => (isOurs(handler) ? { ...handler, url } : handler)) } : group,
-  );
+/**
+ * `groups` with each handler of ours brought up to date: pointed at `port`, with our header and its
+ * env var added beside any the user set. Nothing else changes, so a current one stays as it is
+ * (its headers too, whatever their order or spelling: see sendsOurs).
+ */
+function updatedTo(groups: Group[], port: number): Group[] {
+  const upgrade = (handler: Json) => {
+    const allowed = Array.isArray(handler.allowedEnvVars) ? handler.allowedEnvVars : [];
+    return {
+      ...handler,
+      url: urlFor(port),
+      headers: sendsOurs(handler.headers) ? handler.headers : { ...otherHeaders(handler.headers), ...BRIDGE.headers },
+      allowedEnvVars: allowed.includes(BRIDGE_SESSION_ENV) ? allowed : [...allowed, BRIDGE_SESSION_ENV],
+    };
+  };
+  return groups.map((group) => (holdsOurs(group) ? { ...group, hooks: (group.hooks as unknown[]).map((h) => (isOurs(h) ? upgrade(h) : h)) } : group));
+}
+
+/**
+ * Whether `headers` already send our header as they should: exactly one header of that name (any
+ * letter case) whose value is the env var, as `$VAR` or `${VAR}`. Such a handler is current, so it
+ * is left as the user wrote it instead of being rebuilt with ours last.
+ */
+function sendsOurs(headers: unknown): boolean {
+  if (!isObject(headers)) return false;
+  const named = Object.entries(headers).filter(([name]) => name.toLowerCase() === BRIDGE_SESSION_HEADER_LOWER);
+  return named.length === 1 && [`$${BRIDGE_SESSION_ENV}`, `\${${BRIDGE_SESSION_ENV}}`].includes(String(named[0][1]));
+}
+
+/**
+ * The user's own headers on a handler of ours: all but ours, in any letter case (HTTP header names
+ * are case-blind, and two would reach the endpoint joined into one bad value).
+ */
+function otherHeaders(headers: unknown): Json {
+  if (!isObject(headers)) return {};
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== BRIDGE_SESSION_HEADER_LOWER));
 }
 
 /** `groups` with our handlers taken out, and any group left with none dropped. Others are kept as they are. */

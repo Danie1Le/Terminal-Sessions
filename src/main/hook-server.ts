@@ -22,6 +22,8 @@ export const HOOK_PATH = '/hooks';
  * Its value is as untrusted as the body: the adapter checks it before it goes near a URL.
  */
 export const BRIDGE_SESSION_HEADER = 'X-Claude-Bridge-Session';
+/** The same name as Node's `req.headers` and a case-blind match see it: HTTP header names ignore letter case. */
+export const BRIDGE_SESSION_HEADER_LOWER = BRIDGE_SESSION_HEADER.toLowerCase();
 /** Largest accepted body. Stop carries the whole final reply, so this is generous; it only bounds memory. */
 export const MAX_BODY_BYTES = 1024 * 1024;
 /** A request must arrive whole this fast; hooks post a small body in one go. Stops a stalled client holding a connection. */
@@ -58,7 +60,7 @@ export function startHookServer(port: number, onEvent: (event: HookEvent) => voi
       // Answer first: the hook only needs to know it arrived.
       reply(res, 204);
       // Node joins a repeated header with ", ", which the adapter refuses like any other bad id.
-      const codeSessionPageId = req.headers[BRIDGE_SESSION_HEADER.toLowerCase()];
+      const codeSessionPageId = req.headers[BRIDGE_SESSION_HEADER_LOWER];
       const event = eventFromHook(payload, typeof codeSessionPageId === 'string' ? codeSessionPageId : undefined);
       if (event) onEvent(event);
     });

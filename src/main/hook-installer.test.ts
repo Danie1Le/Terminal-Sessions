@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { addHooks, claudeSettingsFile, hookEntries, moveHooks, removeHooks } from './hook-installer';
+import { addHooks, claudeSettingsFile, hookEntries, removeHooks, updateHooks } from './hook-installer';
 
-const ours = (port: number) => ({ hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hooks`, timeout: 5 }] });
+/** What a handler of ours sends besides the payload (#8): the Remote Control session id, while there is one. */
+const BRIDGE = { headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }, allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'] };
+
+const ours = (port: number) => ({ hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hooks`, timeout: 5, ...BRIDGE }] });
+/** A handler group of ours as #7 installed it, before it carried the Remote Control session id. */
+const oldOurs = (port: number) => ({ hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hooks`, timeout: 5 }] });
 
 /** The README's manual setup at port 47615: what install must add to an empty file. */
 const README_HOOKS = {
@@ -23,10 +28,18 @@ const addedText = (text: string) => changedText(addHooks(text, 47615));
 /** `hooks` without its Stop entry, as a user who opted out of Done alone would leave it. */
 const withoutStop = <T extends { Stop?: unknown }>({ Stop: _, ...rest }: T) => rest;
 
-/** Our Notification entry as a user might tune it: wider matcher, longer timeout, a header. */
+/** Our Notification entry as a user might tune it: wider matcher, longer timeout, a header and env var of their own. */
 const TUNED = {
   matcher: 'permission_prompt|idle_prompt',
-  hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 30, headers: { A: '1' } }],
+  hooks: [
+    {
+      type: 'http',
+      url: 'http://127.0.0.1:47615/hooks',
+      timeout: 30,
+      headers: { A: '$MINE', ...BRIDGE.headers },
+      allowedEnvVars: ['MINE', ...BRIDGE.allowedEnvVars],
+    },
+  ],
 };
 
 describe('hookEntries', () => {
@@ -155,7 +168,7 @@ describe('addHooks', () => {
 
     expect(addHooks(deep, 47615)).toMatchObject({ kind: 'unreadable' });
     expect(removeHooks(deep)).toMatchObject({ kind: 'unreadable' });
-    expect(moveHooks(deep, 50000)).toMatchObject({ kind: 'unreadable' });
+    expect(updateHooks(deep, 50000)).toMatchObject({ kind: 'unreadable' });
   });
 });
 
@@ -233,31 +246,31 @@ describe('removeHooks', () => {
   });
 });
 
-describe('moveHooks', () => {
+describe('updateHooks', () => {
   it('moves entries that are there to the new port', () => {
     const installed = addHooks('{}', 47615);
     if (installed.kind !== 'changed') throw new Error('install changed nothing');
 
-    expect(changed(moveHooks(installed.text, 50000))).toEqual({ hooks: hookEntries(50000) });
+    expect(changed(updateHooks(installed.text, 50000))).toEqual({ hooks: hookEntries(50000) });
   });
 
   it('does not add back entries the user took out by hand', () => {
-    expect(moveHooks('{"model":"opus"}', 50000)).toEqual({ kind: 'unchanged' });
-    expect(moveHooks(null, 50000)).toEqual({ kind: 'unchanged' });
+    expect(updateHooks('{"model":"opus"}', 50000)).toEqual({ kind: 'unchanged' });
+    expect(updateHooks(null, 50000)).toEqual({ kind: 'unchanged' });
   });
 
   it('does not add back events the user took out by hand while keeping others', () => {
     const partial = JSON.stringify({ hooks: withoutStop(README_HOOKS) });
 
-    expect(changed(moveHooks(partial, 50000))).toEqual({ hooks: withoutStop(hookEntries(50000)) });
-    expect(moveHooks(partial, 47615)).toEqual({ kind: 'unchanged' });
+    expect(changed(updateHooks(partial, 50000))).toEqual({ hooks: withoutStop(hookEntries(50000)) });
+    expect(updateHooks(partial, 47615)).toEqual({ kind: 'unchanged' });
   });
 
   it('changes only the port, keeping the user tweaks and a group the user shares', () => {
     const shared = { hooks: [{ type: 'command', command: 'say done' }, ours(47615).hooks[0]] };
     const before = { hooks: { Notification: [TUNED], Stop: [shared] } };
 
-    expect(changed(moveHooks(JSON.stringify(before), 50000))).toEqual({
+    expect(changed(updateHooks(JSON.stringify(before), 50000))).toEqual({
       hooks: {
         Notification: [{ ...TUNED, hooks: [{ ...TUNED.hooks[0], url: 'http://127.0.0.1:50000/hooks' }] }],
         Stop: [{ hooks: [{ type: 'command', command: 'say done' }, ours(50000).hooks[0]] }],
@@ -266,8 +279,84 @@ describe('moveHooks', () => {
   });
 
   it('changes nothing when they are already on the port, and refuses what it cannot read', () => {
-    expect(moveHooks(JSON.stringify({ hooks: README_HOOKS }), 47615)).toEqual({ kind: 'unchanged' });
-    expect(moveHooks('{,}', 47615)).toMatchObject({ kind: 'unreadable' });
+    expect(updateHooks(JSON.stringify({ hooks: README_HOOKS }), 47615)).toEqual({ kind: 'unchanged' });
+    expect(updateHooks('{,}', 47615)).toMatchObject({ kind: 'unreadable' });
+  });
+});
+
+describe('upgrading the #7 entries to carry the Remote Control session id (#8)', () => {
+  /** README_HOOKS as #7 installed them. */
+  const OLD = {
+    UserPromptSubmit: [oldOurs(47615)],
+    Stop: [oldOurs(47615)],
+    StopFailure: [oldOurs(47615)],
+    Notification: [{ matcher: 'permission_prompt', ...oldOurs(47615) }],
+    PostToolUse: [oldOurs(47615)],
+    SessionEnd: [oldOurs(47615)],
+  };
+
+  it('adds the header and its env var to each entry of ours in place, at start', () => {
+    expect(changed(updateHooks(JSON.stringify({ hooks: OLD }), 47615))).toEqual({ hooks: README_HOOKS });
+  });
+
+  it('does not add back events the user took out, and keeps the user hooks around them', () => {
+    const mine = { hooks: [{ type: 'command', command: 'say done' }] };
+    const before = { hooks: { ...withoutStop(OLD), SessionEnd: [mine, oldOurs(47615)] } };
+
+    expect(changed(updateHooks(JSON.stringify(before), 47615))).toEqual({
+      hooks: { ...withoutStop(README_HOOKS), SessionEnd: [mine, ours(47615)] },
+    });
+  });
+
+  it('keeps the user tweaks: timeout, matcher, their own headers and env vars', () => {
+    const tuned = { matcher: 'permission_prompt|idle_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 30, headers: { A: '$MINE' }, allowedEnvVars: ['MINE'] }] };
+
+    expect(changed(updateHooks(JSON.stringify({ hooks: { Notification: [tuned] } }), 47615))).toEqual({ hooks: { Notification: [TUNED] } });
+  });
+
+  it('replaces a header of the same name in other letter case, so Claude Code never sends two', () => {
+    const before = { hooks: { Stop: [{ hooks: [{ ...oldOurs(47615).hooks[0], headers: { 'x-claude-bridge-session': 'mine', A: '1' } }] }] } };
+
+    expect(changed(updateHooks(JSON.stringify(before), 47615))).toEqual({
+      hooks: { Stop: [{ hooks: [{ ...ours(47615).hooks[0], headers: { A: '1', ...BRIDGE.headers } }] }] },
+    });
+  });
+
+  it('moves the port and adds the header together, as the first start after a hookPort change does', () => {
+    const moved = changed(updateHooks(JSON.stringify({ hooks: OLD }), 50000));
+
+    expect(moved).toEqual({ hooks: hookEntries(50000) });
+    expect(updateHooks(JSON.stringify(moved), 50000)).toEqual({ kind: 'unchanged' });
+  });
+
+  it.each([
+    ['ours first, then a header of the user', { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID', A: '1' }],
+    ['ours after a header of the user', { A: '1', 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }],
+    ['the ${VAR} form', { 'X-Claude-Bridge-Session': '${CLAUDE_CODE_BRIDGE_SESSION_ID}' }],
+    ['the name in another letter case', { 'x-claude-bridge-session': '$CLAUDE_CODE_BRIDGE_SESSION_ID', A: '1' }],
+  ])('writes nothing to a handler that already carries our header: %s', (_case, headers) => {
+    const handler = { ...ours(47615).hooks[0], headers };
+    const text = JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }, null, 4);
+
+    expect(updateHooks(text, 47615)).toEqual({ kind: 'unchanged' });
+    // Install adds only the events it lacks; this one stays as it was.
+    expect((changed(addHooks(text, 47615)).hooks as { Stop: unknown }).Stop).toEqual([{ hooks: [handler] }]);
+  });
+
+  it('still rebuilds our header when its value is not the variable', () => {
+    const before = { hooks: { Stop: [{ hooks: [{ ...ours(47615).hooks[0], headers: { 'X-Claude-Bridge-Session': 'mine' } }] }] } };
+
+    expect(changed(updateHooks(JSON.stringify(before), 47615))).toEqual({ hooks: { Stop: [ours(47615)] } });
+  });
+
+  it('upgrades them on install too, instead of adding them twice', () => {
+    expect(changed(addHooks(JSON.stringify({ hooks: OLD }), 47615))).toEqual({ hooks: README_HOOKS });
+  });
+
+  it('takes out the old shape and the new one alike (--remove-hooks after an upgrade or before it)', () => {
+    const mixed = { model: 'opus', hooks: { Stop: [oldOurs(47615)], SessionEnd: [ours(50000)] } };
+
+    expect(changed(removeHooks(JSON.stringify(mixed)))).toEqual({ model: 'opus' });
   });
 });
 

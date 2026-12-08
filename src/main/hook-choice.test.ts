@@ -44,7 +44,7 @@ describe('createHookChoice', () => {
 
     expect(status).toMatchObject({ on: false, file, problem: null });
     expect(status.entries.Notification).toEqual([
-      { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] },
+      { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5, headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' }, allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'] }] },
     ]);
     expect(existsSync(file)).toBe(false);
   });
@@ -149,6 +149,45 @@ describe('createHookChoice', () => {
     expect(choice(true, 50000).hooks.refresh()).toMatchObject({ on: true, problem: null });
 
     expect(new Set(ourUrls())).toEqual(new Set(['http://127.0.0.1:50000/hooks']));
+  });
+
+  it('on start, upgrades hooks that are on from the #7 shape to carry the Remote Control id (#8)', () => {
+    const old = { hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } };
+    writeFileSync(file, JSON.stringify(old));
+
+    expect(choice(true).hooks.refresh()).toMatchObject({ on: true, problem: null });
+
+    expect(JSON.parse(readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0]).toMatchObject({
+      headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' },
+      allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'],
+    });
+  });
+
+  it('on start, moves the port and upgrades the #7 shape together', () => {
+    writeFileSync(file, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } }));
+
+    expect(choice(true, 50000).hooks.refresh()).toMatchObject({ on: true, problem: null });
+
+    expect(JSON.parse(readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0]).toEqual({
+      type: 'http',
+      url: 'http://127.0.0.1:50000/hooks',
+      timeout: 5,
+      headers: { 'X-Claude-Bridge-Session': '$CLAUDE_CODE_BRIDGE_SESSION_ID' },
+      allowedEnvVars: ['CLAUDE_CODE_BRIDGE_SESSION_ID'],
+    });
+    const settled = readFileSync(file, 'utf8');
+    choice(true, 50000).hooks.refresh();
+    expect(readFileSync(file, 'utf8')).toBe(settled);
+  });
+
+  it('on start, leaves #7-shape hooks alone while the choice is off or unasked', () => {
+    const old = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } });
+    writeFileSync(file, old);
+
+    choice(false).hooks.refresh();
+    choice(null).hooks.refresh();
+
+    expect(readFileSync(file, 'utf8')).toBe(old);
   });
 
   it('on start, does not add back hooks the user took out by hand', () => {

@@ -24,7 +24,7 @@ export interface HookRow {
   status: Status;
   /** In words; empty for an event with none. */
   meaning: string;
-  /** Each handler the group holds: its URL and timeout. */
+  /** Each handler the group holds: its URL, timeout and the headers it sends. */
   handlers: string[];
 }
 
@@ -37,7 +37,13 @@ export function hookRows(entries: HookEntries): HookRow[] {
       label: group.matcher ? `${event} (${group.matcher})` : event,
       status,
       meaning: text,
-      handlers: group.hooks.map((handler) => `${handler.url}, at most ${handler.timeout} s`),
+      handlers: group.hooks.map((handler) => `${handler.url}, at most ${handler.timeout} s${headersOf(handler.headers)}`),
     }));
   });
+}
+
+/** The names of the headers a handler sends, as words to append; their values are in the exact JSON. */
+function headersOf(headers: Record<string, string> | undefined): string {
+  const names = Object.keys(headers ?? {});
+  return names.length ? `, with header${names.length > 1 ? 's' : ''} ${names.join(', ')}` : '';
 }

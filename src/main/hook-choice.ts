@@ -1,5 +1,5 @@
 import type { HooksStatus } from '../shared/ipc';
-import { addHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
+import { addHooks, hookEntries, removeHooks, updateHooks } from './hook-installer';
 import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
 import { clearSetting, type Settings } from './settings';
 
@@ -27,27 +27,27 @@ const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it ap
  */
 export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   let on = saved;
-  /** Why the start-up move failed, shown until a change goes through or the file is fixed by hand. */
+  /** Why the start-up update (port, Remote Control header) failed, shown until a change goes through or the file is fixed by hand. */
   let standing: string | null = null;
   const entries = hookEntries(port);
 
   /**
    * What the file holds now, read without writing: whether any of our entries are there (exactly
-   * what removeHooks would take out), or why it can't be read. Ours already at the current port
-   * mean a failed start-up move no longer matters.
+   * what removeHooks would take out), or why it can't be read. Ours already up to date (current port,
+   * Remote Control header) mean a failed start-up update no longer matters.
    */
   function inFile(): { on: boolean | null; problem: string | null } {
     const read = readSettingsFile(file);
     if (!read.ok) return { on: null, problem: read.problem };
     const ours = removeHooks(read.text);
     if (ours.kind === 'unreadable') return { on: null, problem: `Couldn't read ${file}: ${ours.reason}.` };
-    if (ours.kind === 'changed' && moveHooks(read.text, port).kind === 'unchanged') standing = null;
+    if (ours.kind === 'changed' && updateHooks(read.text, port).kind === 'unchanged') standing = null;
     return { on: ours.kind === 'changed', problem: null };
   }
 
   /**
    * `on` is whether our entries are in the file (the saved choice if it can't be read); `problem`
-   * is the one given, else a failed start-up move, else why the file can't be read.
+   * is the one given, else a failed start-up update, else why the file can't be read.
    */
   function status(problem: string | null = null): HooksStatus {
     const seen = inFile();
@@ -77,10 +77,13 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
      * there. With none there the file isn't written at all.
      */
     decline: (): HooksStatus => turn(false),
-    /** At start, with hooks on: moves the entries to the current port (not back, if removed by hand). */
+    /**
+     * At start, with hooks on: brings the entries up to date (current port, Remote Control header, #8),
+     * in place; not back, if removed by hand.
+     */
     refresh(): HooksStatus {
       if (on !== true) return status(null);
-      const result = changeSettingsFile(file, (text) => moveHooks(text, port));
+      const result = changeSettingsFile(file, (text) => updateHooks(text, port));
       standing = result.ok ? null : result.problem;
       return status();
     },
