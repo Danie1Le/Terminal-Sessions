@@ -1,10 +1,14 @@
 /**
- * Lockdown rules for the claude.ai view inside the Peek (ADR 0001): which links stay in the Peek and
- * which browser permissions claude.ai gets. Pure, so the rules are tested apart from Electron.
+ * Lockdown rules (#4) for the claude.ai view the Peek embeds (ADR 0001): which links stay in the
+ * Peek and which browser permissions claude.ai gets. Pure, so the rules are tested apart from Electron.
  */
 
-/** Sites the Peek may show: claude.ai itself and Anthropic's sign-in and account pages (ADR 0001). */
-const PEEK_SITES = ['claude.ai', 'anthropic.com'];
+/**
+ * Hosts the Peek shows, matched exactly (#4; ADR 0001 lists no hosts): claude.ai serves both the
+ * app and its own sign-in. Its subdomains (some run by third parties) and anthropic.com open in the
+ * default browser, so nothing but claude.ai renders in the signed-in, address-bar-less Peek.
+ */
+const PEEK_HOSTS = ['claude.ai'];
 
 /**
  * Google's sign-in pages, so "Continue with Google" completes inside the Peek (#4). Exact hosts
@@ -21,9 +25,8 @@ const GOOGLE_SIGN_IN_HOSTS = ['accounts.google.com'];
 export function claudeNavigation(url: string): 'allow' | 'external' | 'block' {
   const parsed = URL.parse(url);
   if (parsed?.protocol !== 'https:' && parsed?.protocol !== 'http:') return 'block';
-  const host = parsed.hostname;
-  const onPeekSite = PEEK_SITES.some((site) => host === site || host.endsWith(`.${site}`));
-  return parsed.protocol === 'https:' && (onPeekSite || isGoogleSignIn(url)) ? 'allow' : 'external';
+  const onPeekHost = PEEK_HOSTS.includes(parsed.hostname);
+  return parsed.protocol === 'https:' && (onPeekHost || isGoogleSignIn(url)) ? 'allow' : 'external';
 }
 
 /** Whether a URL is a page of Google's sign-in flow, which may also open as a popup inside the app. */
