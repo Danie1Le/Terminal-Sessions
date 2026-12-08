@@ -31,26 +31,20 @@ const SHADOW_ALLOWANCE = 16;
 const INDICATOR_WINDOW_WIDTH = INDICATOR_HIT_AREA_WIDTH + CARD_GAP + CARD_WIDTH + SHADOW_ALLOWANCE;
 /** Width of the strip along the edge that brings the hidden Indicator back. */
 const EDGE_STRIP_WIDTH = 4;
-/**
- * #29: the Peek is about as big as a normal claude.ai window: half the work area wide, clamped,
- * and nearly full height, so a Chat or Code session reads comfortably. It hides as soon as the
- * pointer leaves it, so its size doesn't get in the way.
- */
-const PEEK_WIDTH_SHARE = 0.5;
-const PEEK_MIN_WIDTH = 420;
-const PEEK_MAX_WIDTH = 960;
-/** Space left above and below the Peek. */
+/** #56: the Peek is the Framed sheet mockup's size, a narrow panel for the Session list (ADR 0002). */
+const PEEK_WIDTH = 420;
+const PEEK_HEIGHT = 600;
+/** Space kept above and below the Peek when the work area is too short for it. */
 const PEEK_MARGIN = 16;
 
 /**
- * The Peek's size in `workArea`: the #29 rule, shrunk to fit beside the Indicator on a small work
- * area (the 420 minimum gives way rather than spill off screen or cover the Indicator).
+ * The Peek's size in `workArea`: PEEK_WIDTH x PEEK_HEIGHT, shrunk to fit beside the Indicator and
+ * inside the margins on a small work area rather than spill off screen or cover the Indicator.
  */
 function peekSize(workArea: Rect): { width: number; height: number } {
-  const wanted = Math.min(PEEK_MAX_WIDTH, Math.max(PEEK_MIN_WIDTH, Math.round(workArea.width * PEEK_WIDTH_SHARE)));
   return {
-    width: Math.min(wanted, workArea.width - INDICATOR_HIT_AREA_WIDTH),
-    height: workArea.height - 2 * PEEK_MARGIN,
+    width: Math.min(PEEK_WIDTH, workArea.width - INDICATOR_HIT_AREA_WIDTH),
+    height: Math.min(PEEK_HEIGHT, workArea.height - 2 * PEEK_MARGIN),
   };
 }
 

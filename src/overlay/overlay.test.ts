@@ -928,7 +928,8 @@ describe('Status', () => {
 
     after(clock, overlay, PEEK_OPEN_DELAY_MS);
 
-    expect(overlay.view()).toMatchObject({ peek: 'open-unfocused', card: null, status: 'idle' });
+    // Opening reads nothing (#56): the Done stays until its next event or expiry.
+    expect(overlay.view()).toMatchObject({ peek: 'open-unfocused', card: null, status: 'done' });
   });
 
   it('forgets a Code session that ended, so its Status no longer colors the dots', () => {
@@ -1098,6 +1099,90 @@ function leave(clock: FakeClock, overlay: Overlay) {
   after(clock, overlay, PEEK_CLOSE_GRACE_MS);
 }
 
+describe('Done while the Peek shows the Session list (#56, until #60 reads per session)', () => {
+  // The Session list shows no Status yet, so opening the Peek reads nothing: a Done stays white
+  // until the session's next event or its expiry. A Done is never dropped unseen.
+
+  it('keeps a Done after the Peek opens and closes from the Indicator, once its card has gone', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+    after(clock, overlay, CARD_MS);
+
+    hoverOpen(clock, overlay);
+    expect(overlay.view()).toMatchObject({ peek: 'open-unfocused', status: 'done' });
+    leave(clock, overlay);
+
+    expect(overlay.view()).toMatchObject({ peek: 'closed', status: 'done' });
+  });
+
+  it('keeps a Done after the Peek opens from its card and closes', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+
+    hoverOpen(clock, overlay);
+    expect(overlay.view()).toMatchObject({ card: null, status: 'done' });
+    overlay.dispatch({ type: 'escPressed' });
+
+    expect(overlay.view()).toMatchObject({ peek: 'closed', status: 'done' });
+  });
+
+  it('keeps a Done after the hotkey opens and closes the Peek', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    expect(overlay.view().status).toBe('done');
+    overlay.dispatch({ type: 'hotkeyPressed' });
+
+    expect(overlay.view()).toMatchObject({ peek: 'closed', status: 'done' });
+  });
+
+  it('keeps a Done that arrives while the Peek is open, with no card, and after it closes', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch({ type: 'hotkeyPressed' });
+
+    overlay.dispatch(status('b', 'done', 'Finished.'));
+    expect(overlay.view()).toMatchObject({ status: 'done', card: null });
+
+    overlay.dispatch({ type: 'escPressed' });
+    after(clock, overlay, AUTO_HIDE_MS);
+    expect(overlay.view()).toMatchObject({ peek: 'closed', status: 'done' });
+  });
+
+  it('keeps a Done that arrives while the Peek is open after an earlier open from a card', () => {
+    // The #68 review's repro: a card-open used to leave the Code session list "on screen" for good.
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    overlay.dispatch({ type: 'escPressed' });
+    after(clock, overlay, 10_000);
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    overlay.dispatch(status('b', 'done', 'Also finished.'));
+    expect(overlay.view()).toMatchObject({ status: 'done', card: null });
+
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' }); // Only b's Done is left to keep it white.
+    overlay.dispatch({ type: 'escPressed' });
+    expect(overlay.view()).toMatchObject({ peek: 'closed', status: 'done' });
+  });
+
+  it("clears a Done on the session's next event, or when it expires", () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    overlay.dispatch(status('b', 'done', 'Finished.'));
+    overlay.dispatch({ type: 'escPressed' });
+
+    overlay.dispatch(status('a', 'working'));
+    expect(overlay.view().status).toBe('done'); // b's is still there.
+
+    after(clock, overlay, CODE_SESSION_EXPIRY_MS - 1);
+    expect(overlay.view().status).toBe('done');
+    after(clock, overlay, 1);
+    expect(overlay.view().status).toBe('idle');
+  });
+});
+
 describe('Opening the right conversation (#8)', () => {
   it('opens the Peek on the page of the Code session whose Done card is up', () => {
     const { clock, overlay } = hiddenOverlay();
@@ -1108,31 +1193,14 @@ describe('Opening the right conversation (#8)', () => {
     expect(overlay.view()).toMatchObject({ peek: 'open-unfocused', peekPage: 'https://claude.ai/code' });
   });
 
-  it('clears the Done it opened on, and the Indicator hides once the Peek closes', () => {
+  it('resets peekPage once the Peek closes', () => {
     const { clock, overlay } = hiddenOverlay();
     overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/code'));
     hoverOpen(clock, overlay);
 
-    expect(overlay.view().status).toBe('idle');
-    leave(clock, overlay);
-    after(clock, overlay, AUTO_HIDE_MS);
-    expect(overlay.view()).toMatchObject({ indicator: 'hidden', peek: 'closed', peekPage: null });
-  });
-
-  it('clears every Done shown on the page it opened on: one Code session list holds them all', () => {
-    const { clock, overlay } = hiddenOverlay();
-    overlay.dispatch(statusOn('chat', 'done', 'https://claude.ai/chat/c'));
-    overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/code'));
-    overlay.dispatch(statusOn('b', 'done', 'https://claude.ai/code'));
-
-    hoverOpen(clock, overlay);
-    expect(overlay.view().peekPage).toBe('https://claude.ai/code');
     leave(clock, overlay);
 
-    // The Chat lives on a page of its own, so it is still unread.
-    expect(overlay.view().status).toBe('done');
-    hoverOpen(clock, overlay);
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/chat/c', status: 'idle' });
+    expect(overlay.view()).toMatchObject({ peek: 'closed', peekPage: null });
   });
 
   it('opens on the newest Done after its card has gone, from the Indicator', () => {
@@ -1144,9 +1212,6 @@ describe('Opening the right conversation (#8)', () => {
     hoverOpen(clock, overlay);
 
     expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/chat/b', status: 'done' });
-    leave(clock, overlay);
-    hoverOpen(clock, overlay);
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/chat/a', status: 'idle' });
   });
 
   it('opens on a Chat or Code session that Needs approval before one that is Done', () => {
@@ -1181,18 +1246,7 @@ describe('Opening the right conversation (#8)', () => {
     expect(overlay.view()).toMatchObject({ peek: 'open-unfocused', peekPage: null });
   });
 
-  it('stays on the page last viewed once the Done there has been read', () => {
-    const { clock, overlay } = hiddenOverlay();
-    overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/code'));
-    hoverOpen(clock, overlay);
-    leave(clock, overlay);
-
-    hoverOpen(clock, overlay);
-
-    expect(overlay.view().peekPage).toBeNull();
-  });
-
-  it('keeps an unsent draft: a held Peek reopens where it was and leaves the Done unread', () => {
+  it('keeps an unsent draft: a held Peek reopens where it was', () => {
     const { clock, overlay } = hiddenOverlay();
     overlay.dispatch({ type: 'draftChanged', empty: false });
     overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/code'));
@@ -1202,7 +1256,7 @@ describe('Opening the right conversation (#8)', () => {
     expect(overlay.view()).toMatchObject({ peekPage: null, status: 'done' });
     overlay.dispatch({ type: 'escPressed' });
     hoverOpen(clock, overlay);
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'idle' });
+    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'done' });
   });
 
   it('opens on the new reply from the hotkey too', () => {
@@ -1211,7 +1265,7 @@ describe('Opening the right conversation (#8)', () => {
 
     overlay.dispatch({ type: 'hotkeyPressed' });
 
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'idle' });
+    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'done' });
   });
 
   it('does not move an open Peek: the hotkey on a hovered-open Peek keeps its page and a newer Done', () => {
@@ -1225,13 +1279,13 @@ describe('Opening the right conversation (#8)', () => {
     expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/chat/a', status: 'done' });
   });
 
-  it('opens a carded session with no page of its own on the Code session list, and reads its Done', () => {
+  it('opens a carded session with no page of its own on the Code session list', () => {
     const { clock, overlay } = hiddenOverlay();
     overlay.dispatch(status('a', 'done'));
 
     hoverOpen(clock, overlay);
 
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'idle' });
+    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'done' });
   });
 
   it('stays on the page last viewed when the carded Code session has ended', () => {
@@ -1244,51 +1298,26 @@ describe('Opening the right conversation (#8)', () => {
     expect(overlay.view()).toMatchObject({ peek: 'open-unfocused', peekPage: null });
   });
 
-  it('clears a Done that arrives for the page an open Peek shows', () => {
-    const { clock, overlay } = hiddenOverlay();
+  it('keeps a Done that arrives for the page the open Peek was opened on (#56: nothing reads it)', () => {
+    const { overlay } = hiddenOverlay();
     overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/code'));
     overlay.dispatch({ type: 'hotkeyPressed' });
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+
     overlay.dispatch(statusOn('b', 'done', 'https://claude.ai/code'));
 
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'idle', card: null });
-    overlay.dispatch({ type: 'escPressed' });
-    hoverOpen(clock, overlay);
-    expect(overlay.view().peekPage).toBeNull();
+    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'done', card: null });
   });
 
-  it('clears a page-less Done that arrives while the Peek shows the Code session list', () => {
-    const { overlay } = hiddenOverlay();
-    overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/code'));
-    overlay.dispatch({ type: 'hotkeyPressed' });
-
-    overlay.dispatch(status('b', 'done'));
-
-    expect(overlay.view().status).toBe('idle');
-  });
-
-  it('keeps a Done that arrives for another page than the open Peek shows', () => {
-    const { overlay } = hiddenOverlay();
-    overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/chat/a'));
-    overlay.dispatch({ type: 'hotkeyPressed' });
-
-    overlay.dispatch(statusOn('b', 'done', 'https://claude.ai/chat/b'));
-
-    expect(overlay.view().status).toBe('done');
-  });
-
-  it('leaves a Remote Control session Done on viewing the Code session list: its own page reads it', () => {
+  it('opens on the newest Done, a Remote Control session or not', () => {
     const { clock, overlay } = hiddenOverlay();
-    overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_x'));
     overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/code'));
+    overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_x'));
     after(clock, overlay, CARD_MS);
 
     hoverOpen(clock, overlay);
 
-    // The newest Done is /code; the older Remote Control one is on its own page.
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code', status: 'done' });
-    leave(clock, overlay);
-    hoverOpen(clock, overlay);
-    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code/session_x', status: 'idle' });
+    expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code/session_x', status: 'done' });
   });
 
   it('falls through to the newest Needs approval when the carded session has ended', () => {
@@ -1365,103 +1394,5 @@ describe('Opening the right conversation (#8)', () => {
     overlay.dispatch({ type: 'edgeChanged' });
 
     expect(overlay.view()).toMatchObject({ peek: 'closed', peekPage: null });
-  });
-
-  describe('pages viewed inside the Peek', () => {
-    const viewed = (page: string | null) => ({ type: 'pageViewed', page }) as const;
-
-    it('reads a Done conversation the user goes to inside the open Peek', () => {
-      const { clock, overlay } = hiddenOverlay();
-      overlay.dispatch(statusOn('c', 'done', 'https://claude.ai/chat/c'));
-      overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/chat/a'));
-      hoverOpen(clock, overlay);
-      expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/chat/a', status: 'done' });
-
-      overlay.dispatch(viewed('https://claude.ai/chat/c'));
-
-      expect(overlay.view().status).toBe('idle');
-    });
-
-    it('reads a Done at once when it arrives for the page on screen, though the Peek opened with nothing new', () => {
-      const { clock, overlay } = hiddenOverlay();
-      overlay.dispatch(viewed('https://claude.ai/chat/c'));
-      hoverOpen(clock, overlay);
-      expect(overlay.view().peekPage).toBeNull();
-
-      overlay.dispatch(statusOn('c', 'done', 'https://claude.ai/chat/c'));
-
-      expect(overlay.view()).toMatchObject({ status: 'idle', card: null });
-      leave(clock, overlay);
-      after(clock, overlay, AUTO_HIDE_MS);
-      expect(overlay.view()).toMatchObject({ indicator: 'hidden', status: 'idle' });
-    });
-
-    it('keeps a Done unread when it arrives for the page the Peek opened on after the user went elsewhere', () => {
-      const { overlay } = hiddenOverlay();
-      overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_a'));
-      overlay.dispatch({ type: 'hotkeyPressed' });
-      overlay.dispatch(viewed('https://claude.ai/chat/c'));
-
-      overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_a'));
-
-      expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code/session_a', status: 'done' });
-    });
-
-    it('has no page on screen while the Peek shows one claudePage refuses, until an allowed page is back', () => {
-      const { overlay } = hiddenOverlay();
-      overlay.dispatch(viewed('https://claude.ai/code/session_a'));
-      overlay.dispatch({ type: 'hotkeyPressed' });
-      overlay.dispatch(viewed(null)); // /login or /settings: nothing allowed is on screen.
-      overlay.dispatch({ type: 'hotkeyPressed' }); // Close,
-      overlay.dispatch({ type: 'hotkeyPressed' }); // and reopen: still nothing on screen.
-
-      overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_a'));
-      expect(overlay.view().status).toBe('done');
-
-      overlay.dispatch(viewed('https://claude.ai/code/session_a'));
-      expect(overlay.view().status).toBe('idle');
-    });
-
-    it('reads page-less Code sessions on the Code session list, but not a Remote Control session', () => {
-      const { overlay } = hiddenOverlay();
-      overlay.dispatch(viewed('https://claude.ai/chat/c'));
-      overlay.dispatch({ type: 'hotkeyPressed' });
-      overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_x'));
-      overlay.dispatch(status('plain', 'done'));
-
-      overlay.dispatch(viewed('https://claude.ai/code'));
-      expect(overlay.view().status).toBe('done'); // The Remote Control one is still unread.
-      overlay.dispatch(viewed('https://claude.ai/code/session_x'));
-      // Its own page reads only it, so the page-less one was read on the list.
-      expect(overlay.view().status).toBe('idle');
-    });
-
-    it('reads nothing while the Peek is closed, but opening with nothing new reads what is on screen', () => {
-      const { clock, overlay } = hiddenOverlay();
-      overlay.dispatch(viewed('https://claude.ai/code'));
-      // A page-less Code session is never a target once its card has gone; the list shows it.
-      overlay.dispatch(status('plain', 'done'));
-      after(clock, overlay, CARD_MS);
-      expect(overlay.view().status).toBe('done');
-
-      hoverOpen(clock, overlay);
-
-      expect(overlay.view()).toMatchObject({ peekPage: null, status: 'idle' });
-    });
-
-    it('keeps a draft-held Peek on the page on screen, reading what is there', () => {
-      const { clock, overlay } = hiddenOverlay();
-      overlay.dispatch(viewed('https://claude.ai/chat/c'));
-      overlay.dispatch({ type: 'draftChanged', empty: false });
-      overlay.dispatch(statusOn('a', 'done', 'https://claude.ai/chat/a'));
-      overlay.dispatch(statusOn('c', 'done', 'https://claude.ai/chat/c'));
-
-      hoverOpen(clock, overlay);
-
-      // The draft stays on Chat c, so its reply is read; Chat a's is still waiting.
-      expect(overlay.view()).toMatchObject({ peekPage: null, status: 'done' });
-      overlay.dispatch(viewed('https://claude.ai/chat/a'));
-      expect(overlay.view().status).toBe('idle');
-    });
   });
 });

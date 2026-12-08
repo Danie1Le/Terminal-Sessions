@@ -83,12 +83,6 @@ export type OverlayEvent =
   | ({ type: 'status' } & StatusEvent)
   /** A Code session ended (closed, cleared or switched away from): its Status no longer counts. */
   | { type: 'codeSessionEnded'; id: string }
-  /**
-   * claude.ai in the Peek now shows `page` (a load or an in-page switch), already allowlisted by
-   * `claudePage` (#8): while the Peek is open, every Done shown there is read. Null when it shows a
-   * page `claudePage` refuses (/login, /settings): no page is on screen, so no Done clears.
-   */
-  | { type: 'pageViewed'; page: string | null }
   | { type: 'tick' };
 
 /** Statuses from least to most important: the Indicator shows the most important one (spec #1). */
@@ -110,7 +104,8 @@ export interface OverlayView {
   peekOpacity: 'idle' | 'active';
   /**
    * The page the open Peek was opened on, for the Chat or Code session with something new (#8), or
-   * null to stay on the page the user last viewed. Null while closed.
+   * null to stay on the page the user last viewed. Null while closed. Unused since the Peek shows
+   * the Session list (#56); it goes with the claude.ai pages in #61.
    */
   peekPage: string | null;
 }
@@ -147,8 +142,6 @@ export function createOverlay(clock: Clock): Overlay {
   let card: { shown: Card; until: number; id: string } | null = null;
   /** The page the open Peek was opened on (OverlayView.peekPage). */
   let peekPage: string | null = null;
-  /** The page claude.ai shows in the Peek, open or not; null until its first page loads. Reading follows it. */
-  let shownPage: string | null = null;
 
   function rankStatuses() {
     let top = 0; // A loop, not Math.max(...spread), which throws on a huge map.
@@ -171,12 +164,13 @@ export function createOverlay(clock: Clock): Overlay {
   /**
    * Done brings the Indicator back with a card; Needs approval brings it back for the usual time.
    * Working never shows it on its own (spec #1): it only colors the dots when they are shown.
+   *
+   * Nothing reads a Done (#56): the Session list shows no Status yet, so opening the Peek clears
+   * nothing and a Done that arrives while it is open stays, until the session's next event or its
+   * expiry. #60 makes opening a session read it.
    */
-  function onStatus({ id, name, status: reported, firstLine, source, page }: StatusEvent, now: number) {
-    let status = reported;
+  function onStatus({ id, name, status, firstLine, source, page }: StatusEvent, now: number) {
     statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
-    // A Done for the page the open Peek shows is read as it arrives (#8: viewing a Done clears it).
-    if (status === 'done' && peekOpen && shownPage === (page || CODE_SESSIONS_PAGE)) status = 'idle';
     statuses.set(id, { status, expiresAt: source === 'hook' ? now + CODE_SESSION_EXPIRY_MS : null, page });
     if (source === 'hook') evictOldestCodeSession();
     rankStatuses();
@@ -223,27 +217,11 @@ export function createOverlay(clock: Clock): Overlay {
     return entry ? entry.page || CODE_SESSIONS_PAGE : null;
   }
 
-  /**
-   * Every Done shown on `page` is read, so each becomes Idle (#8). On the Code session list that is
-   * the Code sessions with no page of their own; a Remote Control session's Done is on its own
-   * `/code/session_x` page, so only viewing that page clears it.
-   */
-  function markRead(page: string) {
-    for (const entry of statuses.values()) {
-      if ((entry.page || CODE_SESSIONS_PAGE) === page && entry.status === 'done') entry.status = 'idle';
-    }
-    rankStatuses();
-  }
-
   function openPeek() {
     openAt = null;
     // Opening elsewhere would throw away an unsent draft (#4), so a held Peek reopens where it was.
-    if (!peekOpen && !draftHolds) {
-      peekPage = pageFor(targetSession());
-      if (peekPage) shownPage = peekPage; // The shell loads it as the Peek opens.
-    }
+    if (!peekOpen && !draftHolds) peekPage = pageFor(targetSession());
     peekOpen = true;
-    if (shownPage) markRead(shownPage);
     card = null; // The user went for it; the Peek now covers where it was.
   }
 
@@ -329,10 +307,6 @@ export function createOverlay(clock: Clock): Overlay {
           // A card already up for it stays its ~5 s: the reply it announces is still there to read.
           statuses.delete(event.id);
           rankStatuses();
-          break;
-        case 'pageViewed':
-          shownPage = event.page;
-          if (peekOpen && shownPage) markRead(shownPage);
           break;
         case 'tick':
           // Expiry first, so a session that expires now can't be the Peek's target.

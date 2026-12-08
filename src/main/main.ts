@@ -3,6 +3,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { app, globalShortcut, screen } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
+import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
@@ -71,18 +72,7 @@ else app.whenReady().then(() => {
   // Monotonic, so a system clock change can't stretch or skip the auto-hide.
   const clock = performance;
   const overlay = createOverlay(clock);
-  // The Peek reopens on the page last viewed, across restarts too, when nothing is new (#8). The
-  // state machine hears each page too, so a Done clears against the page actually on screen.
-  let lastPage = settings.lastPage;
-  const peek = createPeekWindow(layout, dispatch, {
-    start: lastPage,
-    onViewed: (page) => {
-      dispatch({ type: 'pageViewed', page });
-      if (!page || page === lastPage) return; // A refused page is never the one to reopen on.
-      lastPage = page;
-      writeSettings(settingsFile, { lastPage });
-    },
-  });
+  const peek = createPeekWindow(layout, dispatch);
   let wakeTimer: NodeJS.Timeout | undefined;
   let hooks: HookServer | undefined;
   // The windows are destroyed while the app quits; nothing may draw into or measure them after.
@@ -90,9 +80,20 @@ else app.whenReady().then(() => {
   app.on('before-quit', () => {
     tray?.destroy();
     hooks?.close();
+    stopWatchingSessions();
     quitting = true;
     clearInterval(pointerPoll);
     clearTimeout(wakeTimer);
+  });
+
+  // The Session list (#56): this computer's Code sessions, from Claude Code's transcript files
+  // (read-only), redrawn whenever they change. Only the newest answer is drawn, so a slow read
+  // can't overwrite a newer one.
+  const claudeCode = createClaudeCodeProvider(claudeConfigDir(process.env, homedir()));
+  const stopWatchingSessions = claudeCode.watch(() => {
+    void claudeCode.list().then((sessions) => {
+      if (!quitting) peek.showSessions(sessions);
+    });
   });
 
   /** Feeds one event to the state machine and draws the result. */

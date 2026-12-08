@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
@@ -14,12 +15,25 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 let app: ElectronApplication;
 let page: Page;
 const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
-// Every launch gets a temp Claude Code settings folder and home folder, so the hook installer (#7)
-// can never reach the user's real ~/.claude/settings.json.
+// Every launch gets a temp Claude Code config folder and home folder, so the hook installer (#7)
+// can never reach the user's real ~/.claude/settings.json, and the Peek lists the fixture
+// sessions (#56), never the user's own.
 const claudeDir = mkdtempSync(join(tmpdir(), 'ts-smoke-claude-'));
 const claudeFile = join(claudeDir, 'settings.json');
+const fixtures = join(import.meta.dirname, '..', 'fixtures');
+cpSync(join(fixtures, 'claude-config'), claudeDir, { recursive: true });
 const home = mkdtempSync(join(tmpdir(), 'ts-smoke-home-'));
-const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, HOME: home, USERPROFILE: home };
+// The pretend Claude: the fake `claude` comes first on PATH and logs every call, so a run that
+// would spend the user's tokens shows up in the log instead (spec #54: no test spends tokens).
+const fakeClaudeLog = join(home, 'fake-claude-calls.jsonl');
+const env = {
+  ...process.env,
+  CLAUDE_CONFIG_DIR: claudeDir,
+  HOME: home,
+  USERPROFILE: home,
+  PATH: `${join(fixtures, 'fake-claude')}${delimiter}${process.env.PATH}`,
+  FAKE_CLAUDE_LOG: fakeClaudeLog,
+};
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
 const answered = { claudeHooks: false };
 writeFileSync(join(userData, 'settings.json'), JSON.stringify(answered));
@@ -51,17 +65,17 @@ function windowState(title: string) {
 
 const peekVisible = async () => (await windowState(PEEK)).visible;
 
-/** Acts on the Peek's claude.ai view, found by its partition: run page script, load a URL, or press a key. */
-function inClaudeView(op: { run: string } | { load: string } | { press: string }) {
-  return app.evaluate(({ session, webContents }, op) => {
-    const claude = session.fromPartition('persist:claude');
-    const contents = webContents.getAllWebContents().find((c) => c.session === claude)!;
-    // Run as if from a click, so window.open behaves as it does for the user.
-    if ('run' in op) return contents.executeJavaScript(op.run, true);
-    if ('load' in op) return contents.loadURL(op.load);
-    contents.sendInputEvent({ type: 'keyDown', keyCode: op.press });
-  }, op);
+/** Presses a key in the Peek's page, as the keyboard would. */
+function pressInPeek(key: string) {
+  return app.evaluate(({ BrowserWindow }, [title, key]) => {
+    BrowserWindow.getAllWindows()
+      .find((w) => w.getTitle() === title)!
+      .webContents.sendInputEvent({ type: 'keyDown', keyCode: key });
+  }, [PEEK, key]);
 }
+
+/** The Peek's own page (peek.html). */
+const peekPage = () => app.windows().find((p) => p.url().endsWith('peek.html'))!;
 
 /**
  * Moves the app's cursor, as `screen.getCursorScreenPoint` reports it to the main process, to a
@@ -76,8 +90,8 @@ function moveCursor(x: number, y: number) {
 
 /**
  * Rests the cursor away from the overlay long enough for the main process to see it: midway across
- * the free side of the work area, beside the Peek. A fixed point won't do: the Peek is half the
- * work area wide (#29), so on a small display any one spot is inside it on one edge or the other.
+ * the free side of the work area, beside the Peek. A fixed point won't do: on a small display
+ * any one spot may be inside the Peek on one edge or the other.
  */
 async function moveCursorAway() {
   const x = await app.evaluate(({ BrowserWindow, screen }, title) => {
@@ -136,12 +150,14 @@ async function hiddenDotsSide() {
 const reducedMotion = () => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 /**
- * Where the #29 rule puts the Peek on the right edge of `workArea`: half its width (420-960, but
- * never past the 24 px Indicator), full height less 16 px above and below.
+ * Where #56 puts the Peek on `edge` of `workArea`: 420 x 600 beside the 24 px Indicator, vertically
+ * centred, shrunk to keep 16 px above and below on a short work area.
  */
-function largePeekOnRight(workArea: Electron.Rectangle): Electron.Rectangle {
-  const width = Math.min(960, Math.max(420, Math.round(workArea.width / 2)), workArea.width - 24);
-  return { x: workArea.x + workArea.width - 24 - width, y: workArea.y + 16, width, height: workArea.height - 32 };
+function peekOn(edge: Edge, workArea: Electron.Rectangle): Electron.Rectangle {
+  const width = Math.min(420, workArea.width - 24);
+  const height = Math.min(600, workArea.height - 32);
+  const x = edge === 'left' ? workArea.x + 24 : workArea.x + workArea.width - 24 - width;
+  return { x, y: Math.round(workArea.y + (workArea.height - height) / 2), width, height };
 }
 
 /** Opens the Peek by hovering, recording every x it passes through on the way (the slide-in). */
@@ -251,7 +267,6 @@ describe('Peek window', () => {
         alwaysOnTop: w.isAlwaysOnTop(),
         bounds: w.getBounds(),
         contentBounds: w.getContentBounds(),
-        viewBounds: w.contentView.children[0].getBounds(),
         workArea: screen.getPrimaryDisplay().workArea,
       };
     }, PEEK);
@@ -259,87 +274,27 @@ describe('Peek window', () => {
     expect(win.visible).toBe(false);
     expect(win.alwaysOnTop).toBe(true);
     expect(win.contentBounds).toEqual(win.bounds);
-    expect(win.bounds).toEqual(largePeekOnRight(win.workArea));
-    // claude.ai fills the Peek inside the 8 px frame rim.
-    expect(win.viewBounds).toEqual({ x: 8, y: 8, width: win.bounds.width - 16, height: win.bounds.height - 16 });
+    expect(win.bounds).toEqual(peekOn('right', win.workArea));
   });
 
-  it('shows claude.ai with no Node, in a persistent partition of its own', async () => {
-    const view = await app.evaluate(({ session, webContents }) => {
+  it('shows its own page with no Node in it, and no claude.ai (ADR 0002)', async () => {
+    const view = await app.evaluate(({ BrowserWindow, session, webContents }, title) => {
+      const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
       const claude = session.fromPartition('persist:claude');
-      return {
-        url: webContents.getAllWebContents().find((c) => c.session === claude)?.getURL(),
-        persistent: claude.isPersistent(),
-      };
-    });
-    // What claude.ai's own scripts can reach: no Node require, no Node process.
-    const nodeInPage = await inClaudeView({ run: '[typeof require, typeof globalThis.process?.versions?.node]' });
+      return { childViews: w.contentView.children.length, claudePages: webContents.getAllWebContents().filter((c) => c.session === claude).length };
+    }, PEEK);
+    const nodeInPage = await peekPage().evaluate(() => [typeof require, typeof (globalThis as { process?: unknown }).process]);
 
-    expect(view.url).toMatch(/^https:\/\/claude\.ai\//);
-    expect(view.persistent).toBe(true);
+    expect(view).toEqual({ childViews: 0, claudePages: 0 });
     expect(nodeInPage).toEqual(['undefined', 'undefined']);
   });
 
-  // From here on a stand-in page replaces claude.ai, so the tests can type and watch keys without
-  // signing in. This one runs before any test sends input, so the view has seen no click yet.
-  it('opens outside links in the default browser only right after a click, not from a frame on its own', async () => {
-    await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      (globalThis as { opened?: string[] }).opened = opened;
-      shell.openExternal = async (url) => void opened.push(url);
-    });
-    const opened = () => app.evaluate(() => (globalThis as { opened?: string[] }).opened);
-    await inClaudeView({ load: 'data:text/html,<p>stand-in</p>' });
-
-    // An iframe opening a link by itself, with no click anywhere.
-    await inClaudeView({
-      run: `document.body.insertAdjacentHTML('beforeend', '<iframe srcdoc="<script>window.open(&quot;https://example.com/no-click&quot;)</script>"></iframe>')`,
-    });
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    expect(await opened()).toEqual([]);
-
-    await hoverIndicatorUntilPeekOpens();
-    await app.evaluate(({ session, webContents }) => {
-      const claude = session.fromPartition('persist:claude');
-      const contents = webContents.getAllWebContents().find((c) => c.session === claude)!;
-      for (const type of ['mouseDown', 'mouseUp'] as const) contents.sendInputEvent({ type, x: 10, y: 10, button: 'left', clickCount: 1 });
-    });
-    await inClaudeView({ run: `window.open('https://example.com/clicked'), true` });
-    await expect.poll(opened, { timeout: 2_000 }).toEqual(['https://example.com/clicked']);
-
-    await inClaudeView({ press: 'Escape' });
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-  });
-
-  it('opens without taking focus after resting on the Indicator; Esc closes it and still reaches the page', async () => {
-    await inClaudeView({ load: 'data:text/html,<div id="box" contenteditable="true"></div>' });
-    await inClaudeView({ run: `addEventListener('keydown', (e) => { if (e.key === 'Escape') window.sawEsc = true })` });
-
+  it('opens without taking focus after resting on the Indicator; Esc closes it', async () => {
     await hoverIndicatorUntilPeekOpens();
     expect((await windowState(PEEK)).focused).toBe(false);
 
-    await inClaudeView({ press: 'Escape' });
+    await pressInPeek('Escape');
 
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-    expect(await inClaudeView({ run: 'window.sawEsc === true' })).toBe(true);
-  });
-
-  it('stays open after the pointer leaves while a draft is unsent, closes once it is cleared, and opens again', async () => {
-    await hoverIndicatorUntilPeekOpens();
-
-    // Like a paste into claude.ai's editor: the focused box fills with no input event.
-    await inClaudeView({ run: `box.focus(); box.textContent = 'pasted reply'` });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await moveCursorAway();
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    expect(await peekVisible()).toBe(true);
-
-    // claude.ai empties the box itself on send, without an input event.
-    await inClaudeView({ run: `box.textContent = ''` });
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-
-    await hoverIndicatorUntilPeekOpens();
-    await inClaudeView({ press: 'Escape' });
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
@@ -353,7 +308,7 @@ describe('Peek window', () => {
 
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
     await hoverIndicatorUntilPeekOpens();
-    await inClaudeView({ press: 'Escape' });
+    await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
@@ -368,34 +323,140 @@ describe('Peek window', () => {
       expect(slide.xs.every((x) => x >= slide.final)).toBe(true);
       expect(slide.xs.at(-1)).toBe(slide.final);
     }
-    // Open, it is still the large Peek, fully inside the work area (the slide never resizes it).
-    expect(slide.bounds).toEqual(largePeekOnRight(slide.workArea));
-    await inClaudeView({ press: 'Escape' });
+    // Open, it is still the same size, fully inside the work area (the slide never resizes it).
+    expect(slide.bounds).toEqual(peekOn('right', slide.workArea));
+    await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
+});
 
-  // Google's sign-in page is stood in for too (claude-stand-in.cjs serves the whole partition).
-  it('opens Google sign-in as a popup in the same partition, and returns to claude.ai in the Peek', async () => {
-    const popupState = () =>
-      app.evaluate(({ BrowserWindow, session }) => {
-        const claude = session.fromPartition('persist:claude');
-        const popup = BrowserWindow.getAllWindows().find((w) => w.webContents.session === claude);
-        return popup && { url: popup.webContents.getURL(), alwaysOnTop: popup.isAlwaysOnTop() };
-      });
+describe('Session list (#56)', () => {
+  const projects = join(claudeDir, 'projects');
+  /** Each row as the user reads it: Provider mark, title, where, age, and any note. */
+  const rows = () =>
+    peekPage().$$eval('#sessions > li', (items) =>
+      items.map((li) => ({
+        mark: li.querySelector('.mark')?.textContent,
+        title: li.querySelector('.title')?.textContent,
+        where: li.querySelector('.where')?.textContent,
+        age: li.querySelector('.age')?.textContent,
+        note: li.querySelector('.note')?.textContent ?? null,
+      })),
+    );
+  const titles = async () => (await rows()).map((row) => row.title);
+  /** Every file and folder under the fixture projects, with each file's text and modified time. */
+  const snapshot = () =>
+    Object.fromEntries(
+      readdirSync(projects, { recursive: true, encoding: 'utf8' }).map((name) => {
+        const path = join(projects, name);
+        const info = statSync(path);
+        return [name, info.isFile() ? `${info.mtimeMs} ${readFileSync(path, 'utf8')}` : 'folder'];
+      }),
+    );
+  let before: Record<string, string>;
+  beforeAll(() => (before = snapshot()));
 
-    await inClaudeView({ run: `window.open('https://accounts.google.com/o/oauth2/v2/auth', 'google'), true` });
-    await expect.poll(async () => (await popupState())?.url ?? '', { timeout: 10_000 }).toMatch(/^https:\/\/accounts\.google\.com\//);
-    expect((await popupState())?.alwaysOnTop).toBe(true);
+  it("opens on this computer's Code sessions, newest first, each with its title, project, Provider and age", async () => {
+    await hoverIndicatorUntilPeekOpens();
 
-    // The flow's last step: Google sends the popup back to claude.ai.
-    await app.evaluate(({ BrowserWindow, session }) => {
-      const claude = session.fromPartition('persist:claude');
-      const popup = BrowserWindow.getAllWindows().find((w) => w.webContents.session === claude)!;
-      void popup.webContents.executeJavaScript(`location.href = 'https://claude.ai/'`);
+    await expect.poll(titles, { timeout: 5_000 }).toEqual([
+      'Review the spike #2 write-up',
+      'Move the contact form to its own route',
+      'Sync the PowerShell profile across machines',
+    ]);
+    expect((await rows()).map(({ mark, where, note }) => ({ mark, where, note }))).toEqual([
+      { mark: 'CC', where: 'Claude Code · terminal-sessions', note: null },
+      { mark: 'CC', where: 'Claude Code · portfolio-site', note: null },
+      { mark: 'CC', where: 'Claude Code · dotfiles', note: null },
+    ]);
+    // The fixture sessions are days old: each row says when, in the list's short form.
+    for (const { age } of await rows()) expect(age).toMatch(/^(\d+ d|\d+ \w{3}( \d{4})?)$/);
+  });
+
+  it('shows a new session file, and new lines in one, without a restart', async () => {
+    const folder = join(projects, 'C--work-new-app');
+    mkdirSync(folder);
+    const file = join(folder, '4d0a6b32-0e5b-4c7d-9f80-1b2c3d4e5f44.jsonl');
+    const line = (entry: object) => `${JSON.stringify({ sessionId: '4d0a6b32', cwd: 'C:\\work\\new-app', timestamp: new Date().toISOString(), ...entry })}\n`;
+    writeFileSync(file, line({ type: 'user', message: { role: 'user', content: 'Set up the new app' } }));
+
+    await expect.poll(titles, { timeout: 5_000 }).toContain('Set up the new app');
+    expect((await rows())[0]).toMatchObject({ title: 'Set up the new app', where: 'Claude Code · new-app', age: 'now' });
+
+    appendFileSync(file, line({ type: 'ai-title', aiTitle: 'Scaffold the new app' }));
+    await expect.poll(async () => (await titles())[0], { timeout: 5_000 }).toBe('Scaffold the new app');
+  });
+
+  it('lists a session it cannot read with a short note, and keeps working', async () => {
+    // A file with nothing readable in it: listed with the note.
+    writeFileSync(join(projects, 'C--work-new-app', 'unreadable.jsonl'), '\u0000\u0001 not json\n{"type": "user", "message"');
+    // A folder named like a transcript is no file at all: skipped, never opened (a FIFO would block).
+    mkdirSync(join(projects, 'C--work-new-app', 'folder.jsonl'));
+    // A half-written line at the end of a live session is skipped, the rest still shown.
+    appendFileSync(join(projects, 'C--work-new-app', '4d0a6b32-0e5b-4c7d-9f80-1b2c3d4e5f44.jsonl'), '{"type":"assistant","mess');
+
+    await expect.poll(async () => (await rows()).find((row) => row.note !== null), { timeout: 5_000 }).toMatchObject({
+      title: 'Untitled session',
+      note: 'Couldn’t read this session’s file',
     });
+    expect(await titles()).toContain('Scaffold the new app');
+    expect((await rows()).filter((row) => row.note !== null)).toHaveLength(1);
+    expect(await peekVisible()).toBe(true);
+  });
 
-    await expect.poll(popupState, { timeout: 5_000 }).toBeUndefined();
-    await expect.poll(() => inClaudeView({ run: 'location.origin' }), { timeout: 10_000 }).toBe('https://claude.ai');
+  it('draws transcript text as text, never as markup', async () => {
+    const title = '<img src=x onerror="document.title=1"><b>bold</b> & co';
+    writeFileSync(join(projects, 'C--work-new-app', 'markup.jsonl'), `${JSON.stringify({ type: 'custom-title', customTitle: title, timestamp: new Date().toISOString() })}\n`);
+
+    await expect.poll(titles, { timeout: 5_000 }).toContain(title);
+    expect(await peekPage().locator('#sessions img, #sessions b').count()).toBe(0);
+  });
+
+  it('sends nothing off the computer: the page can make no request', async () => {
+    let requests = 0;
+    const server = createHttpServer((_req, res) => {
+      requests++;
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+
+    await peekPage().evaluate(async (url) => {
+      await fetch(url).catch(() => {});
+      await new Promise((resolve) => Object.assign(new Image(), { src: url, onerror: resolve, onload: resolve }));
+    }, url);
+    server.close();
+
+    expect(requests).toBe(0);
+  });
+
+  it('changed none of the fixture transcripts it read, and never ran the `claude` program', async () => {
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+
+    const after = snapshot();
+    for (const [name, content] of Object.entries(before)) expect(after[name], name).toBe(content);
+    expect(existsSync(fakeClaudeLog)).toBe(false);
+  });
+
+  it('says so when there are no Code sessions, and lists them again once they are back', async () => {
+    const saved = mkdtempSync(join(tmpdir(), 'ts-smoke-projects-'));
+    cpSync(projects, saved, { recursive: true });
+    rmSync(projects, { recursive: true, maxRetries: 5 });
+    try {
+      await hoverIndicatorUntilPeekOpens();
+      await expect.poll(() => peekPage().locator('#empty').isVisible(), { timeout: 5_000 }).toBe(true);
+      expect(await peekPage().locator('#scope').textContent()).toBe('0 sessions on this computer');
+      expect(await rows()).toEqual([]);
+    } finally {
+      cpSync(saved, projects, { recursive: true });
+      rmSync(saved, { recursive: true, force: true });
+    }
+
+    await expect.poll(() => peekPage().locator('#empty').isVisible(), { timeout: 5_000 }).toBe(false);
+    expect(await peekPage().locator('#scope').textContent()).toMatch(/^\d+ sessions on this computer$/);
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 });
 
@@ -440,7 +501,7 @@ describe('Position across restarts', () => {
       expect(slide.xs.every((x) => x <= slide.final)).toBe(true);
       expect(slide.xs.at(-1)).toBe(slide.final);
     }
-    await inClaudeView({ press: 'Escape' });
+    await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 });
@@ -485,116 +546,6 @@ describe('Status from Claude Code hooks (#6)', () => {
   });
 });
 
-describe('Opening the right conversation (#8)', () => {
-  /** Every page the claude.ai view has requested since launch (claude-stand-in.cjs serves them all). */
-  const claudePages = () => app.evaluate(() => (globalThis as unknown as { claudePages: string[] }).claudePages);
-  const savedPage = () => JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')).lastPage;
-  const chat = 'https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666';
-
-  beforeAll(async () => {
-    await app.close();
-    await launch(); // A fresh list of the pages claude.ai's view requested.
-  });
-
-  it('hovering the Done card of a Code session with Remote Control on opens its own page', async () => {
-    await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
-    await postHook({ session_id: 's4', hook_event_name: 'Stop', last_assistant_message: 'Done.' }, { 'X-Claude-Bridge-Session': 'session_01SmokeTest' });
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
-
-    await moveCursorOntoIndicator('#card');
-
-    await expect.poll(async () => (await claudePages()).at(-1), { timeout: 5_000 }).toBe('https://claude.ai/code/session_01SmokeTest');
-    await expect.poll(savedPage, { timeout: 2_000 }).toBe('https://claude.ai/code/session_01SmokeTest');
-    await moveCursorAway();
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-  });
-
-  it('hovering the Done card opens the Peek on the Code session list without a good id, clears the Done, and remembers the page', async () => {
-    await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
-    // Hook data is untrusted: a page named in the payload, or a malformed id, is never followed.
-    const payload = { session_id: 's3', hook_event_name: 'Stop', last_assistant_message: 'Done.', page: 'https://evil.example/', url: 'https://evil.example/' };
-    await postHook(payload, { 'X-Claude-Bridge-Session': 'session_01/../../settings' });
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
-
-    await moveCursorOntoIndicator('#card');
-
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(true);
-    await expect.poll(async () => (await claudePages()).at(-1), { timeout: 5_000 }).toBe('https://claude.ai/code');
-    expect((await claudePages()).every((url) => url.startsWith('https://claude.ai/'))).toBe(true);
-    expect(await indicator().getAttribute('data-status')).toBe('idle');
-    await expect.poll(savedPage, { timeout: 2_000 }).toBe('https://claude.ai/code');
-
-    await moveCursorAway();
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-    await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
-  });
-
-  it('with nothing new, reopens on the page last viewed, also after a restart', async () => {
-    // claude.ai moves between Chats in-page; a full load counts the same.
-    await inClaudeView({ load: `${chat}?from=sidebar` });
-    await expect.poll(savedPage, { timeout: 2_000 }).toBe(chat);
-    const seen = (await claudePages()).length;
-
-    await hoverIndicatorUntilPeekOpens('left');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect((await claudePages()).length).toBe(seen);
-    await inClaudeView({ press: 'Escape' });
-
-    await app.close();
-    await launch();
-    await expect.poll(async () => (await claudePages())[0], { timeout: 5_000 }).toBe(chat);
-    await hoverIndicatorUntilPeekOpens('left');
-    expect(await claudePages()).toEqual([chat]);
-    await inClaudeView({ press: 'Escape' });
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-  });
-
-  it("reads a Done once claude.ai switches to its page in-page, remembers that page, and reads the next Done there on arrival", async () => {
-    const rcPage = 'https://claude.ai/code/session_01InPage';
-    const done = () => postHook({ session_id: 's5', hook_event_name: 'Stop', last_assistant_message: 'Done.' }, { 'X-Claude-Bridge-Session': 'session_01InPage' });
-    await hoverIndicatorUntilPeekOpens('left'); // Nothing new: it stays on the Chat.
-    await done();
-    await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('done');
-    const seen = (await claudePages()).length;
-
-    // How claude.ai moves between Chats and Code sessions: no load, just a history entry.
-    await inClaudeView({ run: `history.pushState({}, '', '/code/session_01InPage?from=list')` });
-
-    await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('idle');
-    await expect.poll(savedPage, { timeout: 2_000 }).toBe(rcPage);
-    expect((await claudePages()).length).toBe(seen);
-    await done();
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(await indicator().getAttribute('data-status')).toBe('idle');
-    await inClaudeView({ press: 'Escape' });
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-  });
-
-  it('keeps a draft-held Peek where it is when a new reply would open it elsewhere', async () => {
-    await hoverIndicatorUntilPeekOpens('left');
-    await inClaudeView({ run: `document.body.insertAdjacentHTML('beforeend', '<div id="box" contenteditable="true"></div>'); box.focus(); box.textContent = 'unsent'` });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    // A display change closes the Peek; the draft still holds it for its next open.
-    await app.evaluate(({ screen }) => void screen.emit('display-metrics-changed'));
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-    await moveCursorAway();
-    await postHook({ session_id: 's6', hook_event_name: 'Stop', last_assistant_message: 'Done.' }, { 'X-Claude-Bridge-Session': 'session_01Elsewhere' });
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
-    const seen = (await claudePages()).length;
-
-    await moveCursorOntoIndicator('#card');
-
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect((await claudePages()).length).toBe(seen);
-    expect(await inClaudeView({ run: '[location.pathname, box.textContent]' })).toEqual(['/code/session_01InPage', 'unsent']);
-    expect(await indicator().getAttribute('data-status')).toBe('done'); // Its page was never shown.
-    await inClaudeView({ run: `box.textContent = ''` });
-    await inClaudeView({ press: 'Escape' });
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-  });
-});
-
 describe('Background behaviour (#10)', () => {
   it('re-places the overlay on the chosen edge when the primary display changes', async () => {
     // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the edge (left) stays.
@@ -610,7 +561,7 @@ describe('Background behaviour (#10)', () => {
     }, [INDICATOR, PEEK]);
 
     expect(moved.indicator).toMatchObject({ x: moved.shifted.x, y: moved.shifted.y, height: moved.shifted.height });
-    expect(moved.peek).toMatchObject({ x: moved.shifted.x + 24, y: moved.shifted.y + 16, height: moved.shifted.height - 32 });
+    expect(moved.peek).toEqual(peekOn('left', moved.shifted));
 
     // And back when the display returns.
     const restored = await app.evaluate(({ BrowserWindow, screen }, title) => {
@@ -689,10 +640,9 @@ describe('Global hotkey (#5)', () => {
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(() => windowState(PEEK), { timeout: 3_000 }).toEqual({ visible: true, focused: true });
-    const claudeFocused = await app.evaluate(({ session, webContents }) =>
-      webContents.getAllWebContents().find((c) => c.session === session.fromPartition('persist:claude'))!.isFocused(),
-    );
-    expect(claudeFocused).toBe(true);
+    // The keys reach the Peek's page: Tab moves into the list, where the arrow keys scroll it.
+    await pressInPeek('Tab');
+    await expect.poll(() => peekPage().evaluate(() => document.activeElement?.id), { timeout: 2_000 }).toBe('list');
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
@@ -704,7 +654,7 @@ describe('Global hotkey (#5)', () => {
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(true);
 
-    await inClaudeView({ press: 'Escape' });
+    await pressInPeek('Escape');
 
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
   });
@@ -929,7 +879,8 @@ describe('Claude Code hooks consent (#7)', () => {
     await expect.poll(() => consent.locator('#status').textContent()).toMatch(/not plain JSON/);
     expect(consentOpen()).toBe(true);
     expect(readFileSync(claudeFile, 'utf8')).toBe(commented);
-    expect(readdirSync(claudeDir)).toEqual(['settings.json']);
+    // No backup, nothing else written: only the fixture transcripts (#56) beside the file.
+    expect(readdirSync(claudeDir).toSorted()).toEqual(['projects', 'settings.json']);
   });
 
   it('adds them on yes, and --remove-hooks takes exactly them out again, forgets the answer and quits', async () => {
