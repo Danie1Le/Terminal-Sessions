@@ -11,8 +11,8 @@ Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/d
 - **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port (entries you deleted by hand stay deleted). Any `http` hook to `http://127.0.0.1:<port>/hooks` counts as Terminal-Sessions' own, so entries added by hand from below are taken over rather than doubled.
 - **Don't add** writes nothing, and the app works as before; Code sessions on this computer just don't color the dots. Closing the window without answering asks again next start.
 - Settings… in the tray has a **Code session Status** switch: off removes exactly these entries (at any port) and nothing else; on adds them.
-- If the file isn't plain JSON (comments, trailing commas or a typo), nothing is written and the window or Settings says so.
-- Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries and quits): `npx electron . --remove-hooks` from a checkout. An installer's uninstall step will run the same.
+- If the file isn't plain JSON (comments, trailing commas or a typo) or is read-only, nothing is written and the window or Settings says so.
+- Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries, forgets your answer so a reinstall asks again, and quits; exit code 1 with the reason if it couldn't): `npx electron . --remove-hooks` from a checkout. An installer's uninstall step will run the same.
 
 The entries, also how to add them by hand (merge into the `hooks` object; each event takes a list):
 

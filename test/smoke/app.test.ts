@@ -796,7 +796,7 @@ describe('Claude Code hooks consent (#7)', () => {
     expect(readdirSync(claudeDir)).toEqual(['settings.json']);
   });
 
-  it('adds them on yes, and --remove-hooks takes exactly them out again and quits', async () => {
+  it('adds them on yes, and --remove-hooks takes exactly them out again, forgets the answer and quits', async () => {
     writeFileSync(claudeFile, before);
     const consent = await windowOf('consent.html');
 
@@ -812,6 +812,6 @@ describe('Claude Code hooks consent (#7)', () => {
 
     expect(code).toBe(0);
     expect(readFileSync(claudeFile, 'utf8')).toBe(before);
-    expect(savedChoice()).toBe(false);
+    expect(savedChoice()).toBeUndefined(); // Forgotten: a reinstall asks again.
   });
 });
