@@ -184,7 +184,7 @@ else app.whenReady().then(() => {
     preload: 'consent-preload.js',
     title: 'Terminal-Sessions: Code session Status',
     width: 520,
-    height: 620,
+    height: 720,
   });
   const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
   handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);

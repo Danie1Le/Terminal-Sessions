@@ -733,7 +733,7 @@ describe('Claude Code hooks consent (#7)', () => {
     const consent = await windowOf('consent.html');
 
     await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
-    const entries = JSON.parse((await consent.locator('#entries').textContent())!);
+    const entries = JSON.parse((await consent.locator('#json').textContent())!);
     expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
     expect(entries.hooks.Notification).toEqual([
       { matcher: 'permission_prompt', hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] },
