@@ -12,12 +12,12 @@ import { startHookServer, type HookServer } from './hook-server';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
 import { handleFrom, isBoolean, isUndefined, onRectFrom } from './ipc-input';
+import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
 import { isHotkeyText, readSettings, writeSettings, type Settings } from './settings';
-import { createLocalWindow } from './local-window';
 import { createTray, type AppTray } from './tray';
 
 /**
