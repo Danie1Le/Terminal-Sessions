@@ -1,7 +1,7 @@
 import type { HooksStatus } from '../shared/ipc';
 import { addHooks, hookEntries, moveHooks, removeHooks } from './hook-installer';
 import { changeSettingsFile } from './hook-settings-file';
-import type { Settings } from './settings';
+import { clearSetting, type Settings } from './settings';
 
 /** What the hook choice works on: the Claude Code settings file, the hook port, and the app's saved choice. */
 export interface HookChoiceDeps {
@@ -11,9 +11,12 @@ export interface HookChoiceDeps {
   port: number;
   /** The choice saved so far; null until the consent screen is answered. */
   saved: boolean | null;
-  /** Saves a new choice to the app's settings. */
-  save(changes: Pick<Settings, 'claudeHooks'>): void;
+  /** Saves a new choice to the app's settings; false if it couldn't. */
+  save(changes: Pick<Settings, 'claudeHooks'>): boolean;
 }
+
+/** Shown when the Claude Code settings agree with a choice the app's own settings couldn't keep. */
+const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it applies until the app quits.";
 
 /**
  * The user's yes or no to Terminal-Sessions' Claude Code hooks (#7), shared by the first-run consent
@@ -25,9 +28,10 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
   const entries = hookEntries(port);
   const status = (problem: string | null): HooksStatus => ({ on, file, entries, problem });
 
-  function record(next: boolean) {
+  /** Notes the choice and saves it; the status says so if it couldn't be saved. */
+  function record(next: boolean): HooksStatus {
     on = next;
-    save({ claudeHooks: next });
+    return status(save({ claudeHooks: next }) ? null : UNSAVED);
   }
 
   return {
@@ -35,15 +39,10 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
     /** Adds (true) or removes (false) exactly our entries, then saves the choice. */
     turn(next: boolean): HooksStatus {
       const result = changeSettingsFile(file, next ? (text) => addHooks(text, port) : removeHooks);
-      if (!result.ok) return status(result.problem);
-      record(next);
-      return status(null);
+      return result.ok ? record(next) : status(result.problem);
     },
     /** No on the consent screen: saved, and the Claude Code settings are not touched at all. */
-    decline(): HooksStatus {
-      record(false);
-      return status(null);
-    },
+    decline: (): HooksStatus => record(false),
     /** At start, with hooks on: moves the entries to the current port (not back, if removed by hand). */
     refresh(): HooksStatus {
       if (on !== true) return status(null);
@@ -51,4 +50,19 @@ export function createHookChoice({ file, port, saved, save }: HookChoiceDeps) {
       return status(result.ok ? null : result.problem);
     },
   };
+}
+
+/**
+ * `--remove-hooks` (#7, README), what an uninstaller runs: takes our entries out of the Claude Code
+ * settings `file`, then clears the saved choice in the app's `settingsFile`, so a reinstall asks
+ * again. Exit code 1 and the reason when the file can't be changed (both left as they were) or the
+ * choice can't be cleared.
+ */
+export function removeHooksAndForget(file: string, settingsFile: string): { code: 0 | 1; message: string | null } {
+  const result = changeSettingsFile(file, removeHooks);
+  if (!result.ok) return { code: 1, message: result.problem };
+  if (!clearSetting(settingsFile, 'claudeHooks')) {
+    return { code: 1, message: `Removed the hooks from ${file}, but couldn't clear the saved choice in ${settingsFile}.` };
+  }
+  return { code: 0, message: null };
 }

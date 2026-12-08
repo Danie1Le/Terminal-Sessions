@@ -6,7 +6,7 @@ import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
-import { createHookChoice } from './hook-choice';
+import { removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
 import { startHookServer, type HookServer } from './hook-server';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
@@ -17,7 +17,7 @@ import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
-import { isHotkeyText, readSettings, writeSettings, type Settings } from './settings';
+import { isHotkeyText, readSettings, writeSettings } from './settings';
 import { createTray, type AppTray } from './tray';
 
 /**
@@ -38,24 +38,10 @@ let tray: AppTray | undefined;
 
 const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 
-/**
- * The user's yes or no to the hooks (#7), on their global Claude Code settings (CLAUDE_CONFIG_DIR,
- * as Claude Code reads it) and the app's settings at `settingsFile`.
- */
-function hookChoiceFor(settingsFile: string, settings: Settings) {
-  return createHookChoice({
-    file: claudeSettingsFile(process.env, homedir()),
-    port: settings.hookPort,
-    saved: settings.claudeHooks,
-    save: (changes) => writeSettings(settingsFile, changes),
-  });
-}
-
 if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
-  const settingsFile = appSettingsFile();
-  const { problem } = hookChoiceFor(settingsFile, readSettings(settingsFile)).turn(false);
-  if (problem) console.error(problem);
-  app.exit(problem ? 1 : 0);
+  const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile());
+  if (message) console.error(message);
+  app.exit(code);
 }
 // One copy at a time (#10): a manual start while the login item's copy runs would add a second
 // Indicator and tray icon. The second launch quits at once; the running copy carries on.
