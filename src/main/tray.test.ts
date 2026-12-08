@@ -1,5 +1,6 @@
 import type { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Edge } from './placement';
 
 // The real tray can't be clicked from a test, so Electron is replaced at the module boundary
 // with a Tray that records which menu it shows.
@@ -32,16 +33,26 @@ vi.mock('electron', async () => {
 
 const { createTray } = await import('./tray');
 
+interface MenuItem {
+  label?: string;
+  type?: string;
+  checked?: boolean;
+  submenu?: MenuItem[];
+  click?(): void;
+}
+
 type FakeTray = EventEmitter & {
-  contextMenu: { items: { label: string; click(): void }[] };
+  contextMenu: { items: MenuItem[] };
   poppedUp: unknown[];
 };
 
-function trayOn(platform: NodeJS.Platform): FakeTray {
+function trayOn(platform: NodeJS.Platform, edge: Edge = 'right', onEdgeChosen = vi.fn()): FakeTray {
   vi.stubGlobal('process', { ...process, platform });
-  createTray();
+  createTray(edge, onEdgeChosen);
   return electron.trays.at(-1) as FakeTray;
 }
+
+const item = (items: MenuItem[], label: string) => items.find((item) => item.label === label)!;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -67,8 +78,27 @@ describe('Tray', () => {
   it('quits the app from its Quit item', () => {
     const tray = trayOn('win32');
 
-    tray.contextMenu.items.find((item) => item.label.startsWith('Quit'))!.click();
+    item(tray.contextMenu.items, 'Quit Terminal-Sessions').click!();
 
     expect(electron.quit).toHaveBeenCalledOnce();
+  });
+
+  it.each(['left', 'right'] as const)('offers Left and Right under Position, with the current edge (%s) checked', (edge) => {
+    const position = item(trayOn('win32', edge).contextMenu.items, 'Position').submenu!;
+
+    expect(position.map(({ label, type, checked }) => ({ label, type, checked }))).toEqual([
+      { label: 'Left', type: 'radio', checked: edge === 'left' },
+      { label: 'Right', type: 'radio', checked: edge === 'right' },
+    ]);
+  });
+
+  it('reports the edge the user chooses', () => {
+    const onEdgeChosen = vi.fn();
+    const position = item(trayOn('win32', 'right', onEdgeChosen).contextMenu.items, 'Position').submenu!;
+
+    item(position, 'Left').click!();
+    item(position, 'Right').click!();
+
+    expect(onEdgeChosen.mock.calls).toEqual([['left'], ['right']]);
   });
 });

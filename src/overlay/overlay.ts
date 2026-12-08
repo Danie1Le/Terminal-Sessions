@@ -40,6 +40,8 @@ export type OverlayEvent =
   /** Whether the text box in the Peek holds unsent text. */
   | { type: 'draftChanged'; empty: boolean }
   | { type: 'escPressed' }
+  /** The user moved the Indicator to the other screen edge from the tray (#18). */
+  | { type: 'edgeChanged' }
   | { type: 'tick' };
 
 /** What the overlay shows right now. The window shell renders exactly this. */
@@ -134,6 +136,13 @@ export function createOverlay(clock: Clock): Overlay {
           if (!peekOpen) break;
           draftHolds = false;
           closePeek();
+          break;
+        case 'edgeChanged':
+          // The Peek can't follow mid-slide, so it closes; a draft still holds it when it next opens.
+          if (peekOpen) closePeek();
+          openAt = null; // The dots moved out from under the pointer.
+          // Show where the Indicator went, then hide on the usual schedule.
+          if (!pointerInHotZone) hideAt = now + AUTO_HIDE_MS;
           break;
         case 'tick':
           if (hideAt !== null && now >= hideAt) hideAt = null;
