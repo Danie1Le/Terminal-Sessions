@@ -5,7 +5,7 @@ import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import { IPC } from '../shared/ipc';
 import { createClaudeView } from './claude-view';
 import { onBooleanFrom } from './ipc-input';
-import type { Placement } from './placement';
+import type { Placement, Rect } from './placement';
 
 /** How much of the blurred frame shows around claude.ai (on the 4 px grid). */
 const FRAME_INSET = 8;
@@ -38,7 +38,6 @@ const FRAME_MS = 16;
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
   let current = initial;
-  const { width, height } = initial.peek;
 
   const win = new BrowserWindow({
     ...initial.peek,
@@ -66,7 +65,10 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   void win.loadFile(path.join(__dirname, 'renderer', 'peek.html'));
 
   const claude = createClaudeView();
-  claude.setBounds({ x: FRAME_INSET, y: FRAME_INSET, width: width - 2 * FRAME_INSET, height: height - 2 * FRAME_INSET });
+  /** Insets claude.ai in a Peek of `peek`'s size; its size follows the work area (#29). */
+  const fitClaude = ({ width, height }: Rect) =>
+    claude.setBounds({ x: FRAME_INSET, y: FRAME_INSET, width: width - 2 * FRAME_INSET, height: height - 2 * FRAME_INSET });
+  fitClaude(initial.peek);
   claude.setBorderRadius(VIEW_RADIUS);
   win.contentView.addChildView(claude);
 
@@ -138,7 +140,9 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   /** Moves the Peek to `placement`'s edge. Close it first (main.ts does): an open one would jump. */
   function place(placement: Placement) {
     current = placement;
-    if (!win.isDestroyed()) win.setBounds(placement.peek);
+    if (win.isDestroyed()) return;
+    win.setBounds(placement.peek);
+    fitClaude(placement.peek);
   }
 
   return { render, place };

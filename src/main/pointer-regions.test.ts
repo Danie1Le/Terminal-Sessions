@@ -30,6 +30,16 @@ describe('pointer regions on the right edge', () => {
     expect(pointerRegions({ x: 1896, y: 520 }, right, true)).toEqual({ ...nowhere, inHotZone: true, onIndicator: true });
     expect(pointerRegions({ x: 1895, y: 520 }, right, true)).toEqual({ ...nowhere, inPeek: true });
   });
+
+  it('counts the whole large Peek, half the screen wide and nearly full height, and nothing past it (#29)', () => {
+    // The Peek spans x 936-1895 and y 16-1023: 960 wide, 1008 tall with a 16 px margin above and below.
+    for (const corner of [{ x: 936, y: 16 }, { x: 1895, y: 16 }, { x: 936, y: 1023 }, { x: 1895, y: 1023 }]) {
+      expect(pointerRegions(corner, right, false).inPeek).toBe(true);
+    }
+    for (const past of [{ x: 935, y: 520 }, { x: 1000, y: 15 }, { x: 1000, y: 1024 }]) {
+      expect(pointerRegions(past, right, false).inPeek).toBe(false);
+    }
+  });
 });
 
 describe('pointer regions on the left edge', () => {
