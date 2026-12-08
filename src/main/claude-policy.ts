@@ -29,6 +29,32 @@ export function claudeNavigation(url: string): 'allow' | 'external' | 'block' {
   return parsed.protocol === 'https:' && (onPeekHost || isGoogleSignIn(url)) ? 'allow' : 'external';
 }
 
+/**
+ * claude.ai's Code session list (#8). A Code session reporting through hooks opens on its own page
+ * below it, `/code/<Remote Control id>`, when its hook sent that id (hook-adapter.ts); else here, as
+ * the payload's `session_id` is Claude Code's local id, not the one in the session's URL.
+ */
+export const CODE_SESSIONS_PAGE = 'https://claude.ai/code';
+
+/**
+ * claude.ai pages the Peek may open on and remember across restarts (#8): its home, new Chat,
+ * recents, the Code session list, and one Chat, Code session or project by id. Sign-in, settings
+ * and anything else are left out, so a saved or targeted page can only ever be a conversation view.
+ */
+const CONVERSATION_PATH = /^\/(?:new|recents|code|(?:chat|code|project)\/[\w-]{1,128})?$/;
+
+/**
+ * `url` as a page the Peek may open on, keeping only its origin and path (a query or fragment can
+ * carry a sign-in token), or null if it is anything else: another host, http, a port or
+ * credentials, a path off the allowlist, or no string at all (a saved value is untrusted).
+ */
+export function claudePage(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  const parsed = URL.parse(url);
+  const exact = parsed?.protocol === 'https:' && PEEK_HOSTS.includes(parsed.hostname) && parsed.port === '' && !parsed.username && !parsed.password;
+  return exact && CONVERSATION_PATH.test(parsed.pathname) ? `${parsed.origin}${parsed.pathname}` : null;
+}
+
 /** Whether a URL is a page of Google's sign-in flow, which may also open as a popup inside the app. */
 export function isGoogleSignIn(url: string): boolean {
   const parsed = URL.parse(url);

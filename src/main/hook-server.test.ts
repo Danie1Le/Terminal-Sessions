@@ -61,7 +61,19 @@ describe('hook endpoint', () => {
     const res = await send({ body: stop, headers: { 'content-type': 'application/json; charset=utf-8' } });
 
     expect(res).toEqual({ status: 204, body: '' });
-    expect(reported).toEqual([{ type: 'status', id: 'abc123', name: 'overlay', status: 'done', firstLine: 'All tests pass.', source: 'hook' }]);
+    expect(reported).toEqual([{ type: 'status', id: 'abc123', name: 'overlay', status: 'done', firstLine: 'All tests pass.', source: 'hook', page: 'https://claude.ai/code' }]);
+  });
+
+  it('passes the Remote Control id header on, so the Code session opens on its own page (#8)', async () => {
+    await send({ body: stop, headers: { 'X-Claude-Bridge-Session': 'session_01AbCdEf' } });
+
+    expect(reported).toMatchObject([{ id: 'abc123', page: 'https://claude.ai/code/session_01AbCdEf' }]);
+  });
+
+  it('opens the Code session list when the header is empty, as Claude Code sends it with Remote Control off', async () => {
+    await send({ body: stop, headers: { 'X-Claude-Bridge-Session': '' } });
+
+    expect(reported).toMatchObject([{ page: 'https://claude.ai/code' }]);
   });
 
   it('accepts an unknown hook event without reporting anything, so Claude Code sees no error', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeNavigation, claudePermission, isGoogleSignIn } from './claude-policy';
+import { claudeNavigation, claudePage, claudePermission, isGoogleSignIn } from './claude-policy';
 
 describe('claude.ai navigation policy', () => {
   it.each([
@@ -87,4 +87,48 @@ describe('claude.ai permission policy', () => {
       expect(claudePermission('clipboard-sanitized-write', origin)).toBe(false);
     },
   );
+});
+
+describe('Pages the Peek opens on and remembers (#8)', () => {
+  it.each([
+    ['https://claude.ai/', 'https://claude.ai/'],
+    ['https://claude.ai/new', 'https://claude.ai/new'],
+    ['https://claude.ai/recents', 'https://claude.ai/recents'],
+    ['https://claude.ai/code', 'https://claude.ai/code'],
+    ['https://claude.ai/code/session_01AbCdEf', 'https://claude.ai/code/session_01AbCdEf'],
+    ['https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666', 'https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666'],
+    ['https://claude.ai/project/0b5a1c2e-1111-2222-3333-444455556666', 'https://claude.ai/project/0b5a1c2e-1111-2222-3333-444455556666'],
+    // Query and fragment are dropped: a sign-in link can carry a token there.
+    ['https://claude.ai/chat/abc?token=secret#x', 'https://claude.ai/chat/abc'],
+    ['https://CLAUDE.ai/code', 'https://claude.ai/code'],
+  ])('keeps %s as %s', (url, page) => {
+    expect(claudePage(url)).toBe(page);
+  });
+
+  it.each([
+    'http://claude.ai/code',
+    'https://claude.ai:8443/code',
+    'https://user:pass@claude.ai/code',
+    'https://evil.example/claude.ai/code',
+    'https://claude.ai.evil.example/code',
+    'https://support.claude.ai/',
+    'https://accounts.google.com/o/oauth2/v2/auth',
+    // claude.ai pages that are no conversation to come back to: sign-in, settings, odd paths.
+    'https://claude.ai/login',
+    'https://claude.ai/magic-link',
+    'https://claude.ai/settings/billing',
+    'https://claude.ai/chat/',
+    'https://claude.ai/chat/a/b',
+    'https://claude.ai/chat/..%2Fsettings',
+    `https://claude.ai/chat/${'a'.repeat(129)}`,
+    'javascript:alert(1)',
+    'not a url',
+    '',
+  ])('refuses %s', (url) => {
+    expect(claudePage(url)).toBeNull();
+  });
+
+  it.each([null, undefined, 42, {}, ['https://claude.ai/']])('refuses a saved value that is no string: %j', (value) => {
+    expect(claudePage(value)).toBeNull();
+  });
 });

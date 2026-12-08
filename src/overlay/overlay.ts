@@ -53,6 +53,8 @@ export interface StatusEvent {
   firstLine?: string;
   /** Claude Code hooks (this computer's Code sessions) or the embedded claude.ai page. */
   source: 'hook' | 'page';
+  /** The claude.ai page that shows it, where the Peek opens for it (#8); none if no page is known. */
+  page?: string;
 }
 
 /**
