@@ -105,6 +105,23 @@ describe('addHooks', () => {
     expect(text.replace(/\r\n/g, '')).not.toContain('\n');
   });
 
+  it('reads a file that starts with a UTF-8 byte order mark and keeps the mark', () => {
+    // Windows PowerShell 5.1 and some editors write one (hands-on test, #7).
+    const result = addHooks('\uFEFF{\r\n  "model": "opus"\r\n}\r\n', 47615);
+
+    expect(result.kind).toBe('changed');
+    const text = (result as { text: string }).text;
+    expect(text.startsWith('\uFEFF{\r\n  "model": "opus",')).toBe(true);
+    expect(text.lastIndexOf('\uFEFF')).toBe(0);
+    expect(changed({ kind: 'changed', text: text.slice(1) })).toEqual({ model: 'opus', hooks: README_HOOKS });
+  });
+
+  it('does not add a byte order mark to a file without one', () => {
+    const result = addHooks('{"model": "opus"}', 47615);
+
+    expect((result as { text: string }).text.startsWith('{')).toBe(true);
+  });
+
   it.each([
     ['malformed JSON', '{"model": '],
     ['comments', '{\n  // my model\n  "model": "opus"\n}'],
@@ -131,6 +148,14 @@ describe('removeHooks', () => {
       null,
       2,
     );
+    const installed = addHooks(before, 47615);
+    if (installed.kind !== 'changed') throw new Error('install changed nothing');
+
+    expect(removeHooks(installed.text)).toEqual({ kind: 'changed', text: before });
+  });
+
+  it('removes from a file with a UTF-8 byte order mark, giving it back as it was, mark included', () => {
+    const before = '\uFEFF{\n  "model": "opus"\n}\n';
     const installed = addHooks(before, 47615);
     if (installed.kind !== 'changed') throw new Error('install changed nothing');
 

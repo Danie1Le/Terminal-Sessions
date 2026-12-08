@@ -107,11 +107,17 @@ function withoutOurs(groups: Group[]): Group[] {
   });
 }
 
+/** A UTF-8 byte order mark, as Windows PowerShell 5.1 and some editors start a file with. */
+const BOM = '\uFEFF';
+
 /**
  * Parses `text`, lets `edit` change the settings and their `hooks` object (a copy), and writes it
- * back in the file's own indentation and line endings. `edit` returns a reason to refuse instead.
+ * back in the file's own indentation, line endings and byte order mark. `edit` returns a reason to
+ * refuse instead.
  */
-function change(text: string | null, edit: (settings: Json, hooks: Record<string, Group[]>) => string | void): SettingsChange {
+function change(file: string | null, edit: (settings: Json, hooks: Record<string, Group[]>) => string | void): SettingsChange {
+  const bom = file?.startsWith(BOM) ? BOM : '';
+  const text = file && file.slice(bom.length);
   let settings: unknown;
   try {
     settings = text === null || text.trim() === '' ? {} : JSON.parse(text);
@@ -130,5 +136,5 @@ function change(text: string | null, edit: (settings: Json, hooks: Record<string
   const indent = text?.match(/\n([ \t]+)\S/)?.[1] ?? '  ';
   const newline = text?.includes('\r\n') ? '\r\n' : '\n';
   const final = text === null || /\n\s*$/.test(text) ? newline : '';
-  return { kind: 'changed', text: JSON.stringify(settings, null, indent).replace(/\n/g, newline) + final };
+  return { kind: 'changed', text: bom + JSON.stringify(settings, null, indent).replace(/\n/g, newline) + final };
 }
