@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_HIDE_MS, PEEK_CLOSE_GRACE_MS, createOverlay, type Clock } from './overlay';
+import { AUTO_HIDE_MS, PEEK_CLOSE_GRACE_MS, PEEK_OPEN_DELAY_MS, createOverlay, type Clock } from './overlay';
 
 /** A clock the test moves by hand, so timing is deterministic. */
 function fakeClock(start = 1_000): Clock & { advance(ms: number): void } {
@@ -129,11 +129,11 @@ describe('Hot-zone reveal', () => {
 });
 
 describe('Peek hover-to-open', () => {
-  it('does not open the Peek on a hover shorter than 300 ms', () => {
+  it('does not open the Peek on a hover shorter than the open delay', () => {
     const { clock, overlay } = hiddenOverlay();
 
     overlay.dispatch({ type: 'indicatorEntered' });
-    clock.advance(299);
+    clock.advance(PEEK_OPEN_DELAY_MS - 1);
     overlay.dispatch({ type: 'tick' });
     overlay.dispatch({ type: 'indicatorLeft' });
     clock.advance(1_000);
@@ -142,11 +142,11 @@ describe('Peek hover-to-open', () => {
     expect(overlay.view().peek).toBe('closed');
   });
 
-  it('opens the Peek, without keyboard focus, after a 300 ms hover', () => {
+  it('opens the Peek, without keyboard focus, after the open delay', () => {
     const { clock, overlay } = hiddenOverlay();
 
     overlay.dispatch({ type: 'indicatorEntered' });
-    clock.advance(300);
+    clock.advance(PEEK_OPEN_DELAY_MS);
     overlay.dispatch({ type: 'tick' });
 
     expect(overlay.view().peek).toBe('open-unfocused');
@@ -157,7 +157,7 @@ describe('Peek hover-to-open', () => {
 
     overlay.dispatch({ type: 'indicatorEntered' });
 
-    expect(overlay.nextWakeAt()).toBe(clock.now() + 300);
+    expect(overlay.nextWakeAt()).toBe(clock.now() + PEEK_OPEN_DELAY_MS);
   });
 
   it('starts the delay over when the pointer leaves and comes back', () => {
@@ -179,7 +179,7 @@ function openPeek() {
   const { clock, overlay } = hiddenOverlay();
   overlay.dispatch({ type: 'hotZoneEntered' });
   overlay.dispatch({ type: 'indicatorEntered' });
-  clock.advance(300);
+  clock.advance(PEEK_OPEN_DELAY_MS);
   overlay.dispatch({ type: 'tick' });
   return { clock, overlay };
 }
@@ -195,23 +195,38 @@ describe('Peek close-on-leave', () => {
     const { clock, overlay } = openPeek();
 
     overlay.dispatch({ type: 'indicatorLeft' });
+    // A literal, not the constant: the grace must really bridge a hand-off of a couple of 50 ms
+    // cursor polls, and the shell may wake inside that gap.
     clock.advance(100);
+    overlay.dispatch({ type: 'tick' });
     overlay.dispatch({ type: 'peekEntered' });
     settle(clock, overlay);
 
     expect(overlay.view().peek).toBe('open-unfocused');
   });
 
-  it('closes shortly after the pointer leaves the Peek when there is no draft', () => {
+  it('closes exactly one close grace after the pointer leaves the Peek when there is no draft', () => {
     const { clock, overlay } = openPeek();
     overlay.dispatch({ type: 'peekEntered' });
     overlay.dispatch({ type: 'indicatorLeft' });
 
     overlay.dispatch({ type: 'peekLeft' });
-    clock.advance(PEEK_CLOSE_GRACE_MS);
+    clock.advance(PEEK_CLOSE_GRACE_MS - 1);
     overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().peek).toBe('open-unfocused');
 
+    clock.advance(1);
+    overlay.dispatch({ type: 'tick' });
     expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('asks the shell for a tick when the close grace runs out', () => {
+    // Main sleeps until nextWakeAt(), so without this the Peek would never close on leave.
+    const { clock, overlay } = openPeek();
+    overlay.dispatch({ type: 'hotZoneLeft' });
+    overlay.dispatch({ type: 'indicatorLeft' });
+
+    expect(overlay.nextWakeAt()).toBe(clock.now() + PEEK_CLOSE_GRACE_MS);
   });
 
   it('closes when the pointer leaves the Indicator without ever entering the Peek', () => {
@@ -223,13 +238,13 @@ describe('Peek close-on-leave', () => {
     expect(overlay.view().peek).toBe('closed');
   });
 
-  it('needs a fresh 300 ms hover to open again after closing', () => {
+  it('needs a fresh full hover to open again after closing', () => {
     const { clock, overlay } = openPeek();
     overlay.dispatch({ type: 'indicatorLeft' });
     settle(clock, overlay);
 
     overlay.dispatch({ type: 'indicatorEntered' });
-    clock.advance(299);
+    clock.advance(PEEK_OPEN_DELAY_MS - 1);
     overlay.dispatch({ type: 'tick' });
     expect(overlay.view().peek).toBe('closed');
 
@@ -265,7 +280,7 @@ describe('Peek close-on-leave', () => {
     overlay.dispatch({ type: 'peekLeft' });
     settle(clock, overlay);
 
-    expect(overlay.view().peek).not.toBe('closed');
+    expect(overlay.view().peek).toBe('open-unfocused');
   });
 
   it('closes once the draft is sent while the pointer is away', () => {
@@ -293,18 +308,34 @@ describe('Peek close-on-leave', () => {
     expect(overlay.view().peek).toBe('open-unfocused');
   });
 
-  it('keeps a draft typed earlier holding the Peek open the next time it opens', () => {
+  it('lets the next Peek close on leave after Esc dismissed a draft (#4: a draft holds until send or Esc)', () => {
     const { clock, overlay } = openPeek();
     overlay.dispatch({ type: 'draftChanged', empty: false });
     overlay.dispatch({ type: 'escPressed' });
 
     overlay.dispatch({ type: 'indicatorEntered' });
-    clock.advance(300);
+    clock.advance(PEEK_OPEN_DELAY_MS);
     overlay.dispatch({ type: 'tick' });
     overlay.dispatch({ type: 'indicatorLeft' });
     settle(clock, overlay);
 
-    expect(overlay.view().peek).not.toBe('closed');
+    expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('holds the Peek again once the draft changes after Esc', () => {
+    const { clock, overlay } = openPeek();
+    overlay.dispatch({ type: 'draftChanged', empty: false });
+    overlay.dispatch({ type: 'escPressed' });
+    overlay.dispatch({ type: 'indicatorEntered' });
+    clock.advance(PEEK_OPEN_DELAY_MS);
+    overlay.dispatch({ type: 'tick' });
+
+    overlay.dispatch({ type: 'draftChanged', empty: true });
+    overlay.dispatch({ type: 'draftChanged', empty: false });
+    overlay.dispatch({ type: 'indicatorLeft' });
+    settle(clock, overlay);
+
+    expect(overlay.view().peek).toBe('open-unfocused');
   });
 
   it('holds a focused Peek with a draft after the pointer leaves, closes once it is cleared, and opens again on hover', () => {
@@ -329,7 +360,7 @@ describe('Peek close-on-leave', () => {
 
     overlay.dispatch({ type: 'hotZoneEntered' });
     overlay.dispatch({ type: 'indicatorEntered' });
-    clock.advance(300);
+    clock.advance(PEEK_OPEN_DELAY_MS);
     overlay.dispatch({ type: 'tick' });
     expect(overlay.view().peek).toBe('open-unfocused');
   });
@@ -347,7 +378,7 @@ describe('Peek close-on-leave', () => {
 
     overlay.dispatch({ type: 'hotZoneEntered' });
     overlay.dispatch({ type: 'indicatorEntered' });
-    clock.advance(300);
+    clock.advance(PEEK_OPEN_DELAY_MS);
     overlay.dispatch({ type: 'tick' });
     expect(overlay.view().peek).toBe('open-unfocused');
   });
@@ -390,7 +421,7 @@ describe('Peek Esc', () => {
     overlay.dispatch({ type: 'indicatorEntered' });
 
     overlay.dispatch({ type: 'escPressed' });
-    clock.advance(300);
+    clock.advance(PEEK_OPEN_DELAY_MS);
     overlay.dispatch({ type: 'tick' });
 
     expect(overlay.view().peek).toBe('open-unfocused');
@@ -425,7 +456,7 @@ describe('Peek focus', () => {
 
     overlay.dispatch({ type: 'indicatorLeft' });
     overlay.dispatch({ type: 'indicatorEntered' });
-    clock.advance(300);
+    clock.advance(PEEK_OPEN_DELAY_MS);
     overlay.dispatch({ type: 'tick' });
 
     expect(overlay.view().peek).toBe('open-unfocused');
