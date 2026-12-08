@@ -39,6 +39,11 @@ export interface Settings {
   launchAtLogin: boolean;
   /** The global hotkey that opens the Peek focused, as an Electron accelerator (#5). */
   hotkey: string;
+  /**
+   * Whether the user agreed to Terminal-Sessions' hooks in their Claude Code settings (#7): null
+   * until the first-run consent screen gets an answer, then changed from Settings.
+   */
+  claudeHooks: boolean | null;
 }
 
 /** The JSON object saved in `file`, or an empty one if there is no file, it is unreadable or it holds no object. */
@@ -53,7 +58,7 @@ function readSaved(file: string): Record<string, unknown> {
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
-  const { edge, hookPort, launchAtLogin, hotkey } = readSaved(file);
+  const { edge, hookPort, launchAtLogin, hotkey, claudeHooks } = readSaved(file);
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     // A fixed, unprivileged port: 0 would make the OS pick one the hooks can't know.
@@ -63,6 +68,7 @@ export function readSettings(file: string, platform: NodeJS.Platform = process.p
         : DEFAULT_HOOK_PORT,
     launchAtLogin: launchAtLogin !== false,
     hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
+    claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
   };
 }
 
