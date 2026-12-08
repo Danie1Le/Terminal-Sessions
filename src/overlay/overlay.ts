@@ -85,9 +85,10 @@ export type OverlayEvent =
   | { type: 'codeSessionEnded'; id: string }
   /**
    * claude.ai in the Peek now shows `page` (a load or an in-page switch), already allowlisted by
-   * `claudePage` (#8): while the Peek is open, every Done shown there is read.
+   * `claudePage` (#8): while the Peek is open, every Done shown there is read. Null when it shows a
+   * page `claudePage` refuses (/login, /settings): no page is on screen, so no Done clears.
    */
-  | { type: 'pageViewed'; page: string }
+  | { type: 'pageViewed'; page: string | null }
   | { type: 'tick' };
 
 /** Statuses from least to most important: the Indicator shows the most important one (spec #1). */
@@ -331,7 +332,7 @@ export function createOverlay(clock: Clock): Overlay {
           break;
         case 'pageViewed':
           shownPage = event.page;
-          if (peekOpen) markRead(shownPage);
+          if (peekOpen && shownPage) markRead(shownPage);
           break;
         case 'tick':
           // Expiry first, so a session that expires now can't be the Peek's target.

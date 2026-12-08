@@ -22,8 +22,11 @@ const ACTIVATING_INPUT = new Set(['mouseDown', 'mouseUp', 'rawKeyDown', 'keyDown
 export interface ClaudePages {
   /** The page last viewed before a restart, or null for claude.ai's home. */
   start: string | null;
-  /** Called with each page the user views, allowlisted and stripped of its query (claude-policy.ts). */
-  onViewed: (page: string) => void;
+  /**
+   * Called with each page the user views, allowlisted and stripped of its query (claude-policy.ts),
+   * or null when the Peek shows one `claudePage` refuses (/login, /settings): nothing allowed is on screen.
+   */
+  onViewed: (page: string | null) => void;
 }
 
 /** The shape of Electron's `will-navigate` / `will-redirect` events that the guards read. */
@@ -73,8 +76,7 @@ export function createClaudeView(pages: ClaudePages): WebContentsView {
   contents.on('will-redirect', guard);
   // claude.ai moves between Chats without loading a page, so in-page navigations count too.
   const viewed = (url: string) => {
-    const page = claudePage(url);
-    if (page) pages.onViewed(page);
+    pages.onViewed(claudePage(url));
   };
   contents.on('did-navigate', (_event, url) => viewed(url));
   contents.on('did-navigate-in-page', (_event, url, isMainFrame) => isMainFrame && viewed(url));

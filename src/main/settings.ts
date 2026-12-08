@@ -54,13 +54,15 @@ export interface Settings {
 }
 
 /**
- * The JSON object saved in `file`: an empty one if there is no file yet, or null if there is one
+ * The JSON object saved in `file`: an empty one if there is no file yet or it is blank, or null if there is one
  * that can't be read or holds no object (a hand-edit typo). Null is never written over: it may still
  * hold a hand-set `hookPort` or the hooks choice the user would want back once it is fixed.
  */
 function readSaved(file: string): Record<string, unknown> | null {
   try {
-    const saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const text = readFileSync(file, 'utf8');
+    if (text.trim() === '') return {}; // Nothing in it to lose, so it is writable.
+    const saved: unknown = JSON.parse(text);
     return isObject(saved) ? saved : null;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null;

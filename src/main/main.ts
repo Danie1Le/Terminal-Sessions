@@ -78,7 +78,7 @@ else app.whenReady().then(() => {
     start: lastPage,
     onViewed: (page) => {
       dispatch({ type: 'pageViewed', page });
-      if (page === lastPage) return;
+      if (!page || page === lastPage) return; // A refused page is never the one to reopen on.
       lastPage = page;
       writeSettings(settingsFile, { lastPage });
     },

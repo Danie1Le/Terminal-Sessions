@@ -1368,7 +1368,7 @@ describe('Opening the right conversation (#8)', () => {
   });
 
   describe('pages viewed inside the Peek', () => {
-    const viewed = (page: string) => ({ type: 'pageViewed', page }) as const;
+    const viewed = (page: string | null) => ({ type: 'pageViewed', page }) as const;
 
     it('reads a Done conversation the user goes to inside the open Peek', () => {
       const { clock, overlay } = hiddenOverlay();
@@ -1405,6 +1405,21 @@ describe('Opening the right conversation (#8)', () => {
       overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_a'));
 
       expect(overlay.view()).toMatchObject({ peekPage: 'https://claude.ai/code/session_a', status: 'done' });
+    });
+
+    it('has no page on screen while the Peek shows one claudePage refuses, until an allowed page is back', () => {
+      const { overlay } = hiddenOverlay();
+      overlay.dispatch(viewed('https://claude.ai/code/session_a'));
+      overlay.dispatch({ type: 'hotkeyPressed' });
+      overlay.dispatch(viewed(null)); // /login or /settings: nothing allowed is on screen.
+      overlay.dispatch({ type: 'hotkeyPressed' }); // Close,
+      overlay.dispatch({ type: 'hotkeyPressed' }); // and reopen: still nothing on screen.
+
+      overlay.dispatch(statusOn('rc', 'done', 'https://claude.ai/code/session_a'));
+      expect(overlay.view().status).toBe('done');
+
+      overlay.dispatch(viewed('https://claude.ai/code/session_a'));
+      expect(overlay.view().status).toBe('idle');
     });
 
     it('reads page-less Code sessions on the Code session list, but not a Remote Control session', () => {

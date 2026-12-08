@@ -191,6 +191,22 @@ describe('writing settings', () => {
     expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, launchAtLogin: false });
   });
 
+  it.each(['', '  \r\n\t'])('treats an empty file (%j) as nothing to lose, and writes it', (blank) => {
+    writeFileSync(file, blank);
+
+    expect(writeSettings(file, { edge: 'left' })).toBe(true);
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ edge: 'left' });
+  });
+
+  it('never overwrites a non-empty file that does not parse', () => {
+    writeFileSync(file, '{"hookPort": 40000,');
+
+    expect(writeSettings(file, { edge: 'left' })).toBe(false);
+
+    expect(readFileSync(file, 'utf8')).toBe('{"hookPort": 40000,');
+  });
+
   it('keeps keys it does not know, so a newer or hand-edited file loses nothing', () => {
     writeFileSync(file, '{"edge": "left", "futureSetting": [1, 2]}');
 
