@@ -71,6 +71,8 @@ export type OverlayEvent =
   /** Whether the text box in the Peek holds unsent text. */
   | { type: 'draftChanged'; empty: boolean }
   | { type: 'escPressed' }
+  /** The user pressed the global hotkey (#5). */
+  | { type: 'hotkeyPressed' }
   /** The user moved the Indicator to the other screen edge from the tray (#18). */
   | { type: 'edgeChanged' }
   /** A Chat or Code session reported its Status (#6: from Claude Code hooks). */
@@ -117,6 +119,10 @@ export function createOverlay(clock: Clock): Overlay {
   // Whether an unsent draft holds the Peek open. Outlives a closed Peek (hiding it keeps claude.ai's
   // text box, and the draft), but Esc releases it until the draft next changes (#4: "until send or Esc").
   let draftHolds = false;
+  // Whether the hotkey summoned the open Peek: it holds the Peek, which the pointer may never have
+  // touched, until the user clicks away, presses it again or Esc (#5). Also true while the OS has
+  // yet to give the Peek focus, so a second press still closes it if focus never comes.
+  let summoned = false;
   let openAt: number | null = null;
   let closeAt: number | null = null;
   /** Each Chat or Code session's latest Status, by id, when it expires (Code sessions only), and the most important. */
@@ -162,19 +168,26 @@ export function createOverlay(clock: Clock): Overlay {
 
   /**
    * Starts the close countdown once nothing holds the open Peek: no pointer on it or the
-   * Indicator, and no unsent draft (a draft holds it until sent or Esc).
+   * Indicator, no unsent draft (a draft holds it until sent or Esc), and no hotkey summon (#5).
    */
   function holdOrRelease() {
     if (!peekOpen) return; // A closed Peek has nothing to hold.
-    const held = pointerOnIndicator || pointerInPeek || draftHolds;
+    const held = pointerOnIndicator || pointerInPeek || draftHolds || summoned;
     if (held) closeAt = null;
     else closeAt ??= clock.now() + PEEK_CLOSE_GRACE_MS;
+  }
+
+  function openPeek() {
+    openAt = null;
+    peekOpen = true;
+    card = null; // The user went for it; the Peek now covers where it was.
   }
 
   function closePeek() {
     peekOpen = false;
     pointerInPeek = false;
     peekFocused = false;
+    summoned = false;
     closeAt = null;
     // The Indicator stayed up for the open Peek; it now hides on the usual schedule.
     if (!pointerInHotZone) hideAt = clock.now() + AUTO_HIDE_MS;
@@ -212,6 +225,9 @@ export function createOverlay(clock: Clock): Overlay {
         case 'peekFocused':
         case 'peekBlurred':
           peekFocused = peekOpen && event.type === 'peekFocused';
+          if (peekFocused) break;
+          summoned = false; // Clicking away ends a hotkey's hold; the usual rules decide from here.
+          holdOrRelease();
           break;
         case 'draftChanged':
           draftHolds = !event.empty;
@@ -221,6 +237,18 @@ export function createOverlay(clock: Clock): Overlay {
           if (!peekOpen) break;
           draftHolds = false;
           closePeek();
+          break;
+        case 'hotkeyPressed':
+          // A toggle for the keyboard: it closes a Peek the user is typing in or summoned; a
+          // hover-opened one is summoned instead, since the user reached for the keys to reply (#5).
+          // The shell focuses the window, which reports peekFocused as a click into it does.
+          if (peekOpen && (peekFocused || summoned)) {
+            closePeek();
+            break;
+          }
+          openPeek();
+          summoned = true;
+          holdOrRelease();
           break;
         case 'edgeChanged':
           // The Peek can't follow mid-slide, so it closes; a draft still holds it when it next opens.
@@ -240,11 +268,7 @@ export function createOverlay(clock: Clock): Overlay {
         case 'tick':
           if (hideAt !== null && now >= hideAt) hideAt = null;
           if (card && now >= card.until) card = null;
-          if (openAt !== null && now >= openAt) {
-            openAt = null;
-            peekOpen = true;
-            card = null; // The user went for it; the Peek now covers where it was.
-          }
+          if (openAt !== null && now >= openAt) openPeek();
           if (closeAt !== null && now >= closeAt) closePeek();
           for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);
           rankStatuses();
@@ -256,8 +280,8 @@ export function createOverlay(clock: Clock): Overlay {
       status: topStatus,
       card: card?.shown ?? null,
       peek: !peekOpen ? 'closed' : peekFocused ? 'open-focused' : 'open-unfocused',
-      // Both are false while closed: they are only set while open, and cleared on close.
-      peekOpacity: pointerInPeek || peekFocused ? 'active' : 'idle',
+      // All false while closed: they are only set while open, and cleared on close.
+      peekOpacity: pointerInPeek || peekFocused || summoned ? 'active' : 'idle',
     }),
     nextWakeAt: () => {
       let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);

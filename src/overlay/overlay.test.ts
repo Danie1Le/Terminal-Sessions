@@ -540,6 +540,179 @@ describe('Peek focus', () => {
   });
 });
 
+describe('Hotkey (#5)', () => {
+  /** Presses the hotkey; the shell then focuses the Peek, which reports it as a click into it does. */
+  function summon(overlay: ReturnType<typeof createOverlay>) {
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    overlay.dispatch({ type: 'peekFocused' });
+  }
+
+  it('opens the Peek at once, fully opaque, from a hidden Indicator, and it shows focused once focused', () => {
+    const { overlay } = hiddenOverlay();
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    expect(overlay.view()).toMatchObject({ indicator: 'visible', peek: 'open-unfocused', peekOpacity: 'active' });
+
+    overlay.dispatch({ type: 'peekFocused' });
+    expect(overlay.view()).toMatchObject({ peek: 'open-focused', peekOpacity: 'active' });
+  });
+
+  it('keeps the Peek it opened, though the pointer was never on it', () => {
+    const { clock, overlay } = hiddenOverlay();
+
+    summon(overlay);
+    settle(clock, overlay);
+
+    expect(overlay.view()).toMatchObject({ indicator: 'visible', peek: 'open-focused' });
+  });
+
+  it('closes on a second press even when the OS never gave the Peek focus', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    settle(clock, overlay);
+    expect(overlay.view().peek).toBe('open-unfocused');
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+
+    expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('closes the Peek when pressed again, and the Indicator hides on the usual schedule', () => {
+    const { clock, overlay } = hiddenOverlay();
+    summon(overlay);
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    expect(overlay.view().peek).toBe('closed');
+
+    clock.advance(AUTO_HIDE_MS - 1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().indicator).toBe('visible');
+    clock.advance(1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().indicator).toBe('hidden');
+  });
+
+  it('summons a Peek that hover opened rather than closing it, so it stays when the pointer leaves', () => {
+    const { clock, overlay } = openPeek();
+
+    summon(overlay);
+    overlay.dispatch({ type: 'indicatorLeft' });
+    overlay.dispatch({ type: 'hotZoneLeft' });
+    settle(clock, overlay);
+
+    expect(overlay.view().peek).toBe('open-focused');
+  });
+
+  it('closes the Peek it opened once the user clicks away, after the close grace', () => {
+    const { clock, overlay } = hiddenOverlay();
+    summon(overlay);
+
+    overlay.dispatch({ type: 'peekBlurred' });
+    clock.advance(PEEK_CLOSE_GRACE_MS - 1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().peek).toBe('open-unfocused');
+    clock.advance(1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('keeps the Peek it opened after the user clicks away while a draft is unsent', () => {
+    const { clock, overlay } = hiddenOverlay();
+    summon(overlay);
+    overlay.dispatch({ type: 'draftChanged', empty: false });
+
+    overlay.dispatch({ type: 'peekBlurred' });
+    settle(clock, overlay);
+
+    expect(overlay.view().peek).toBe('open-unfocused');
+  });
+
+  it('keeps the Peek it opened while the pointer passes through it', () => {
+    const { clock, overlay } = hiddenOverlay();
+    summon(overlay);
+
+    overlay.dispatch({ type: 'peekEntered' });
+    overlay.dispatch({ type: 'peekLeft' });
+    settle(clock, overlay);
+
+    expect(overlay.view().peek).toBe('open-focused');
+  });
+
+  it('closes on Esc, and hover opens it again without focus', () => {
+    const { clock, overlay } = hiddenOverlay();
+    summon(overlay);
+
+    overlay.dispatch({ type: 'escPressed' });
+    expect(overlay.view().peek).toBe('closed');
+
+    overlay.dispatch({ type: 'hotZoneEntered' });
+    overlay.dispatch({ type: 'indicatorEntered' });
+    clock.advance(PEEK_OPEN_DELAY_MS);
+    overlay.dispatch({ type: 'tick' });
+    overlay.dispatch({ type: 'indicatorLeft' });
+    overlay.dispatch({ type: 'hotZoneLeft' });
+    settle(clock, overlay);
+    expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('closes a hover-opened Peek the user clicked into', () => {
+    const { overlay } = openPeek();
+    overlay.dispatch({ type: 'peekFocused' });
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+
+    expect(overlay.view().peek).toBe('closed');
+  });
+
+  it('summons a hover-opened Peek when pressed on the last moment of the close grace', () => {
+    const { clock, overlay } = openPeek();
+    overlay.dispatch({ type: 'indicatorLeft' });
+    overlay.dispatch({ type: 'hotZoneLeft' });
+    clock.advance(PEEK_CLOSE_GRACE_MS - 1);
+    overlay.dispatch({ type: 'tick' });
+
+    summon(overlay);
+    clock.advance(1);
+    overlay.dispatch({ type: 'tick' });
+    expect(overlay.view().peek).toBe('open-focused');
+    settle(clock, overlay);
+
+    expect(overlay.view().peek).toBe('open-focused');
+  });
+
+  it('closes on a second press with a draft unsent, and the draft still holds it on the next hover-open', () => {
+    const { clock, overlay } = hiddenOverlay();
+    summon(overlay);
+    overlay.dispatch({ type: 'draftChanged', empty: false });
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    expect(overlay.view().peek).toBe('closed');
+
+    overlay.dispatch({ type: 'hotZoneEntered' });
+    overlay.dispatch({ type: 'indicatorEntered' });
+    clock.advance(PEEK_OPEN_DELAY_MS);
+    overlay.dispatch({ type: 'tick' });
+    overlay.dispatch({ type: 'indicatorLeft' });
+    overlay.dispatch({ type: 'hotZoneLeft' });
+    settle(clock, overlay);
+    expect(overlay.view().peek).toBe('open-unfocused');
+  });
+
+  it('takes over a pending hover-open and the Done card', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Fixed it'));
+    overlay.dispatch({ type: 'indicatorEntered' });
+
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    expect(overlay.view().card).toBeNull();
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    clock.advance(PEEK_OPEN_DELAY_MS);
+    overlay.dispatch({ type: 'tick' });
+
+    expect(overlay.view().peek).toBe('closed');
+  });
+});
+
 describe('Peek opacity', () => {
   it('is idle when the Peek opens under the pointer on the Indicator', () => {
     const { overlay } = openPeek();
