@@ -28,6 +28,12 @@ export const IPC = {
   chooseHotkey: 'settings:choose-hotkey',
   /** Settings page -> main (invoke): `true` when the field starts recording a chord, `false` when it gives up. */
   recordingHotkey: 'settings:recording-hotkey',
+  /** Consent or Settings page -> main (invoke): the HooksStatus to show (#7). */
+  hooksStatus: 'hooks:status',
+  /** Consent page -> main (invoke): `true` adds the hooks, `false` declines; answers a HooksStatus. */
+  answerHooks: 'consent:answer',
+  /** Settings page -> main (invoke): `true` adds the hooks, `false` removes them; answers a HooksStatus. */
+  setHooks: 'settings:set-hooks',
 } as const;
 
 /** The global hotkey as the Settings window shows it (#5). */
@@ -38,8 +44,30 @@ export interface HotkeyStatus {
   problem: string | null;
 }
 
+/** Terminal-Sessions' hooks in the user's Claude Code settings, as the consent screen and Settings show them (#7). */
+export interface HooksStatus {
+  /** Whether the user said yes; null until the consent screen is answered. */
+  on: boolean | null;
+  /** The Claude Code settings file the hooks go in. */
+  file: string;
+  /** Exactly what is added to that file, as JSON text. */
+  entries: string;
+  /** Why the last change couldn't be made (the file was left as it was), or null. */
+  problem: string | null;
+}
+
+/** What the consent window's preload exposes to its page as `window.consent`. */
+export interface ConsentApi {
+  hooksStatus(): Promise<HooksStatus>;
+  /** Yes adds the hooks; no writes nothing. Either way the window closes once the choice is saved. */
+  answer(yes: boolean): Promise<HooksStatus>;
+}
+
 /** What the Settings window's preload exposes to its page as `window.settings`. */
 export interface SettingsApi {
+  hooksStatus(): Promise<HooksStatus>;
+  /** Adds (true) or removes (false) exactly Terminal-Sessions' hooks. */
+  setHooks(on: boolean): Promise<HooksStatus>;
   hotkeyStatus(): Promise<HotkeyStatus>;
   /** Tries `accelerator` (Electron accelerator syntax) as the hotkey; it is saved only if it works. */
   chooseHotkey(accelerator: string): Promise<HotkeyStatus>;
