@@ -13,7 +13,7 @@ import { openClaudeApp } from './claude-app';
 import { watchDisplays } from './display-events';
 import { quitOnStopSignal } from './stop-signals';
 import { moveOverlay, replaceOverlay } from './edge-move';
-import { folderProblem } from './folder-choice';
+import { folderProblem, normalFolder } from './folder-choice';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
@@ -50,7 +50,6 @@ const HELD = 'This session is open somewhere else, so reply there or in the Clau
 const BUSY = 'A reply to this session is still running';
 /** What a start says before a folder is chosen (#64). */
 const NO_FOLDER = 'Choose a folder for the session first';
-/** What a start says that ran to the end yet left no session to list. */
 
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
@@ -177,7 +176,7 @@ else app.whenReady().then(() => {
   // is listed as Working at once and streams as a reply does; once it ends no process holds it, so
   // the composer continues it. A start that wrote no transcript leaves no row.
   /** The folder the next new session starts in: the last one picked, kept across restarts. */
-  let folder = settings.lastFolder;
+  let folder = normalFolder(settings.lastFolder, process.platform); // Hand-edited, it may read otherwise.
   const folderNow = (): FolderChoice => ({ folder: folder !== null && folderProblem(folder, process.platform) === null ? folder : null, problem: null });
   handleFrom(IPC.folder, peek.isPage, isUndefined, folderNow);
   handleFrom(IPC.chooseFolder, peek.isPage, isUndefined, async (): Promise<FolderChoice> => {
@@ -187,9 +186,10 @@ else app.whenReady().then(() => {
       properties: ['openDirectory', 'dontAddToRecent'],
     });
     if (canceled || filePaths.length !== 1) return folderNow();
-    const problem = folderProblem(filePaths[0], process.platform);
+    const picked = normalFolder(filePaths[0], process.platform);
+    const problem = folderProblem(picked, process.platform);
     if (problem !== null) return { ...folderNow(), problem };
-    folder = filePaths[0];
+    folder = picked;
     writeSettings(settingsFile, { lastFolder: folder });
     return folderNow();
   });
