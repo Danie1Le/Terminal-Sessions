@@ -567,12 +567,13 @@ describe('Claude Code Provider: watch', () => {
   const portfolio = () => join(projects(), 'C--work-portfolio-site', '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11.jsonl');
 
   it('tells soon after it starts, then on a new session file, with no restart', async () => {
-    const { provider, stop, changed } = watching();
-    expect(await changed()).toBe(true);
+    const { provider, stop, calls } = watching();
+    // Polled, not a fixed wait: a loaded CI machine can be slow to the first look.
+    await expect.poll(calls, { timeout: 15_000 }).toBe(1);
 
     writeFileSync(join(projects(), '-home-dan-dotfiles', 'new.jsonl'), `${JSON.stringify({ type: 'ai-title', aiTitle: 'A new session' })}\n`);
 
-    expect(await changed()).toBe(true);
+    await expect.poll(calls, { timeout: 15_000 }).toBe(2);
     expect((await provider.list()).map((s) => s.title)).toContain('A new session');
     stop();
   });
