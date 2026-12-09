@@ -1897,9 +1897,9 @@ describe('No request to claude.ai (#61)', () => {
 
   it('saw every page the run loaded, and not one request to claude.ai or anthropic.com', () => {
     const requests = readFileSync(networkLog, 'utf8').split('\n').filter(Boolean);
-    const pages = new Set(requests.filter((url) => url.startsWith('file:')).map((url) => url.split('/').at(-1)));
+    const pages = requests.filter((url) => url.startsWith('file:')).map((url) => url.split('/').at(-1));
 
-    expect([...pages]).toEqual(expect.arrayContaining(['indicator.html', 'peek.html', 'settings.html', 'consent.html']));
+    expect(pages).toEqual(expect.arrayContaining(['indicator.html', 'peek.html', 'settings.html', 'consent.html']));
     expect(requests.filter(isClaudeHost)).toEqual([]);
   });
 });

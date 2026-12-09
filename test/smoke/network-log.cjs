@@ -14,15 +14,12 @@ dns.lookup = function (hostname, ...rest) {
   return lookup.call(this, hostname, ...rest);
 };
 
-const recorded = new WeakSet();
-function record(s) {
-  if (recorded.has(s)) return;
-  recorded.add(s);
+// A session keeps one onBeforeRequest listener, so recording one twice just replaces it.
+const record = (s) =>
   s.webRequest.onBeforeRequest((details, callback) => {
     write(details.url);
     callback({});
   });
-}
 // Every session, including any the app makes later, from before the app's own whenReady handler.
 app.on('session-created', record);
 app.whenReady().then(() => record(session.defaultSession));

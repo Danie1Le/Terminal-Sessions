@@ -3,8 +3,8 @@
  *
  * Why not DOM mouseenter/mouseleave: the Indicator window switches between click-through and
  * clickable as the pointer comes and goes, and on Windows each switch can fire a mouseleave while
- * the pointer hasn't moved, which cancelled the Peek's 300 ms hover (#4 hands-on test). So the main process polls the cursor and hit-tests it here.
- * Pure, so it is tested apart from Electron.
+ * the pointer hasn't moved, which cancelled the Peek's 300 ms hover (#4 hands-on test). So the
+ * main process polls the cursor and hit-tests it here. Pure, so it is tested apart from Electron.
  */
 import type { OverlayEvent } from '../overlay/overlay';
 import type { Rect } from './placement';

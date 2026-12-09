@@ -93,7 +93,7 @@ export type OverlayEvent =
   | { type: 'peekBlurred' }
   /**
    * Whether the Peek's composer holds unsent text. Nothing sends it since the embedded web
-   * page's draft detector went (#61); the thread's composer (#62) is meant to.
+   * page's draft detector went (#61); the Thread's composer (#62) is meant to.
    */
   | { type: 'draftChanged'; empty: boolean }
   | { type: 'escPressed' }
@@ -155,8 +155,8 @@ export function createOverlay(clock: Clock): Overlay {
   let pointerInPeek = false;
   let peekOpen = false;
   let peekFocused = false;
-  // Whether an unsent draft holds the Peek open. Outlives a closed Peek (hiding it keeps the text
-  // box, and the draft), but Esc releases it until the draft next changes (#4: "until send or Esc").
+  // Whether an unsent draft holds the Peek open. Outlives a closed Peek (hiding it keeps the
+  // composer, and the draft), but Esc releases it until the draft next changes (#4: "until send or Esc").
   let draftHolds = false;
   // Whether the hotkey summoned the open Peek: it holds the Peek, which the pointer may never have
   // touched, until the user clicks away, presses it again or Esc (#5). Also true while the OS has
