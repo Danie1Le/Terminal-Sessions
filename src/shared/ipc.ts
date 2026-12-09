@@ -1,6 +1,6 @@
 import type { Edge } from '../main/placement';
 import type { OverlayView } from '../overlay/overlay';
-import type { SessionSummary } from '../providers/provider';
+import type { SessionSummary, Thread } from '../providers/provider';
 
 /** A rectangle in CSS pixels, relative to the page's window. */
 export interface PageRect {
@@ -23,6 +23,10 @@ export const IPC = {
   indicatorRect: 'overlay:indicator-rect',
   /** main -> Peek page: the Session list, every SessionSummary from the Providers, newest first (#56). */
   sessions: 'peek:sessions',
+  /** Peek page -> main (invoke): a session id from the list; answers that session's Thread (#58). */
+  thread: 'peek:thread',
+  /** Peek page -> main (invoke): opens the Claude desktop app (main/claude-app.ts); answers whether it could (#58). */
+  openClaude: 'peek:open-claude',
   /** claude.ai preload in the Peek -> main: `true` when the text box holds no unsent text. */
   draftEmpty: 'peek:draft-empty',
   /** Settings page -> main (invoke): the HotkeyStatus to show when the page opens (#5). */
@@ -105,4 +109,8 @@ export interface IndicatorApi {
 /** What the Peek window's preload exposes to its page as `window.peek`. */
 export interface PeekApi {
   onSessions(listener: (sessions: SessionSummary[]) => void): void;
+  /** The newest part of session `id`'s thread; never rejects for a session that is gone (Thread.problem). */
+  thread(id: string): Promise<Thread>;
+  /** Opens the Claude desktop app; false when it couldn't be opened. */
+  openClaude(): Promise<boolean>;
 }

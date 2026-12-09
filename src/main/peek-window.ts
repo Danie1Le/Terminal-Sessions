@@ -28,6 +28,7 @@ const FRAME_MS = 16;
  * app; only the hotkey (#5) focuses it. What happens in it (focus, Esc) is reported to `dispatch` as
  * Overlay events; main.ts hit-tests the pointer against the same placement. `place` moves it to
  * another edge or display while it is closed (#18, #10). `showSessions` draws the latest list.
+ * `isPage` tells its page's IPC apart from any other page's.
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
   let current = initial;
@@ -147,5 +148,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     win.setBounds(placement.peek);
   }
 
-  return { render, place, focus, showSessions };
+  const isPage = (sender: Electron.WebContents) => !win.isDestroyed() && sender === win.webContents;
+
+  return { render, place, focus, showSessions, isPage };
 }

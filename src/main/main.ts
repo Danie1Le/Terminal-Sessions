@@ -1,10 +1,11 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { app, globalShortcut, screen } from 'electron';
+import { app, globalShortcut, screen, shell } from 'electron';
 import { createOverlay, type OverlayEvent } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
+import { openClaudeApp } from './claude-app';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
@@ -13,7 +14,7 @@ import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { handleFrom, isBoolean, isUndefined, onRectFrom } from './ipc-input';
+import { handleFrom, isBoolean, isSessionId, isUndefined, onRectFrom } from './ipc-input';
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
@@ -100,6 +101,9 @@ else app.whenReady().then(() => {
       if (!quitting) peek.showSessions(sessions);
     });
   });
+  // The thread view (#58), and Open Claude, which only ever opens one fixed link (claude-app.ts).
+  handleFrom(IPC.thread, peek.isPage, isSessionId, (id) => claudeCode.thread(id));
+  handleFrom(IPC.openClaude, peek.isPage, isUndefined, () => openClaudeApp((url) => shell.openExternal(url)));
 
   /** Feeds one event to the state machine and draws the result. */
   function dispatch(event: OverlayEvent) {

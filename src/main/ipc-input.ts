@@ -17,6 +17,13 @@ export const isBoolean = (value: unknown): value is boolean => typeof value === 
 /** True for no value, the shape of a page's requests that take no argument. */
 export const isUndefined = (value: unknown): value is undefined => value === undefined;
 
+/**
+ * True for what a Provider's session id looks like (Claude Code: a UUID): 1-128 letters, digits,
+ * `_` or `-`. Providers match it against the sessions they listed, never make it a path; this only
+ * keeps anything else a page could send out of them.
+ */
+export const isSessionId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+
 /** True for a plain `{x, y, width, height}` of finite numbers with no negative size. */
 export function isPageRect(value: unknown): value is PageRect {
   if (typeof value !== 'object' || value === null) return false;
