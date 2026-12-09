@@ -626,6 +626,176 @@ describe('Thread view (#58)', () => {
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
+  /**
+   * Makes the main process answer `peek:thread` after `delayMs`, or fail, until the returned function
+   * puts the real answer back: the Peek's reading and failed-read states can't be seen otherwise.
+   */
+  async function slowThread(delayMs: number, fail = false) {
+    await app.evaluate(
+      ({ ipcMain }, [delayMs, fail]) => {
+        // Electron's internal table of the functions given to ipcMain.handle.
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, value: unknown) => unknown> })._invokeHandlers;
+        const real = handlers.get('peek:thread')!;
+        (globalThis as { realThread?: unknown }).realThread = real;
+        handlers.set('peek:thread', async (event, value) => {
+          await new Promise((resolve) => setTimeout(resolve, delayMs as number));
+          if (fail) throw new Error('read failed');
+          return real(event, value);
+        });
+      },
+      [delayMs, fail] as const,
+    );
+    return () =>
+      app.evaluate(({ ipcMain }) => {
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers;
+        handlers.set('peek:thread', (globalThis as { realThread?: unknown }).realThread);
+      });
+  }
+  const note = () => peekPage().locator('#thread-note');
+
+  it('says it is reading while the thread is on its way, then shows it', async () => {
+    const restore = await slowThread(1_500);
+    try {
+      await hoverIndicatorUntilPeekOpens();
+      await row(SPIKE).click();
+
+      await expect.poll(() => note().textContent(), { timeout: 3_000 }).toBe('Reading this session…');
+      expect(await note().evaluate((el) => el.classList.contains('reading'))).toBe(true);
+      expect(await steps()).toEqual([]);
+      await expect.poll(async () => (await steps()).length, { timeout: 5_000 }).toBe(5);
+      expect(await note().isHidden()).toBe(true);
+    } finally {
+      await restore();
+    }
+    await peekPage().locator('#back').click();
+  });
+
+  it('says so when a session has nothing to show yet, and when its thread cannot be read', async () => {
+    writeFileSync(join(longFolder, 'empty-thread.jsonl'), transcriptLine('empty-thread', LONG_CWD, { type: 'custom-title', customTitle: 'Empty thread' }));
+    await hoverIndicatorUntilPeekOpens();
+    await expect.poll(() => row('Empty thread').count(), { timeout: 5_000 }).toBe(1);
+
+    await row('Empty thread').click();
+
+    await expect.poll(() => note().textContent(), { timeout: 5_000 }).toBe('Nothing in this session yet');
+    expect(await steps()).toEqual([]);
+    await peekPage().locator('#back').click();
+
+    const restore = await slowThread(0, true);
+    try {
+      await row(SPIKE).click();
+      await expect.poll(() => note().textContent(), { timeout: 5_000 }).toBe('Couldn’t read this session');
+      expect(await steps()).toEqual([]);
+    } finally {
+      await restore();
+    }
+    await peekPage().locator('#back').click();
+  });
+
+  it('keeps a thread still while its reader is scrolled up, offers "New steps", and follows again from the newest step', async () => {
+    writeLong('moving-thread', 'Moving thread', 60);
+    const file = join(longFolder, 'moving-thread.jsonl');
+    const reply = (text: string) => transcriptLine('moving-thread', LONG_CWD, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+    await hoverIndicatorUntilPeekOpens();
+    await expect.poll(() => row('Moving thread').count(), { timeout: 5_000 }).toBe(1);
+    await row('Moving thread').click();
+    await expect.poll(atNewest, { timeout: 5_000 }).toBe(true);
+    const newStepsButton = peekPage().locator('#new-steps-slot button');
+    expect(await newStepsButton.count()).toBe(0);
+
+    // Scrolled up, with a mark on the first step so a redraw would show.
+    await peekPage().evaluate(() => {
+      const scroller = document.getElementById('steps')!;
+      scroller.scrollTop = 0;
+      (document.querySelector('#items > li') as HTMLElement & { seen?: boolean }).seen = true;
+    });
+    const view = () =>
+      peekPage().evaluate(() => ({
+        top: document.getElementById('steps')!.scrollTop,
+        count: document.querySelectorAll('#items > li').length,
+        kept: (document.querySelector('#items > li') as HTMLElement & { seen?: boolean }).seen === true,
+      }));
+    expect(await view()).toEqual({ top: 0, count: 60, kept: true });
+
+    appendFileSync(file, reply('A new reply'));
+
+    await expect.poll(() => newStepsButton.count(), { timeout: 5_000 }).toBe(1);
+    expect(await newStepsButton.textContent()).toBe('New steps');
+    expect(await peekPage().locator('#new-steps-slot').getAttribute('role')).toBe('status'); // Announced politely.
+    expect(await view()).toEqual({ top: 0, count: 60, kept: true }); // Nothing moved, nothing redrawn.
+
+    // The button jumps to the newest step and follows again.
+    await newStepsButton.click();
+
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 2_000 }).toBe('A new reply');
+    expect(await atNewest()).toBe(true);
+    expect(await newStepsButton.count()).toBe(0);
+    expect(await focused()).toBe('steps');
+    appendFileSync(file, reply('Another reply'));
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 5_000 }).toBe('Another reply');
+    expect(await atNewest()).toBe(true);
+
+    // Reaching the newest step by scrolling also resumes.
+    await peekPage().evaluate(() => (document.getElementById('steps')!.scrollTop = 0));
+    appendFileSync(file, reply('A third reply'));
+    await expect.poll(() => newStepsButton.count(), { timeout: 5_000 }).toBe(1);
+    await peekPage().evaluate(() => {
+      const scroller = document.getElementById('steps')!;
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 2_000 }).toBe('A third reply');
+    expect(await newStepsButton.count()).toBe(0);
+    await peekPage().locator('#back').click();
+  });
+
+  it('updates the list in place: the focused row is the same node, and nothing scrolls unless the reader did', async () => {
+    await hoverIndicatorUntilPeekOpens();
+    await focusPeek();
+    await expect.poll(() => row('Filler session 23').count(), { timeout: 5_000 }).toBe(1);
+    await row('Filler session 10').focus();
+    // The reader scrolls the list away from the focused row with the wheel.
+    const marked = await peekPage().evaluate(() => {
+      const button = document.activeElement as HTMLElement & { same?: boolean };
+      button.same = true;
+      document.getElementById('list')!.scrollTop = 0;
+      return button.dataset.id!;
+    });
+
+    // The focused session gets a new title and the newest activity: its row is patched and moves to the top.
+    appendFileSync(join(longFolder, `${marked}.jsonl`), transcriptLine(marked, LONG_CWD, { type: 'custom-title', customTitle: 'Renamed in place' }));
+
+    await expect.poll(() => peekPage().locator('#sessions .row').first().textContent(), { timeout: 5_000 }).toContain('Renamed in place');
+    expect(await peekPage().evaluate(() => ({ same: (document.activeElement as HTMLElement & { same?: boolean }).same === true, scrolled: document.getElementById('list')!.scrollTop }))).toEqual({
+      same: true,
+      scrolled: 0,
+    });
+  });
+
+  it('after Back, shows the row that was opened even if the list re-sorted while the thread was open', async () => {
+    await hoverIndicatorUntilPeekOpens();
+    await expect.poll(() => row('Filler session 22').count(), { timeout: 5_000 }).toBe(1);
+    await peekPage().evaluate(() => {
+      const list = document.getElementById('list')!;
+      list.scrollTop = list.scrollHeight;
+    });
+    await row('Filler session 22').click();
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe('Filler session 22');
+    // Its new activity sorts it to the top of the list, away from the scroll position Back restores.
+    appendFileSync(join(longFolder, 'filler-22.jsonl'), transcriptLine('filler-22', LONG_CWD, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'More.' }] } }));
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 5_000 }).toBe('More.');
+
+    await peekPage().locator('#back').click();
+
+    expect(await focused()).toBe('filler-22');
+    const inView = await peekPage().evaluate(() => {
+      const rect = document.activeElement!.getBoundingClientRect();
+      const list = document.getElementById('list')!.getBoundingClientRect();
+      return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1;
+    });
+    expect(inView).toBe(true);
+  });
+
   it('Open Claude opens the Claude app through its one fixed link, and says so when it cannot', async () => {
     // Stands in for the OS: records what would open instead of opening the real Claude app.
     await app.evaluate(({ shell }) => {

@@ -27,45 +27,94 @@ let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
 let listScroll = 0;
 
-/** One row: mark, title and age, then the Provider and project, or a note if it couldn't be read. Opens its thread. */
-function row(session: SessionSummary, now: number) {
+/** The rows on the page, by session id: each is patched in place, so a push never rebuilds the one that has focus. */
+const rowItems = new Map<string, HTMLLIElement>();
+/** The latest session of each row, for its click. */
+const latest = new Map<string, SessionSummary>();
+
+/** Sets `node`'s text only if it changed, so an unchanged row stays untouched for a screen reader. */
+function setText(node: Element, text: string) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+/** One new row, empty: mark, title and age, then the Provider and project or a note. Opens its thread. */
+function createRow(id: string) {
   const button = element('button', 'row');
   button.type = 'button';
   button.tabIndex = -1; // The selected row alone is a tab stop (select); the arrow keys move between them.
-  button.dataset.id = session.id;
-  const badge = element('span', 'mark', session.mark);
+  button.dataset.id = id;
+  const badge = element('span', 'mark');
   badge.setAttribute('aria-hidden', 'true');
-  const when = element('time', 'age', age(session.lastActivity, now));
-  when.dateTime = new Date(session.lastActivity).toISOString();
-  when.title = new Date(session.lastActivity).toLocaleString();
-  const title = element('span', 'title', session.title);
-  title.title = session.title; // A cut title reads in full on hover, and in its thread.
   const line1 = element('span', 'line1');
-  line1.append(title, when);
-  const line2 = session.problem ? element('span', 'note', session.problem) : element('span', 'where', where(session));
+  line1.append(element('span', 'title'), element('time', 'age'));
   const body = element('span', 'body');
-  body.append(line1, line2);
+  body.append(line1, element('span', ''));
   button.append(badge, body);
-  button.addEventListener('click', () => openThread(session));
+  button.addEventListener('click', () => openThread(latest.get(id)!));
   const item = element('li', '');
   item.append(button);
   return item;
 }
 
+/** Updates `item`'s row to show `session`, touching only what changed. */
+function patchRow(item: HTMLLIElement, session: SessionSummary, now: number) {
+  const q = <T extends Element>(selector: string) => item.querySelector<T>(selector)!;
+  setText(q('.mark'), session.mark);
+  const title = q<HTMLElement>('.title');
+  setText(title, session.title);
+  title.title = session.title; // A cut title reads in full on hover, and in its thread.
+  const when = q<HTMLTimeElement>('.age');
+  setText(when, age(session.lastActivity, now));
+  when.dateTime = new Date(session.lastActivity).toISOString();
+  when.title = new Date(session.lastActivity).toLocaleString();
+  const line2 = q<HTMLElement>('.body > span:last-child');
+  line2.className = session.problem ? 'note' : 'where';
+  setText(line2, session.problem ?? where(session));
+}
+
 const rowButtons = () => [...rows.querySelectorAll<HTMLButtonElement>('button.row')];
+
+/**
+ * Brings the page's rows to `session`s' order. The row with focus is never moved: the others go
+ * around it, because moving a focused node drops its focus.
+ */
+function reorder(items: HTMLLIElement[]) {
+  if (items.every((item, i) => rows.children[i] === item)) return;
+  const focused = items.findIndex((item) => item.contains(document.activeElement));
+  if (focused < 0) return rows.append(...items);
+  items.forEach((item, i) => {
+    if (i < focused) rows.insertBefore(item, items[focused]);
+    else if (i > focused) rows.append(item);
+  });
+}
 
 function draw() {
   const state = listState(sessions);
   if (state === null) return; // Nothing heard yet: no empty note for a list still loading.
   const hadFocus = rows.contains(document.activeElement);
   const now = Date.now();
-  rows.replaceChildren(...state.rows.map((session) => row(session, now)));
+  const ids = new Set(state.rows.map((session) => session.id));
+  for (const [id, item] of rowItems) {
+    if (ids.has(id)) continue;
+    item.remove();
+    rowItems.delete(id);
+    latest.delete(id);
+  }
+  const items = state.rows.map((session) => {
+    const item = rowItems.get(session.id) ?? createRow(session.id);
+    rowItems.set(session.id, item);
+    latest.set(session.id, session);
+    patchRow(item, session, now);
+    return item;
+  });
+  reorder(items);
   empty.hidden = !state.empty;
-  scope.textContent = state.scope;
+  setText(scope, state.scope);
   // The selection stays on its session through a redraw; the first row if that session is gone.
+  // Focus is never moved here: a row that has it keeps it. Only if its session is gone does the selection take it.
   const buttons = rowButtons();
   const selected = buttons.find((button) => button.dataset.id === selectedId) ?? buttons[0];
-  if (selected !== undefined) select(selected, hadFocus && {});
+  if (selected !== undefined) select(selected, hadFocus && !rows.contains(document.activeElement) && {});
 }
 
 /** Makes `button` the selected row and the list's one tab stop; gives it keyboard focus, with `focus`'s options, unless false. */
@@ -98,7 +147,10 @@ function back() {
   list.hidden = false;
   list.scrollTop = listScroll;
   const opened = rowButtons().find((button) => button.dataset.id === selectedId);
-  if (opened !== undefined) select(opened, { preventScroll: true });
+  if (opened === undefined) return;
+  select(opened, { preventScroll: true });
+  // The list was re-sorted while the thread was open, so the row may have moved out of the restored view.
+  opened.scrollIntoView({ block: 'nearest' });
 }
 
 byId('back').addEventListener('click', back);

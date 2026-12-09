@@ -341,7 +341,7 @@ body {
 
 /* Reading is usually instant: the note only shows if it isn't, so a quick open doesn't flicker. */
 .thread-note.reading {
-  animation: appear var(--ts-duration-base) var(--ts-ease) 300ms both;
+  animation: appear var(--ts-duration-base) var(--ts-ease) var(--ts-delay-read) both;
 }
 
 @keyframes appear {
@@ -387,4 +387,21 @@ body {
 
 .button:focus-visible {
   outline-offset: 2px;
+}
+
+/* "New steps": a pill floating over the bottom of the thread, in a zero-height slot so the thread's layout never moves. */
+.new-steps-slot {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 1;
+}
+
+.new-steps {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: var(--ts-radius-round);
+  box-shadow: var(--ts-shadow);
 }
