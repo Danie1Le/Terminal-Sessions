@@ -1058,7 +1058,12 @@ async function forgetStatuses(...ids: string[]) {
 
 // Sequential: the second test waits out the card the first one brought up.
 describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
-  afterAll(() => forgetStatuses('s1', 's2'), 30_000);
+  let found: Edge;
+  beforeAll(() => (found = currentEdge()));
+  afterAll(async () => {
+    await forgetStatuses('s1', 's2', 'side-left', 'side-right');
+    await useEdge(found);
+  }, 30_000);
 
   it('shows the Done card beside the Indicator with the Code session name and a preview of the reply', async () => {
     // A pointer resting on the dots would hold the Indicator up.
@@ -1078,14 +1083,6 @@ describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
     expect(await dotLook()).toEqual({ hollow: true, scaled: true });
     expect(await card().locator('.card-name').textContent()).toBe('overlay');
     expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass. More.');
-    // The card sits beside the dots on the screen's side (right of them on the left edge, left of
-    // them on the right edge), inside the click-through window, whichever edge earlier tests left.
-    const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
-    const width = await page.evaluate(() => window.innerWidth);
-    if (dots.x < width / 2) expect(box.x).toBeGreaterThan(dots.x + dots.width);
-    else expect(box.x + box.width).toBeLessThan(dots.x);
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
   });
 
   it('hides the card after about 5 s, and turns the dots blue when another Code session Needs approval', async () => {
@@ -1095,6 +1092,23 @@ describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
 
     await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
+  });
+
+  // The card sits beside the dots on the screen's side (right of them on the left edge, left of them
+  // on the right edge), inside the click-through window: on each edge, whichever the app was left on.
+  it.each(['left', 'right'] as const)('puts the Done card on the screen side of the dots on the %s edge', async (edge) => {
+    await moveCursorAway();
+    await useEdge(edge);
+    await runHook({ session_id: `side-${edge}`, hook_event_name: 'Stop', last_assistant_message: 'Placed.' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+
+    const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
+    const width = await page.evaluate(() => window.innerWidth);
+    if (edge === 'left') expect(box.x).toBeGreaterThan(dots.x + dots.width);
+    else expect(box.x + box.width).toBeLessThan(dots.x);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
   });
 
   it('when the app is not running, the forwarder passes nothing on and exits 0 at once', async () => {
@@ -1922,9 +1936,13 @@ describe('Tabs, the 48-hour rule and search (#57)', SEQUENTIAL, () => {
 });
 
 describe('Background behaviour (#10)', () => {
-  it('re-places the overlay on the chosen edge when the primary display changes', async () => {
+  let found: Edge;
+  beforeAll(() => (found = currentEdge()));
+  afterAll(() => useEdge(found));
+
+  it.each(['left', 'right'] as const)('re-places the overlay on the %s edge when the primary display changes', async (edge) => {
     // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the saved edge stays.
-    const edge = currentEdge();
+    await useEdge(edge);
     /** Where the Indicator window's outer side is: the work area's left on the left edge, its right on the right. */
     const side = ({ x, width }: Electron.Rectangle) => (edge === 'left' ? x : x + width);
     const moved = await app.evaluate(({ BrowserWindow, screen }, titles) => {
@@ -2616,8 +2634,12 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(list.pixel).toBe(look.ground);
       expect((await capture(PEEK, null, { x: width - 20, y: 60 })).pixel).toBe(look.surface);
       // The tabs with their counts, the 48-hour rule's note, and a search that finds the hidden session (spec #54).
-      expect(await peekPage().locator('[role="tab"] .count').allTextContents()).toEqual([expect.stringMatching(/^\d+$/), expect.stringMatching(/^\d+$/), expect.stringMatching(/^\d+$/)]);
-      await expect.poll(() => peekPage().locator('#hidden-note').textContent(), { timeout: 5_000 }).toMatch(/older sessions? (is|are) hidden here/);
+      // The three fixture sessions are the rows: the 48-hour rule hides the old one, and the note and counts say so.
+      const listed = () => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
+      expect(await listed()).toHaveLength(3);
+      expect(await listed()).not.toContain(OLD_TITLE);
+      expect(await peekPage().locator('[role="tab"] .count').allTextContents()).toEqual(['3', '2', '1']); // All, Needs you (the Approval and the Done), Working.
+      await expect.poll(() => peekPage().locator('#hidden-note').textContent(), { timeout: 5_000 }).toBe('1 older session is hidden here. Search finds it.');
       await peekPage().locator('#search').fill('old session in every');
       await expect.poll(() => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent))).toEqual([OLD_TITLE]);
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
@@ -2750,7 +2772,7 @@ describe('No request to claude.ai (#61)', () => {
     const requests = readFileSync(networkLog, 'utf8').split('\n').filter(Boolean);
     const fonts = requests.filter((url) => url.endsWith('.woff2')).map((url) => url.split('/').at(-2));
 
-    // Each Theme picked above drew in its own faces, from dist/assets/fonts.
+    // Every face the Themes declare loads from dist/assets/fonts (this describe's beforeAll loads each).
     expect(new Set(fonts)).toEqual(new Set(['geist', 'geist-mono', 'ibm-plex-sans', 'ibm-plex-mono', 'public-sans', 'jetbrains-mono']));
     expect(requests.filter((url) => url.endsWith('.woff2') || url.endsWith('.css')).every((url) => url.startsWith('file:'))).toBe(true);
     // No font, style or anything else came from anywhere but the app's own files: no host was even looked up.
