@@ -63,6 +63,24 @@ describe('the composer (#62)', () => {
     expect(elements.box.value).toBe('');
   });
 
+  it('does not send with Enter while Send is off on a held session: the failure and the reply stay', () => {
+    const { elements, peek, composer, type, reply } = setUp();
+    composer.setReleased(['s']);
+    composer.show(session);
+    type('Try it');
+    elements.form.fire('submit');
+    composer.setReleased([]); // A terminal opened it during the reply.
+    reply({ state: 'failed', problem: 'No answer in time, so the reply was stopped' });
+    peek.send.mockClear();
+
+    elements.box.fire('keydown', { key: 'Enter' });
+
+    expect(elements.send.disabled).toBe(true);
+    expect(peek.send).not.toHaveBeenCalled();
+    expect(elements.box.value).toBe('Try it');
+    expect(elements.noteText.textContent).toBe('No answer in time, so the reply was stopped');
+  });
+
   it('sends one reply at a time', () => {
     const { elements, peek, composer, type } = setUp();
     composer.setReleased(['s']);
