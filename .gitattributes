@@ -1,0 +1,2 @@
+# The bundled fonts and their licences ship byte for byte as upstream publishes them (assets/fonts/SOURCES.md).
+assets/fonts/** -text

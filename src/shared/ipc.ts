@@ -52,7 +52,7 @@ export const IPC = {
   answerHooks: 'hooks:answer',
   /** Settings page -> main (invoke): `true` adds the hooks, `false` removes them; answers a HooksStatus. */
   setHooks: 'hooks:set',
-  /** main -> every page: the Theme to draw in, whenever the user picks another in Settings (#59). */
+  /** main -> each themed page (Indicator, Peek, Settings): the Theme to draw in, whenever the user picks another in Settings (#59). */
   theme: 'app:theme',
   /** Settings page -> main (invoke): a Theme id to use, save and send to every page. */
   chooseTheme: 'settings:choose-theme',

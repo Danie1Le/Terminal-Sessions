@@ -160,5 +160,5 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
 
   const isPage = isPageOf(() => win);
 
-  return { render, place, focus, showSessions, isPage };
+  return { webContents: win.webContents, render, place, focus, showSessions, isPage };
 }

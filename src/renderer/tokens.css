@@ -30,8 +30,9 @@
   /* The white Done dot's hairline, so it reads on a white surface too. */
   --ts-dot-edge: rgb(0 0 0 / 0.28);
 
-  /* Controls (Settings): a field on the dark ground, its keycaps, the keyboard focus ring, and a
-     problem marker. Not the Status colors: those mean a session's Status. */
+  /* Controls in the consent window (Settings maps these to its Theme, settings.css): a field on the
+     dark ground, its keycaps, the keyboard focus ring, and a problem marker. Not the Status colors:
+     those mean a session's Status. */
   --ts-field: rgb(255 255 255 / 0.06);
   --ts-field-hover: rgb(255 255 255 / 0.09);
   --ts-keycap: rgb(255 255 255 / 0.1);

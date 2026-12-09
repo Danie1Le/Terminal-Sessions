@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { app, globalShortcut, screen, shell, webContents } from 'electron';
+import { app, globalShortcut, screen, shell } from 'electron';
 import { createOverlay, type OverlayEvent, type TranscriptStatus } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
 import type { SessionSummary } from '../providers/provider';
@@ -64,7 +64,7 @@ else app.whenReady().then(() => {
   const settings = readSettings(settingsFile);
   syncLoginItem(settings.launchAtLogin, app);
   // The Theme the Peek, the Done card and Settings draw in (#59): each window starts in it, and a
-  // pick in Settings goes to every page at once, and is saved.
+  // pick in Settings goes to each of them at once (not the consent window), and is saved.
   let theme = settings.theme;
   // Closing Settings mid-recording gives the hotkey back its chord.
   const settingsWindow = createLocalWindow(
@@ -73,7 +73,10 @@ else app.whenReady().then(() => {
   );
   handleFrom(IPC.chooseTheme, settingsWindow.isPage, isTheme, (chosen) => {
     theme = chosen;
-    for (const page of webContents.getAllWebContents()) page.send(IPC.theme, chosen);
+    // Created below; a pick can only come once Settings is open, after they are.
+    indicator.webContents.send(IPC.theme, chosen);
+    peek.webContents.send(IPC.theme, chosen);
+    settingsWindow.send(IPC.theme, chosen);
     writeSettings(settingsFile, { theme: chosen });
   });
   tray = createTray(settings, {

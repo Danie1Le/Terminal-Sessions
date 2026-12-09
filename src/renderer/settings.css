@@ -50,6 +50,15 @@ section + section {
   background: var(--ts-field-hover);
 }
 
+/* Increased contrast turns the border tone into the field edge's grey, which the focus and recording
+   ring can't stand out on (1.9:1), so the field under the pointer takes the sheet's own fill instead
+   (themes.test.ts checks the ring on it, in both modes). */
+@media (prefers-contrast: more) {
+  :root {
+    --ts-field-hover: var(--ts-theme-surface);
+  }
+}
+
 #hotkey:focus-visible,
 #hotkey[data-recording] {
   outline: none;
