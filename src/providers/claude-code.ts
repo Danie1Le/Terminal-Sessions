@@ -14,7 +14,7 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
-import { oneLine, parse, text, threadItems, userTexts, type Entry } from './claude-code-entries';
+import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
 import type { Provider, SessionSummary, Thread } from './provider';
 
 const NAME = 'Claude Code';
@@ -148,7 +148,7 @@ async function transcriptFiles(projects: string): Promise<TranscriptFile[]> {
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
 async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<SessionSummary> {
   const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK };
-  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, problem: UNREADABLE };
+  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: false, preview: null, problem: UNREADABLE };
   let ends: Ends;
   try {
     ends = await readEnds(file, size);
@@ -175,6 +175,9 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Sessi
     ),
     project: cwd === null ? null : folderName(cwd),
     lastActivity: times.length ? times.reduce((a, b) => Math.max(a, b)) : mtimeMs,
+    // The newest turn is at the end; the start can only add the first reply of a session whose end holds none.
+    replying: replying(ends.tail),
+    preview: newestReply(entries),
     problem: null,
   };
 }

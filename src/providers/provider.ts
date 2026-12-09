@@ -19,6 +19,13 @@ export interface SessionSummary {
   project: string | null;
   /** When anything last happened in the session, in ms since the epoch. */
   lastActivity: number;
+  /**
+   * Whether the session's newest turn has no reply ending it yet: the Agent is Working, or waits on
+   * an Approval. The Status for sessions no hook reports (#60); the overlay decides how long it lasts.
+   */
+  replying: boolean;
+  /** The first sentences of the Agent's newest reply, one line of transcript text, or null before its first. */
+  preview: string | null;
   /** A short note when the session's data couldn't be read, so the row says so instead of failing. */
   problem: string | null;
 }

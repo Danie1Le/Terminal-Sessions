@@ -59,9 +59,8 @@ export function threadItems(entries: Entry[]): ThreadItem[] {
   for (const entry of entries) {
     const typed = userTexts(entry);
     if (typed.length) items.push({ kind: 'you', text: cut(typed.join('\n\n'), TEXT_MAX) });
-    if (entry.type !== 'assistant' || entry.isSidechain === true || !isObject(entry.message) || !Array.isArray(entry.message.content)) continue;
     // Thinking is left out: the thread is what was said and done.
-    for (const part of entry.message.content) {
+    for (const part of partsOf(entry, 'assistant')) {
       if (!isObject(part)) continue;
       const reply = part.type === 'text' ? text(part.text) : null;
       if (reply !== null) items.push({ kind: 'agent', text: cut(reply, TEXT_MAX) });
@@ -70,6 +69,40 @@ export function threadItems(entries: Entry[]): ThreadItem[] {
     }
   }
   return items;
+}
+
+/** The note Claude Code writes as the user's when they stop the Agent mid-turn: the turn is over. */
+const INTERRUPTED = /^\[Request interrupted by user/;
+
+/** The content parts of a `type` entry of the session's own (not a subagent's), or none. */
+const partsOf = (entry: Entry, type: 'user' | 'assistant'): unknown[] =>
+  entry.type === type && entry.isSidechain !== true && isObject(entry.message) && Array.isArray(entry.message.content) ? entry.message.content : [];
+
+/**
+ * Whether the newest turn in these entries (file order) is still going (#60): the newest entry that
+ * is part of a turn is the user's prompt, a tool result, or the Agent calling a tool, rather than
+ * a reply that ended the turn or the user stopping it. Lines that are no part of a turn (titles,
+ * hook summaries, meta and slash-command lines, a subagent's) are looked past.
+ */
+export function replying(entries: Entry[]): boolean {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    const typed = userTexts(entry);
+    if (typed.length) return !INTERRUPTED.test(typed[0]);
+    if (partsOf(entry, 'user').some((part) => isObject(part) && part.type === 'tool_result')) return true;
+    const parts = partsOf(entry, 'assistant');
+    if (parts.length) return (entry.message as Entry).stop_reason === 'tool_use' || parts.some((part) => isObject(part) && part.type === 'tool_use');
+  }
+  return false;
+}
+
+/** A preview of the Agent's newest text reply in these entries (file order), or null before its first. */
+export function newestReply(entries: Entry[]): string | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const reply = partsOf(entries[i], 'assistant').findLast((part) => isObject(part) && part.type === 'text' && text(part.text) !== null);
+    if (isObject(reply)) return previewOf(reply.text) ?? null;
+  }
+  return null;
 }
 
 /** The input fields that say what a tool acts on, most telling first (Read and Edit's file, Bash's command, Grep's pattern…). */
@@ -118,3 +151,17 @@ const cut = (value: string, max: number) => (value.length > max ? `${value.slice
 
 /** Whitespace collapsed to single spaces, cut to `max`. */
 export const oneLine = (value: string, max: number) => cut(value.replace(/\s+/g, ' ').trim(), max);
+
+/** Longest reply preview kept: a little more than the three lines the Done card shows (#60). */
+const PREVIEW_MAX = 240;
+
+/**
+ * How a reply starts, as the Done card and a Done row preview it (#60): its first sentences, 240
+ * characters at most (PREVIEW_MAX), on one line with heading marks dropped. Undefined for a reply with no text. Reads only the
+ * start of `reply`, which may run to megabytes.
+ */
+export function previewOf(reply: unknown): string | undefined {
+  if (typeof reply !== 'string') return undefined;
+  const preview = oneLine(reply.slice(0, PREVIEW_MAX * 4).replace(/^[ \t]*#{1,6}[ \t]+/gm, ''), PREVIEW_MAX);
+  return preview || undefined;
+}

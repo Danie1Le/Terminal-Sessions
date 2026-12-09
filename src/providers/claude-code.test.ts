@@ -50,6 +50,8 @@ describe('Claude Code Provider: list', () => {
         title: 'Review the spike #2 write-up',
         project: 'terminal-sessions',
         lastActivity: Date.parse('2026-12-03T14:30:00.000Z'),
+        replying: false,
+        preview: 'Checked 14 claims against the two logs. Two needed a fix.',
         problem: null,
       },
       {
@@ -59,6 +61,8 @@ describe('Claude Code Provider: list', () => {
         title: 'Move the contact form to its own route',
         project: 'portfolio-site',
         lastActivity: Date.parse('2026-12-01T09:04:00.000Z'),
+        replying: false,
+        preview: 'The contact form now lives at /contact with its own validation. All 38 tests pass.',
         problem: null,
       },
       {
@@ -70,6 +74,8 @@ describe('Claude Code Provider: list', () => {
         title: 'Sync the PowerShell profile across machines',
         project: 'dotfiles',
         lastActivity: Date.parse('2026-11-28T20:05:00.000Z'),
+        replying: false,
+        preview: 'Done: the profile now loads from the repo on both machines.',
         problem: null,
       },
     ]);
@@ -122,7 +128,7 @@ describe('Claude Code Provider: list', () => {
     const sessions = await createClaudeCodeProvider(configDir).list();
 
     for (const id of ['unreadable', 'garbage']) {
-      expect(sessions.find((s) => s.id === id)).toMatchObject({ title: 'Untitled session', project: null, problem: 'Couldn’t read this session’s file' });
+      expect(sessions.find((s) => s.id === id)).toMatchObject({ title: 'Untitled session', project: null, replying: false, preview: null, problem: 'Couldn’t read this session’s file' });
     }
     expect(sessions.filter((s) => s.problem === null)).toHaveLength(3);
   });
@@ -190,6 +196,73 @@ describe('Claude Code Provider: list', () => {
   it('passes over a message of parts with no prompt in it: images only, or only wrappers', async () => {
     const command = { type: 'text', text: '<command-name>/clear</command-name>' };
     expect(await titleOf([{ type: 'image', source: {} }], [reminder, command], 'The real one')).toBe('The real one');
+  });
+});
+
+describe('Claude Code Provider: Status from the file (#60)', () => {
+  const prompt = { type: 'user', message: { role: 'user', content: 'Run the tests' } };
+  const toolCall = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }], stop_reason: 'tool_use' } };
+  const toolResult = { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } };
+  const reply = (text: string, stop_reason: string | null = 'end_turn') => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }], stop_reason } });
+
+  /** What the list says of a session holding `entries`, one per line. */
+  async function sessionOf(...entries: object[]) {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'turn.jsonl'), entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+    return (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'turn')!;
+  }
+
+  it.each([
+    ['a prompt waiting for its reply', [prompt]],
+    ['a tool call, running or waiting on an Approval', [prompt, toolCall]],
+    ['a tool result the Agent has yet to answer', [prompt, toolCall, toolResult]],
+    ['a reply that goes on to call a tool', [prompt, reply('Running them now.', 'tool_use')]],
+    ['a new prompt after an ended turn', [prompt, reply('Done.'), prompt]],
+  ])('reads a session as replying while its newest turn has no reply ending it: %s', async (_case, entries) => {
+    expect(await sessionOf(...entries)).toMatchObject({ replying: true });
+  });
+
+  it.each([
+    ['a reply that ends the turn', [prompt, toolCall, toolResult, reply('All tests pass.')]],
+    ['a reply cut by a stop sequence', [prompt, reply('Stopped.', 'stop_sequence')]],
+    ['a reply with no stop reason recorded', [prompt, reply('Old format.', null)]],
+    ['the user stopping the Agent', [prompt, toolCall, { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } }]],
+    ['no turn at all', [{ type: 'custom-title', customTitle: 'Named only' }]],
+  ])('reads a session as not replying after %s', async (_case, entries) => {
+    expect(await sessionOf(...entries)).toMatchObject({ replying: false });
+  });
+
+  it("looks past entries that aren't part of a turn: hook summaries, titles, meta and slash-command lines, a subagent's lines, unknown types", async () => {
+    const ended = await sessionOf(
+      prompt,
+      reply('All tests pass.'),
+      { type: 'system', subtype: 'stop_hook_summary' },
+      { type: 'last-prompt', lastPrompt: 'Run the tests' },
+      { type: 'user', isMeta: true, message: { role: 'user', content: 'Caveat: local commands below.' } },
+      { type: 'user', message: { role: 'user', content: '<command-name>/model</command-name>' } },
+      { type: 'user', isSidechain: true, message: { role: 'user', content: 'A subagent prompt' } },
+      { type: 'some-future-entry', message: { content: 'x' } },
+    );
+
+    expect(ended).toMatchObject({ replying: false, preview: 'All tests pass.' });
+  });
+
+  it('previews the newest reply, on one line, while a newer turn is still going', async () => {
+    const session = await sessionOf(prompt, reply('## Result\n\nAll 38 tests pass.\nOne warning is left.'), prompt, toolCall);
+
+    expect(session).toMatchObject({ replying: true, preview: 'Result All 38 tests pass. One warning is left.' });
+  });
+
+  it("has no preview before the Agent's first reply, nor from a subagent's", async () => {
+    expect(await sessionOf(prompt, { ...reply('From a subagent.'), isSidechain: true })).toMatchObject({ preview: null });
+  });
+
+  it('cuts a long reply to a 240-character preview', async () => {
+    expect((await sessionOf(prompt, reply('word '.repeat(200)))).preview).toHaveLength(240);
+  });
+
+  it('reads Status from the end of a huge file', async () => {
+    const filler = { type: 'api-request-blob', message: { content: 'x'.repeat(10_000) } };
+    expect(await sessionOf(prompt, reply('Old reply.'), ...Array(500).fill(filler), prompt, toolCall)).toMatchObject({ replying: true, preview: 'Old reply.' });
   });
 });
 
