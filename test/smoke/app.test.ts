@@ -2145,6 +2145,10 @@ describe('Claude Code hooks consent (#7)', () => {
     const consent = await windowOf('consent.html');
 
     await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
+    // Its Status dots (the Done one too) carry no hairline: the page never drew one.
+    const edges = await consent.$$eval('.entry .status-dot', (dots) => dots.map((dot) => [(dot as HTMLElement).dataset.status, getComputedStyle(dot).boxShadow]));
+    expect(edges.map(([status]) => status)).toContain('done');
+    expect(edges.filter(([, shadow]) => shadow !== 'none')).toEqual([]);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
     expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
     // This executable as the forwarder, in exec form; from a checkout, Electron runs the built main.js.
@@ -2400,19 +2404,23 @@ describe('Themes (#59)', () => {
   const settingsPage = () => app.windows().find((p) => p.url().endsWith('settings.html'))!;
   const themeOf = (p: Page) => p.evaluate(() => document.documentElement.dataset.theme);
   const groundOf = (p: Page) => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  /** Each Status's dot as a page draws it, from a row-shaped probe dropped in and taken out again. */
-  const statusDots = (p: Page) =>
-    p.evaluate(() =>
-      Object.fromEntries(
-        ['working', 'needs-approval', 'done'].map((status) => {
-          const probe = document.createElement('div');
-          probe.innerHTML = `<span class="status"><span class="status-dot" data-status="${status}"></span></span>`;
-          document.body.append(probe);
-          const colour = getComputedStyle(probe.querySelector('.status-dot')!).backgroundColor;
-          probe.remove();
-          return [status, colour];
-        }),
-      ),
+  /** The hairline round a dot, as drawn (tokens.css --ts-dot-edge): Peek rows and the Done card; Settings previews on Done only; the consent screen none. */
+  const EDGE = 'rgba(0, 0, 0, 0.28) 0px 0px 0px 1px inset';
+  /** Each Status's dot, one style property of it, as a page draws it, from a row-shaped probe dropped in and taken out again. */
+  const statusDots = (p: Page, property: 'backgroundColor' | 'boxShadow' = 'backgroundColor') =>
+    p.evaluate(
+      (property) =>
+        Object.fromEntries(
+          ['working', 'needs-approval', 'done'].map((status) => {
+            const probe = document.createElement('div');
+            probe.innerHTML = `<span class="status"><span class="status-dot" data-status="${status}"></span></span>`;
+            document.body.append(probe);
+            const value = getComputedStyle(probe.querySelector('.status-dot')!)[property];
+            probe.remove();
+            return [status, value];
+          }),
+        ),
+      property,
     );
   /** Loads each face in a page; resolves with how many of the page's own @font-face files loaded for it. */
   const facesLoaded = (p: Page, families: string[]) =>
@@ -2513,6 +2521,10 @@ describe('Themes (#59)', () => {
       // Orange, white and blue mean the same Status in every Theme; the dots' strip doesn't change.
       expect(await statusDots(peekPage())).toEqual(STATUS);
       expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).backgroundColor)).toBe(STATUS.done);
+      // Hairlines too (a refactor of the dot once moved them): every Peek row dot and the card's have one; Settings' previews only on Done.
+      expect(await statusDots(peekPage(), 'boxShadow')).toEqual({ working: EDGE, 'needs-approval': EDGE, done: EDGE });
+      expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).boxShadow)).toBe(EDGE);
+      expect(await settingsPage().$$eval('.sample .status-dot', (dots) => dots.map((dot) => getComputedStyle(dot).boxShadow))).toEqual(Array(3).fill(['none', 'none', EDGE]).flat());
       expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
       // The Indicator window stays see-through away from the strip and the card.
       expect((await capture(INDICATOR, null, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 })).alpha).toBe(0);
