@@ -58,6 +58,17 @@ const inherited = (name: string) =>
 
 /** The longest stdout line kept while waiting for its end; Claude Code's lines are far shorter. */
 const LINE_MAX = 8 * 1024 * 1024;
+/** How much of stderr is kept, for its first line; the rest is drained unread. */
+const STDERR_KEPT = 4096;
+/** The longest stderr line shown as why a reply failed. */
+const NOTE_MAX = 200;
+
+/** The first line of `stderr` with anything in it, cut to NOTE_MAX characters; null for none. */
+function firstLine(stderr: string): string | null {
+  const line = stderr.split(/\r?\n/).map((each) => each.trim()).find(Boolean);
+  if (!line) return null;
+  return line.length > NOTE_MAX ? `${line.slice(0, NOTE_MAX - 1)}…` : line;
+}
 
 /** What a run came to: null when the reply went through, else a short note saying why not. */
 export type RunEnd = string | null;
@@ -127,7 +138,13 @@ export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onStep
       if (pending.length > LINE_MAX) pending = ''; // Not a line worth keeping: dropped, not buffered without end.
       lines.forEach(take);
     });
-    child.stderr!.resume(); // Never shown: it may hold the user's paths. Drained so claude never blocks on it.
+    // Its first line says why a run failed in a way not known here; the rest is drained so claude
+    // never blocks on it.
+    let stderr = '';
+    child.stderr!.setEncoding('utf8');
+    child.stderr!.on('data', (chunk: string) => {
+      if (stderr.length < STDERR_KEPT) stderr += chunk.slice(0, STDERR_KEPT - stderr.length);
+    });
     child.stdin!.on('error', () => {}); // claude gone before reading it all: its exit says why.
     child.stdin!.end(text, 'utf8');
 
@@ -144,9 +161,9 @@ export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onStep
       take(pending);
       if (stoppedBy) return end(stoppedBy);
       const done = result as { error: boolean; text: string } | null;
-      if (done?.error) return end(AUTH.test(done.text) ? SIGNED_OUT : FAILED);
+      if (done?.error) return end(AUTH.test(done.text) ? SIGNED_OUT : (firstLine(stderr) ?? FAILED));
       if (done && code === 0) return end(null);
-      end(`Claude Code stopped before the reply was done (exit code ${code ?? 'none'})`);
+      end(firstLine(stderr) ?? `Claude Code stopped before the reply was done (exit code ${code ?? 'none'})`);
     });
     if (signal?.aborted) onAbort();
   });
