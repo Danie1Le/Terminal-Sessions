@@ -183,7 +183,9 @@ describe.runIf(process.platform === 'win32')('who can open it (Windows)', () => 
 
   /** The ACL of the folder or file at `path`: whether it is cut off from inheritance, and each entry as `SID|type|inherited`. */
   const aclOf = (path: string) => {
-    const script = `$a = Get-Acl -LiteralPath '${path.replace(/'/g, "''")}'; $a.AreAccessRulesProtected; $a.Access | ForEach-Object { "$($_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value)|$($_.AccessControlType)|$($_.IsInherited)" }; [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value`;
+    // .NET directly: Get-Acl's module may fail to load (it does on the GitHub Windows runner).
+    const kind = statSync(path).isDirectory() ? 'Directory' : 'File';
+    const script = `$a = (New-Object System.IO.${kind}Info('${path.replace(/'/g, "''")}')).GetAccessControl(); $a.AreAccessRulesProtected; $a.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference.Value)|$($_.AccessControlType)|$($_.IsInherited)" }; [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value`;
     const lines = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).trim().split(/\r?\n/);
     const me = lines.pop()!;
     return { me, protected: lines[0] === 'True', entries: lines.slice(1) };
