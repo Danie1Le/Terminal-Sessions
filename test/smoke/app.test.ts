@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -461,6 +461,18 @@ describe('Session list (#56)', () => {
 });
 
 describe('Thread and Open Claude IPC (#58)', () => {
+  // Stands in for the OS: every test starts with a fresh recorder of what would open, so none
+  // depends on another and the real Claude app never opens.
+  beforeEach(async () => {
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as { opened?: string[] }).opened = opened;
+      shell.openExternal = async (url: string) => {
+        opened.push(url);
+      };
+    });
+  });
+
   it("answers the Peek page a listed session's thread, newest step last", async () => {
     const thread = await peekPage().evaluate(() => window.peek.thread('2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22'));
 
@@ -470,14 +482,6 @@ describe('Thread and Open Claude IPC (#58)', () => {
   });
 
   it('opens the Claude app only through its one fixed link, and answers false when it cannot', async () => {
-    // Stands in for the OS: records what would open instead of opening the real Claude app.
-    await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      (globalThis as { opened?: string[] }).opened = opened;
-      shell.openExternal = async (url: string) => {
-        opened.push(url);
-      };
-    });
     expect(await peekPage().evaluate(() => window.peek.openClaude())).toBe(true);
     expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual(['claude://code/new']);
 
@@ -495,7 +499,7 @@ describe('Thread and Open Claude IPC (#58)', () => {
     expect(await invokeAs(app, 'indicator.html', 'peek:thread', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22')).toBe('refused');
     expect(await invokeAs(app, 'indicator.html', 'peek:open-claude', undefined)).toBe('refused');
     expect(await invokeAs(app, 'peek.html', 'peek:open-claude', 'https://example.com')).toBe('refused');
-    expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual(['claude://code/new']);
+    expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([]);
     expect(existsSync(fakeClaudeLog)).toBe(false);
   });
 });
