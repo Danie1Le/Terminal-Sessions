@@ -93,7 +93,7 @@ export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onStep
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(claude.command, [...claude.args, ...replyArgs(id)], { cwd, env: childEnv(env), shell: false, windowsHide: true, stdio: 'pipe' });
+      child = spawn(claude.command, [...claude.args, ...replyArgs(id)], { cwd, env: childEnv(env), shell: false, windowsHide: true, stdio: 'pipe', detached: process.platform !== 'win32' });
     } catch {
       return resolve(NOT_STARTED); // Node refuses to start a .cmd or .bat without a shell (EINVAL).
     }
@@ -158,12 +158,20 @@ function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Stops `child` and what it started (a tool's shell, a build). On Windows killing a process leaves
- * its children running, so taskkill (from System32, by full path) ends the whole tree; it falls back
- * to killing `child` alone.
+ * Stops `child` and what it started (a tool's shell, a build): killing a process alone leaves its
+ * children running. Off Windows `child` leads its own process group (spawned detached), which is
+ * signalled whole; on Windows taskkill (from System32, by full path) ends the tree. Either falls
+ * back to killing `child` alone.
  */
 function stopTree(child: ChildProcess) {
-  if (process.platform !== 'win32' || child.pid === undefined) return void child.kill();
+  if (child.pid === undefined) return void child.kill();
+  if (process.platform !== 'win32') {
+    try {
+      return void process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      return void child.kill();
+    }
+  }
   const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
   const kill = spawn(taskkill, ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
   kill.on('error', () => child.kill());
