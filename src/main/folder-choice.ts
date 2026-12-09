@@ -50,6 +50,6 @@ export function folderProblem(path: unknown, platform: NodeJS.Platform, look: Fo
  * started in is the one Claude Code records. Only a plain local path: anything else is left as it
  * is, for folderProblem to refuse, never resolved against the app's own folder.
  */
-export function normalFolder(path: unknown, platform: NodeJS.Platform): unknown {
-  return typeof path === 'string' && plainLocal(path, platform) ? (platform === 'win32' ? win32 : posix).resolve(path) : path;
+export function normalFolder<T>(path: T, platform: NodeJS.Platform): T {
+  return typeof path === 'string' && plainLocal(path, platform) ? ((platform === 'win32' ? win32 : posix).resolve(path) as T) : path;
 }
