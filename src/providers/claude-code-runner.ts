@@ -15,6 +15,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { parse, threadItems } from './claude-code-entries';
 import type { ThreadItem } from './provider';
+import { FOLDER_GONE } from '../shared/folder';
 import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
 
 /** A program to run: an executable and the arguments that go before ours. */
@@ -85,7 +86,6 @@ const SIGNED_OUT = 'Claude Code isn’t signed in. Run claude in a terminal to s
 const FAILED = 'Claude Code couldn’t finish';
 const TIMED_OUT = 'No answer in time, so Claude Code was stopped';
 const STOPPED = 'Claude Code was stopped';
-export const FOLDER_GONE = 'This folder isn’t there any more';
 /** A result Claude Code ends with when it can't reach the API as the user: no sign-in, or one that expired. */
 const AUTH = /\/login|log ?in|sign ?in|api key|oauth|authenticat/i;
 
