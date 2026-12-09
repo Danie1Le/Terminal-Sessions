@@ -86,36 +86,31 @@ function matches(session: Listed, words: readonly string[]) {
 type EmptyNote = 'no-sessions' | 'no-match' | 'empty-tab' | null;
 
 /**
- * The session opened from the list, and the group its row was in then: it stays in that group,
- * listed in its place, though reading it (or any change) would move or hide it, so nothing goes from
- * under the reader and Back finds its row (#57 ruling). Only its row stays: the counts move at once.
- */
-export interface Kept {
-  id: string;
-  group: Group;
-}
-
-/**
  * What the Session list shows at `now` on `tab` for search `query` (#57), a pure function of the
  * clock so the 48-hour edge is tested by hand: `sessions` (newest first, kept so within each group)
  * sorted into the tab's groups, empty ones left out. A search keeps the sessions whose title or
  * project holds each of its words; on All it also finds the hidden ones, under Older. `counts` are
  * each tab's listed sessions, whichever tab is open and whatever the search; `hidden` is how many
- * older sessions the 48-hour rule hides, said on All and only while not searching. The `kept`
- * session is shown in its kept group.
+ * older sessions the 48-hour rule hides, said on All and only while not searching. Each `kept`
+ * session (opened from the list in this Peek: its id and the group its row was in then) stays in
+ * that group, listed in its place, though reading it (or any change) would move or hide it, so
+ * nothing goes from under the reader and Back finds its row (#57 ruling). Only while that group is
+ * drawn: otherwise it is in its real group, so the rows, the counts and `hidden` always agree. Only
+ * its row stays: the counts move at once.
  */
-export function listing<T extends Listed>(sessions: readonly T[], statuses: OverlayView['statuses'], now: number, tab: Tab, query: string, kept: Kept | null = null) {
+export function listing<T extends Listed>(sessions: readonly T[], statuses: OverlayView['statuses'], now: number, tab: Tab, query: string, kept: ReadonlyMap<string, Group> = new Map()) {
   const grouped: Record<Group, T[]> = { 'needs-you': [], working: [], recent: [], older: [] };
   const shown: Record<Group, T[]> = { 'needs-you': [], working: [], recent: [], older: [] };
-  for (const session of sessions) {
-    const group = groupOf(session, statuses, now);
-    grouped[group].push(session);
-    shown[session.id === kept?.id ? kept.group : group].push(session);
-  }
-  const counted = (counting: Tab) => TAB_GROUPS[counting].reduce((sum, group) => sum + grouped[group].length, 0);
   const words = queryWords(query);
   const searching = words.length > 0;
   const shownGroups = searching && tab === 'all' ? [...TAB_GROUPS.all, 'older' as const] : TAB_GROUPS[tab];
+  for (const session of sessions) {
+    const group = groupOf(session, statuses, now);
+    const keptGroup = kept.get(session.id);
+    grouped[group].push(session);
+    shown[keptGroup !== undefined && shownGroups.includes(keptGroup) ? keptGroup : group].push(session);
+  }
+  const counted = (counting: Tab) => TAB_GROUPS[counting].reduce((sum, group) => sum + grouped[group].length, 0);
   const groups = shownGroups
     .map((group) => ({ group, rows: shown[group].filter((session) => matches(session, words)) }))
     .filter(({ rows }) => rows.length > 0);
