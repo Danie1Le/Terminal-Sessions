@@ -16,8 +16,10 @@
  *   from the key, so nobody can create the next one ahead of the app.
  * - The key is deleted on close (Quit), so a forwarder run while the app is down finds no key and
  *   sends nothing. Only a crash leaves it behind, until the next start replaces it.
- * - Other programs running as the user can read the key and post fake Status, as before (#6): the
- *   worst they can do is light the Indicator.
+ * - Other programs running as the user can read the key and post fake Status, as before (#6): they
+ *   can light the Indicator, and a fake SessionStart then SessionEnd offers the Peek's reply box for
+ *   a session another process holds, where a reply would fork its transcript (#62). Such a program
+ *   could run `claude` itself.
  *
  * One connection carries one message from the forwarder, then the app closes it. The connection is
  * two-way, so a later ticket (#63, Approvals from the Peek) can send a sealed decision back on it.

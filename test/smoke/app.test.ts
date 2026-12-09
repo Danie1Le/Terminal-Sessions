@@ -50,13 +50,17 @@ const home = mkdtempSync(join(tmpdir(), 'ts-smoke-home-'));
 const fakeClaudeLog = join(home, 'fake-claude-calls.jsonl');
 /** Every request any copy of the app made this run, one per line (network-log.cjs). */
 const networkLog = join(home, 'network.log');
+/** The fake Claude's answer to a reply, as a test sets it (fake-claude.cjs); none: it replies "OK". */
+const fakeClaudeMode = join(home, 'fake-claude-mode.json');
 const env = {
-  ...process.env,
+  // One PATH: Windows spells it Path, and a copy holding both could let either win, the real claude's too.
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH')),
   CLAUDE_CONFIG_DIR: claudeDir,
   HOME: home,
   USERPROFILE: home,
   PATH: `${join(fixtures, 'fake-claude')}${delimiter}${process.env.PATH}`,
   FAKE_CLAUDE_LOG: fakeClaudeLog,
+  FAKE_CLAUDE_MODE_FILE: fakeClaudeMode,
   NETWORK_LOG: networkLog,
 };
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
@@ -1963,6 +1967,227 @@ describe('Tabs, the 48-hour rule and search (#57)', SEQUENTIAL, () => {
   });
 });
 
+// Sequential: the session is released once, then replied to, failed and drafted in turn.
+describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
+  const projects = join(claudeDir, 'projects');
+  const folder = join(projects, 'C--work-reply-app');
+  /** A real folder for the session to run in, as its transcript names it. */
+  const workdir = join(home, 'reply-app');
+  const REPLY = { id: 'c62a0000-0000-4000-8000-000000000001', title: 'Tidy the reply app' };
+  const DESKTOP = { id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', title: 'Move the contact form to its own route' };
+  const file = join(folder, `${REPLY.id}.jsonl`);
+  const row = (title: string) => peekPage().locator('#sessions .row', { hasText: title });
+  /** The session's item in the list, which carries its Status. */
+  const listRow = () => peekPage().locator('#sessions > li', { hasText: REPLY.title });
+  const composerVisible =() => peekPage().locator('#composer').isVisible();
+  const openFootVisible = () => peekPage().locator('#open-foot').isVisible();
+  const replyNote = () => peekPage().locator('#reply-text').textContent();
+  const pendingSteps = () => peekPage().$$eval('#pending > li .text', (texts) => texts.map((text) => text.textContent));
+  const lastSteps = (n: number) => peekPage().$$eval('#items > li .text', (texts, n) => texts.slice(-n).map((text) => text.textContent), n);
+  /** Every call the fake claude took, oldest first. */
+  const calls = (): { args: string[]; cwd: string; stdin: string; replyMarker: string | null }[] =>
+    existsSync(fakeClaudeLog) ? readFileSync(fakeClaudeLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  /**
+   * Runs `payload` as a hook of the reply call number `call` (from 1) took, once it has started: with
+   * the marker the app started it with, as the real claude's hooks inherit it.
+   */
+  const ownHook = async (call: number, payload: object) => {
+    await expect.poll(() => calls().length, { timeout: 5_000 }).toBeGreaterThanOrEqual(call);
+    const marker = calls()[call - 1].replyMarker;
+    expect(marker).toMatch(/^[0-9a-f]{16}$/);
+    return runHook(payload, userData, { TERMINAL_SESSIONS_REPLY: marker! });
+  };
+  const setMode = (mode: object) => writeFileSync(fakeClaudeMode, JSON.stringify(mode));
+  /** Our SessionStart hook, as install leaves it in the Claude Code settings: replies need it (#62). */
+  const startHook = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: electronBinary, args: ['--terminal-sessions-hook', join(userData, 'hook-channel')], timeout: 5 }] }] } };
+  let settingsBefore: string | null;
+
+  /** Opens `title`'s thread in a Peek opened by hover. */
+  async function openThread(title: string) {
+    if (!(await peekVisible())) await hoverIndicatorUntilPeekOpens();
+    if (await peekPage().locator('#thread').isVisible()) await peekPage().locator('#back').click();
+    await expect.poll(() => row(title).count(), { timeout: 5_000 }).toBe(1);
+    await row(title).click();
+    await expect.poll(() => peekPage().locator('#thread-title').textContent()).toBe(title);
+  }
+
+  beforeAll(() => {
+    settingsBefore = existsSync(claudeFile) ? readFileSync(claudeFile, 'utf8') : null;
+    writeFileSync(claudeFile, JSON.stringify(startHook));
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(workdir, { recursive: true });
+    const line = (entry: object) => `${JSON.stringify({ sessionId: REPLY.id, cwd: workdir, entrypoint: 'cli', timestamp: new Date().toISOString(), ...entry })}\n`;
+    writeFileSync(
+      file,
+      line({ type: 'custom-title', customTitle: REPLY.title }) +
+        line({ type: 'user', message: { role: 'user', content: 'Tidy the imports' } }) +
+        line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Tidied.' }], stop_reason: 'end_turn' } }),
+    );
+  });
+  afterAll(async () => {
+    await pressInPeek('Escape');
+    await pressInPeek('Escape');
+    await moveCursorAway();
+    rmSync(folder, { recursive: true, force: true });
+    rmSync(workdir, { recursive: true, force: true });
+    rmSync(fakeClaudeMode, { force: true });
+    rmSync(fakeClaudeLog, { force: true }); // Later describes check that nothing else ran it.
+    if (settingsBefore === null) rmSync(claudeFile, { force: true });
+    else writeFileSync(claudeFile, settingsBefore);
+    await forgetStatuses(REPLY.id);
+  }, 30_000);
+
+  it('offers Open Claude, no composer, for a session run in the desktop app, and for a terminal session not yet heard to end', async () => {
+    await openThread(DESKTOP.title);
+    expect(await composerVisible()).toBe(false);
+    expect(await openFootVisible()).toBe(true);
+
+    await openThread(REPLY.title);
+    expect(await composerVisible()).toBe(false);
+    expect(await openFootVisible()).toBe(true);
+  });
+
+  it('shows the composer once the session is heard to open and end (SessionStart, SessionEnd), and Open Claude again once it is opened again', async () => {
+    // An end with no start heard: whatever opened it, unheard, may still hold it.
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionEnd' });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(await composerVisible()).toBe(false);
+
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionEnd' });
+    await expect.poll(composerVisible, { timeout: 3_000 }).toBe(true);
+    expect(await openFootVisible()).toBe(false);
+    expect(await peekPage().locator('#reply').getAttribute('placeholder')).toBe('Reply to Claude Code…');
+    expect(await peekPage().locator('#send').isDisabled()).toBe(true); // Nothing typed yet.
+
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+    await expect.poll(composerVisible, { timeout: 3_000 }).toBe(false);
+    expect(await openFootVisible()).toBe(true);
+
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionEnd' });
+    await expect.poll(composerVisible, { timeout: 3_000 }).toBe(true);
+  });
+
+  it('sends a reply with Enter: it streams in as Working, then Done, and the thread then shows it from the file', async () => {
+    setMode({ reply: 'All twelve tests pass now.', delayMs: 1_500 });
+    await openThread(REPLY.title);
+    await peekPage().locator('#reply').fill('Run the tests again');
+
+    await peekPage().locator('#reply').press('Enter');
+
+    expect(await peekPage().locator('#reply').inputValue()).toBe('');
+    await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
+    // The answer streams in two parts (fake-claude.cjs), under the reply, before the file has either: the first now.
+    await expect.poll(pendingSteps, { timeout: 5_000 }).toEqual(['Run the tests again', 'All twelve te']);
+    expect(await peekPage().locator('#send').isDisabled()).toBe(true);
+    await expect.poll(replyNote, { timeout: 5_000 }).toBe('Done');
+    // The session's file now holds them, so the streamed copy goes and the thread draws them once.
+    await expect.poll(() => lastSteps(2), { timeout: 5_000 }).toEqual(['Run the tests again', 'All twelve tests pass now.']);
+    await expect.poll(pendingSteps, { timeout: 3_000 }).toEqual([]);
+    expect(calls()).toEqual([{ args: ['-p', '--resume', REPLY.id, '--output-format', 'stream-json', '--verbose'], cwd: workdir, stdin: 'Run the tests again', claudeEnv: expect.any(Array), replyMarker: expect.stringMatching(/^[0-9a-f]{16}$/) }]);
+    const spawns = await app.evaluate(() => (globalThis as unknown as { claudeSpawns: { shell: unknown }[] }).claudeSpawns);
+    expect(spawns.map(({ shell }) => shell)).toEqual([false]);
+    // Its claude has exited: nothing holds the session, so the composer stays for the next reply.
+    expect(await composerVisible()).toBe(true);
+  });
+
+  it('passes quotes, new lines and a leading dash on unchanged, as the reply alone', async () => {
+    rmSync(fakeClaudeLog, { force: true });
+    setMode({ reply: 'Noted.' });
+    await openThread(REPLY.title);
+    const text = '--resume x\n"quoted" and \'single\' `ticks` $HOME %PATH%';
+    await peekPage().locator('#reply').fill(text);
+
+    await peekPage().locator('#send').click();
+
+    await expect.poll(replyNote, { timeout: 5_000 }).toBe('Done');
+    expect(calls().map(({ args, stdin }) => ({ args, stdin }))).toEqual([{ args: ['-p', '--resume', REPLY.id, '--output-format', 'stream-json', '--verbose'], stdin: text }]);
+  });
+
+  it('says why when the reply fails, puts it back in the box, and never leaves the session Working', async () => {
+    setMode({ mode: 'signed-out' });
+    await openThread(REPLY.title);
+    await peekPage().locator('#reply').fill('Try once more');
+
+    await peekPage().locator('#reply').press('Enter');
+
+    await expect.poll(replyNote, { timeout: 5_000 }).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(await peekPage().locator('#reply').inputValue()).toBe('Try once more');
+    expect(await pendingSteps()).toEqual([]);
+
+    // A crash midway, after its start and prompt hooks, as the real claude's would send them; a
+    // crash sends no SessionEnd, yet the app's own claude has exited, so it is released and Idle.
+    setMode({ mode: 'crash', delayMs: 1_500 });
+    await peekPage().locator('#back').click();
+    await openThread(REPLY.title);
+    const call = calls().length + 1;
+    await peekPage().locator('#reply').press('Enter'); // The draft came back with the thread.
+    await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
+    await ownHook(call, { session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+    await ownHook(call, { session_id: REPLY.id, hook_event_name: 'UserPromptSubmit' });
+    await peekPage().locator('#back').click();
+    await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 3_000 }).toBe('working');
+
+    await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 5_000 }).toBe('idle');
+    await row(REPLY.title).click();
+    expect(await replyNote()).toBe('Claude Code stopped before the reply was done (exit code 3)');
+    expect(await composerVisible()).toBe(true);
+    expect(await peekPage().locator('#reply').inputValue()).toBe('Try once more');
+  });
+
+  it('leaves the session held when a terminal opens it while a reply runs: Open Claude, once the reply is done', async () => {
+    setMode({ reply: 'Fine.', delayMs: 1_500 });
+    await openThread(REPLY.title);
+    await peekPage().locator('#reply').fill('One more thing');
+    const call = calls().length + 1;
+    await peekPage().locator('#reply').press('Enter');
+    await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
+
+    // A terminal opening it, then the reply's own claude starting, as the real one does: it is told by its marker, not by order.
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+    await ownHook(call, { session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+
+    await expect.poll(composerVisible, { timeout: 8_000 }).toBe(false);
+    expect(await openFootVisible()).toBe(true);
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionEnd' }); // That terminal closes.
+    await expect.poll(composerVisible, { timeout: 3_000 }).toBe(true);
+  });
+
+  it('keeps a half-typed reply: it holds the Peek open, survives Back and the Peek closing, and comes back with the thread', async () => {
+    await openThread(REPLY.title);
+    await peekPage().locator('#reply').fill('Half a thought');
+    await moveCursorAway();
+    // Held: sampled over longer than the close grace, with the pointer where it rests.
+    for (let i = 0; i < 4; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await peekVisible()).toBe(true);
+    }
+
+    await pressInPeek('Escape'); // Back to the list: the draft no longer shows, so it holds nothing.
+    await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
+
+    await openThread(REPLY.title);
+    expect(await peekPage().locator('#reply').inputValue()).toBe('Half a thought');
+    await peekPage().locator('#reply').fill('');
+    await moveCursorAway();
+    await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
+  });
+
+  it('refuses a reply from any page but the Peek, of any other shape, and to a session some process holds', async () => {
+    rmSync(fakeClaudeLog, { force: true });
+    expect(await invokeAs(app, 'indicator.html', 'peek:send', { id: REPLY.id, text: 'hi' })).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:send', { id: '../x', text: 'hi' })).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:send', { id: REPLY.id, text: '   ' })).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:send', { id: REPLY.id, text: 'x'.repeat(100_001) })).toBe('refused');
+    // Accepted as input, refused as a send: the desktop app's session, and one a terminal holds again.
+    await invokeAs(app, 'peek.html', 'peek:send', { id: DESKTOP.id, text: 'hi' });
+    await runHook({ session_id: REPLY.id, hook_event_name: 'UserPromptSubmit' });
+    await invokeAs(app, 'peek.html', 'peek:send', { id: REPLY.id, text: 'hi' });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(calls()).toEqual([]);
+  });
+});
+
 describe('Background behaviour (#10)', () => {
   let found: Edge;
   beforeAll(() => (found = currentEdge()));
@@ -2309,7 +2534,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
     expect(await toggle.getAttribute('aria-checked')).toBe('true');
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(JSON.parse(readFileSync(claudeFile, 'utf8')).hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say done' }] });
     expect(savedChoice()).toBe(true);
 
@@ -2350,7 +2575,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await answer(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(savedChoice()).toBe(true);
     await fresh.close();
 
@@ -2449,7 +2674,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(savedChoice()).toBe(true); // A real answer, given after the removal.
   });
 

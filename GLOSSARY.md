@@ -34,6 +34,10 @@ _Avoid_: state, mode
 A request from the Agent, mid-task, for the user to allow or deny a specific action before it continues.
 _Avoid_: permission prompt, confirmation
 
+**Released**:
+A Code session no process holds any more: the app heard it open and then end (SessionStart, then SessionEnd), or its own reply process for it exited. Only a released Code session run in a terminal can be replied to from the Peek, since a second writer to a held one forks its transcript.
+_Avoid_: closed, idle (an Idle session may still be held)
+
 ### Overlay
 
 **Indicator**:
@@ -51,6 +55,10 @@ _Avoid_: notification, toast, popup
 **Thread**:
 What happened in one Code session as the Peek shows it: the user's messages, the Agent's replies and each tool step as one line, newest at the bottom. Read from the session's transcript file, which holds much more.
 _Avoid_: transcript (the file it is read from), conversation, history
+
+**Reply** (from the Peek):
+A message the user types under a released Code session's Thread and sends with their own `claude`. Until sent or cleared it is that session's draft.
+_Avoid_: prompt, composer message
 
 **Session list**:
 The Peek's list of Code sessions from every Provider, one row per Code session.
