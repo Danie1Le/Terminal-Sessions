@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isPageRect } from './ipc-input';
+import { MAX_REPLY_CHARS } from '../shared/ipc';
+import { isPageRect, isReply } from './ipc-input';
 
 describe('isPageRect', () => {
   it('accepts a rectangle of finite numbers', () => {
@@ -13,5 +14,19 @@ describe('isPageRect', () => {
     expect(isPageRect({ x: Number.NaN, y: 0, width: 1, height: 1 })).toBe(false);
     expect(isPageRect({ x: 0, y: Infinity, width: 1, height: 1 })).toBe(false);
     expect(isPageRect({ x: 0, y: 0, width: -1, height: 1 })).toBe(false);
+  });
+});
+
+describe('isReply (#62)', () => {
+  const id = '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22';
+
+  it('accepts a session id and any text up to the cap, markup and leading dashes too', () => {
+    for (const text of ['hi', '--resume x', '<b>\n"', 'x'.repeat(MAX_REPLY_CHARS)]) expect(isReply({ id, text }), text.slice(0, 20)).toBe(true);
+  });
+
+  it('rejects a blank or over-long text, a path for an id, and anything else a page could send', () => {
+    for (const value of [null, 'hi', [id, 'hi'], { id }, { text: 'hi' }, { id, text: '' }, { id, text: ' \n ' }, { id, text: 3 }, { id: '../x', text: 'hi' }, { id: 7, text: 'hi' }, { id, text: 'x'.repeat(MAX_REPLY_CHARS + 1) }]) {
+      expect(isReply(value), JSON.stringify(value)?.slice(0, 40)).toBe(false);
+    }
   });
 });

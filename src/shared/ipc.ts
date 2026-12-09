@@ -1,6 +1,6 @@
 import type { Edge } from '../main/placement';
 import type { OverlayView } from '../overlay/overlay';
-import type { SessionSummary, Thread } from '../providers/provider';
+import type { SessionSummary, Thread, ThreadItem } from '../providers/provider';
 import type { Theme } from './themes';
 
 /**
@@ -40,6 +40,12 @@ export const IPC = {
   escape: 'peek:escape',
   /** Peek page -> main (invoke): opens the Claude desktop app (main/claude-app.ts); answers whether it could (#58). */
   openClaude: 'peek:open-claude',
+  /** Peek page -> main (invoke): a Reply to send to its session (#62); how it goes comes back as ReplyUpdates. */
+  send: 'peek:send',
+  /** main -> Peek page: a ReplyUpdate, each time a reply sent from the Peek moves on (#62). */
+  reply: 'peek:reply',
+  /** Peek page -> main: `true` when the shown thread's composer holds unsent text, `false` when not; it holds the Peek open (#62). */
+  draft: 'peek:draft',
   /** Settings page -> main (invoke): the HotkeyStatus to show when the page opens (#5). */
   hotkeyStatus: 'settings:hotkey-status',
   /** Settings page -> main (invoke): an accelerator string to use as the hotkey; answers a HotkeyStatus. */
@@ -57,6 +63,28 @@ export const IPC = {
   /** Settings page -> main (invoke): a Theme id to use, save and send to every page. */
   chooseTheme: 'settings:choose-theme',
 } as const;
+
+/** The longest reply the Peek sends (#62): a long brief fits; a pasted log stays reasonable. */
+export const MAX_REPLY_CHARS = 100_000;
+
+/** A reply the user typed in the Peek's composer, for session `id` (#62). */
+export interface Reply {
+  id: string;
+  /** Sent exactly as typed, on the `claude` CLI's stdin: never an argument, never through a shell. */
+  text: string;
+}
+
+/**
+ * How a reply sent from the Peek is going (#62): Working while `claude` answers, with the steps it
+ * has streamed so far; then Done, or Failed with a short note why. Done and Failed are the last.
+ */
+export interface ReplyUpdate {
+  id: string;
+  state: 'working' | 'done' | 'failed';
+  /** The answer's steps so far: transcript text, drawn as text only. */
+  items: ThreadItem[];
+  problem: string | null;
+}
 
 /** The global hotkey as the Settings window shows it (#5). */
 export interface HotkeyStatus {
@@ -141,5 +169,10 @@ export interface PeekApi {
   escape(): void;
   /** Opens the Claude desktop app; false when it couldn't be opened. */
   openClaude(): Promise<boolean>;
+  /** Sends a reply to its session (#62); onReply hears how it goes. Rejects only for input main refuses. */
+  send(reply: Reply): Promise<void>;
+  onReply(listener: (update: ReplyUpdate) => void): void;
+  /** Whether the shown composer holds unsent text, which holds the Peek open (#62). */
+  draft(held: boolean): void;
   onTheme: OnTheme;
 }

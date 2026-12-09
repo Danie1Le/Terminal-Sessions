@@ -1,12 +1,13 @@
 import { ipcMain, type WebContents } from 'electron';
-import type { PageRect } from '../shared/ipc';
+import { MAX_REPLY_CHARS, type PageRect, type Reply } from '../shared/ipc';
 import { isObject } from '../shared/is-object';
+import { isSessionId } from '../shared/session-id';
 
 /**
  * Listens on an IPC channel for values from one known page. Messages from any other page, or that
  * `isValid` rejects, are dropped: pages are untrusted input to the main process.
  */
-function onValidFrom<T>(channel: string, sender: WebContents, isValid: (value: unknown) => value is T, listener: (value: T) => void) {
+export function onValidFrom<T>(channel: string, sender: WebContents, isValid: (value: unknown) => value is T, listener: (value: T) => void) {
   ipcMain.on(channel, (event, value: unknown) => {
     if (event.sender === sender && isValid(value)) listener(value);
   });
@@ -17,6 +18,12 @@ export const isBoolean = (value: unknown): value is boolean => typeof value === 
 
 /** True for no value, the shape of a page's requests that take no argument. */
 export const isUndefined = (value: unknown): value is undefined => value === undefined;
+
+/** True for a Reply (#62): a session id, and text that isn't blank, at most MAX_REPLY_CHARS long. */
+export function isReply(value: unknown): value is Reply {
+  if (!isObject(value) || !isSessionId(value.id) || typeof value.text !== 'string') return false;
+  return value.text.trim() !== '' && value.text.length <= MAX_REPLY_CHARS;
+}
 
 /** True for a plain `{x, y, width, height}` of finite numbers with no negative size. */
 export function isPageRect(value: unknown): value is PageRect {
