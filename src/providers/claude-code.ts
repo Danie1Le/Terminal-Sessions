@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
-import { findClaude, installFolders, isFolder, NOT_INSTALLED, runReply, type ClaudeCommand } from './claude-code-runner';
+import { FOLDER_GONE, findClaude, installFolders, isFolder, NOT_INSTALLED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import type { Provider, SessionSummary, Thread } from './provider';
 
 
@@ -48,7 +48,9 @@ const REPLY_TIMEOUT_MS = 30 * 60_000;
 const NOTHING_TO_SEND = 'Nothing to send';
 const TERMINAL_ONLY = 'Replies from here go only to sessions run in a terminal';
 const BUSY = 'A reply to this session is still running';
-const FOLDER_GONE = 'This session’s folder isn’t there any more';
+const SESSION_FOLDER_GONE = 'This session’s folder isn’t there any more';
+/** What a start says when its id is refused (none but a fresh one is ever sent). */
+const NOT_STARTED = 'Couldn’t start Claude Code';
 
 /** Where sends run, for createClaudeCodeProvider; every field has a default for the real app. */
 export interface ClaudeCodeOptions {
@@ -59,9 +61,9 @@ export interface ClaudeCodeOptions {
   claude(): ClaudeCommand | null;
   /** The environment it runs in (PATH, CLAUDE_CONFIG_DIR): the app's own by default. */
   env: NodeJS.ProcessEnv;
-  /** How long a reply may run before it is stopped. */
+  /** How long a reply, or a new session's first turn, may run before it is stopped. */
   timeoutMs: number;
-  /** Stops every reply still running (the app quitting). */
+  /** Stops every run still going (the app quitting). */
   signal?: AbortSignal;
 }
 
@@ -90,6 +92,9 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   /** By file path. */
   const cache = new Map<string, Seen>();
 
+  /** The sessions being started from here (#64), by id: listed as Working until their run ends, written or not. */
+  const starting = new Map<string, SessionSummary>();
+
   async function readAll() {
     const files = await transcriptFiles(projects);
     const sessions: SessionSummary[] = [];
@@ -103,6 +108,8 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     }
     const listed = new Set(files.map(({ file }) => file));
     for (const file of cache.keys()) if (!listed.has(file)) cache.delete(file);
+    const filed = new Set(sessions.map(({ id }) => id));
+    sessions.push(...[...starting.values()].filter(({ id }) => !filed.has(id)));
     return sessions.sort((a, b) => b.lastActivity - a.lastActivity);
   }
   /** One list at a time: a list asked for while one runs waits for it, then reuses its cache. */
@@ -121,7 +128,8 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     const poll = async () => {
       if (busy) return; // A slow disk: the next poll after this one finishes compares again.
       busy = true;
-      const fingerprint = (await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`).join('\n');
+      const files = (await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`);
+      const fingerprint = [...files, ...starting.keys()].join('\n');
       busy = false;
       if (fingerprint === lastFingerprint || stopped) return;
       lastFingerprint = fingerprint;
@@ -141,7 +149,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
    */
   async function thread(id: string): Promise<Thread> {
     const found = (await transcriptFiles(projects)).find(({ file }) => basename(file, '.jsonl') === id);
-    if (!found) return noThread(GONE);
+    if (!found) return starting.has(id) ? { items: [], earlier: false, problem: null } : noThread(GONE);
     return readThread(found).catch(() => noThread(UNREADABLE));
   }
 
@@ -160,17 +168,38 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     if (sending.has(id)) return BUSY;
     sending.add(id);
     try {
-      if (!isFolder(seen.cwd)) return FOLDER_GONE;
+      if (!isFolder(seen.cwd)) return SESSION_FOLDER_GONE;
       if (!(await runInTerminalThroughout(seen.file))) return TERMINAL_ONLY;
       const command = claude();
       if (command === null) return NOT_INSTALLED;
-      return await runReply({ claude: command, id, cwd: seen.cwd, text, env, marker, timeoutMs, signal, onSteps });
+      return await runClaude({ claude: command, args: replyArgs(id), cwd: seen.cwd, text, env, marker, timeoutMs, signal, onSteps });
     } finally {
       sending.delete(id);
     }
   }
 
-  return { list, thread, watch, send };
+  /**
+   * A new session `id` in `folder` (#64 ruling): one headless turn, after which no process holds it
+   * and `send` continues it. Listed as Working from the moment claude starts until the run ends;
+   * from then on only its transcript lists it, so a start that wrote none leaves no row. The checks
+   * come first, so a refused start is never listed.
+   */
+  async function start(id: string, folder: string, text: string, onSteps: Parameters<Provider['start']>[3], marker?: string): Promise<string | null> {
+    if (text.trim() === '') return NOTHING_TO_SEND;
+    // A fresh UUID only: never one that reads as an option, nor one a session has or is starting with.
+    if (!UUID.test(id) || starting.has(id) || [...cache.values()].some(({ summary }) => summary.id === id)) return NOT_STARTED;
+    if (!isFolder(folder)) return FOLDER_GONE;
+    const command = claude();
+    if (command === null) return NOT_INSTALLED;
+    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false });
+    try {
+      return await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
+    } finally {
+      starting.delete(id);
+    }
+  }
+
+  return { list, thread, watch, send, start };
 }
 
 /** A transcript file and what its stat said. */
