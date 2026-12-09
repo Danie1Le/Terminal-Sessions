@@ -6,15 +6,16 @@
  *
  * Read-only: files are only ever opened for reading, never written, renamed or deleted. Defensive:
  * transcripts can be hundreds of MB, are appended to while read, and change shape between Claude
- * Code versions, so only both ends of a file are read (HEAD_BYTES, TAIL_BYTES), lines that don't
- * parse (the half-written last one) and entry types it doesn't know are skipped, and a file that
- * can't be read lists with a note instead of failing the list.
+ * Code versions, so the list reads only both ends of a file (HEAD_BYTES, TAIL_BYTES) and a thread
+ * only its end (THREAD_BYTES), lines that don't parse (the half-written last one) and entry types it
+ * doesn't know are skipped (claude-code-entries.ts), and a file that can't be read lists with a
+ * note instead of failing the list.
  */
 import { open, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
-import { isObject } from '../shared/is-object';
-import type { Provider, SessionSummary } from './provider';
+import { oneLine, parse, text, threadItems, userTexts, type Entry } from './claude-code-entries';
+import type { Provider, SessionSummary, Thread } from './provider';
 
 const NAME = 'Claude Code';
 const MARK = 'CC';
@@ -24,10 +25,18 @@ const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
 /** Longest title kept; the row cuts it to one line anyway. */
 const TITLE_MAX = 200;
+/** How much of a session's end its thread is read from: thousands of messages, but never a whole 160 MB file. */
+const THREAD_BYTES = 4 * 1024 * 1024;
+/** The most thread steps sent to the Peek: the newest, which is what the thread view opens on. */
+const THREAD_ITEMS = 200;
 /** How often watch looks for new or changed files: well under the time a user waits for a row. */
 const WATCH_POLL_MS = 1_000;
 /** What a row says when its file can't be read. */
 const UNREADABLE = 'Couldn’t read this session’s file';
+/** What the thread view says when the newest step alone is bigger than THREAD_BYTES. */
+const TOO_BIG = 'The newest step is too big to show here';
+/** What the thread view says when the session's file has gone since the list was drawn. */
+const GONE = 'This session’s file is gone';
 /** A row's title when its file names none. */
 const UNTITLED = 'Untitled session';
 
@@ -39,7 +48,6 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv, home: string): string {
   return env.CLAUDE_CONFIG_DIR || join(home, '.claude');
 }
 
-type Entry = Record<string, unknown>;
 /** A transcript file as last read, so an unchanged one isn't read again. */
 interface Seen extends TranscriptFile {
   summary: SessionSummary;
@@ -96,7 +104,17 @@ export function createClaudeCodeProvider(configDir: string): Provider {
     };
   }
 
-  return { name: NAME, mark: MARK, list, watch };
+  /**
+   * Session `id`'s thread. The id is only ever compared with the names of the files a listing
+   * found, never made into a path, so a page can't point the reader at any other file.
+   */
+  async function thread(id: string): Promise<Thread> {
+    const found = (await transcriptFiles(projects)).find(({ file }) => basename(file, '.jsonl') === id);
+    if (!found) return noThread(GONE);
+    return readThread(found).catch(() => noThread(UNREADABLE));
+  }
+
+  return { name: NAME, mark: MARK, list, thread, watch };
 }
 
 /** A transcript file and what its stat said. */
@@ -150,9 +168,10 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Sessi
     title: oneLine(
       newest('custom-title', 'customTitle') ??
         newest('ai-title', 'aiTitle') ??
-        entries.map(prompt).find((p) => p !== null) ??
+        entries.map((entry) => userTexts(entry)[0]).find((p) => p !== undefined) ??
         newest('last-prompt', 'lastPrompt') ??
         UNTITLED,
+      TITLE_MAX,
     ),
     project: cwd === null ? null : folderName(cwd),
     lastActivity: times.length ? times.reduce((a, b) => Math.max(a, b)) : mtimeMs,
@@ -171,33 +190,48 @@ interface Ends {
  * line cut by either window, or still being written, doesn't parse and is skipped.
  */
 async function readEnds(file: string, size: number): Promise<Ends> {
+  if (size <= HEAD_BYTES + TAIL_BYTES) return { head: [], tail: parse((await readWindows(file, [[0, size]]))[0]) };
+  const [head, tail] = await readWindows(file, [
+    [0, HEAD_BYTES],
+    [size - TAIL_BYTES, TAIL_BYTES],
+  ]);
+  // The head's last line runs past its window; the tail's first line starts before it.
+  return { head: parse(head.slice(0, -1)), tail: parse(tail.slice(1)) };
+}
+
+/**
+ * The newest part of a session's thread: the steps in its last THREAD_BYTES, at most THREAD_ITEMS
+ * of them, so even a 160 MB session opens at once and sends the Peek page a bounded amount (#58).
+ */
+async function readThread({ file, size }: TranscriptFile): Promise<Thread> {
+  const windowed = size > THREAD_BYTES;
+  const length = Math.min(size, THREAD_BYTES);
+  const [lines] = await readWindows(file, [[size - length, length]]);
+  const entries = parse(windowed ? lines.slice(1) : lines); // A windowed first line starts before the window.
+  // Nothing readable: a whole file gets the same note as its row (summarize); an end that is one
+  // line bigger than the window (a huge tool result) is healthy, only too big to show.
+  if (entries.length === 0) return noThread(windowed ? TOO_BIG : UNREADABLE);
+  const items = threadItems(entries);
+  return { items: items.slice(-THREAD_ITEMS), earlier: windowed || items.length > THREAD_ITEMS, problem: null };
+}
+
+/** A thread with nothing to show but `problem`. */
+const noThread = (problem: string): Thread => ({ items: [], earlier: false, problem });
+
+/** The lines in each `[position, length]` window of `file`, read through one handle opened for reading only. */
+async function readWindows(file: string, windows: [number, number][]): Promise<string[][]> {
   const handle = await open(file, 'r');
   try {
-    const read = async (position: number, length: number) => {
+    const read: string[][] = [];
+    for (const [position, length] of windows) {
       const buffer = Buffer.alloc(length);
       const { bytesRead } = await handle.read(buffer, 0, length, position);
-      return buffer.subarray(0, bytesRead).toString('utf8').split('\n');
-    };
-    if (size <= HEAD_BYTES + TAIL_BYTES) return { head: [], tail: parse(await read(0, size)) };
-    const head = (await read(0, HEAD_BYTES)).slice(0, -1); // Its last line runs past the window.
-    const tail = (await read(size - TAIL_BYTES, TAIL_BYTES)).slice(1); // Its first line starts before it.
-    return { head: parse(head), tail: parse(tail) };
+      read.push(buffer.subarray(0, bytesRead).toString('utf8').split('\n'));
+    }
+    return read;
   } finally {
     await handle.close();
   }
-}
-
-function parse(lines: string[]): Entry[] {
-  const entries: Entry[] = [];
-  for (const line of lines) {
-    try {
-      const value: unknown = JSON.parse(line);
-      if (isObject(value)) entries.push(value);
-    } catch {
-      // Half-written or cut by a read window: skipped.
-    }
-  }
-  return entries;
 }
 
 /** The last non-null `pick` over the entries: the newest value in the file. */
@@ -207,33 +241,4 @@ function last<T>(entries: Entry[], pick: (entry: Entry) => T | null): T | null {
     if (value !== null) return value;
   }
   return null;
-}
-
-/** A non-blank string, or null. */
-const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
-
-/** The tags Claude Code wraps its own lines in (slash commands, local command output, reminders). */
-const WRAPPER = /^<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder)>/;
-
-/**
- * What the user typed in a user entry, or null: not Claude Code's own meta lines or WRAPPER lines,
- * a subagent's, or tool results. Anything else is the user's, even when it looks like markup.
- */
-function prompt(entry: Entry): string | null {
-  if (entry.type !== 'user' || entry.isMeta === true || entry.isSidechain === true || !isObject(entry.message)) return null;
-  const { content } = entry.message;
-  // A message is a string, or a list of parts where Claude Code's context (a reminder) often comes
-  // before what the user typed: the first text part that is neither blank nor a wrapper.
-  const parts = Array.isArray(content) ? content.map((part) => (isObject(part) && part.type === 'text' ? part.text : null)) : [content];
-  for (const part of parts) {
-    const value = text(part);
-    if (value !== null && !WRAPPER.test(value.trimStart())) return value;
-  }
-  return null;
-}
-
-/** Whitespace collapsed to single spaces, cut to TITLE_MAX. */
-function oneLine(value: string): string {
-  const line = value.replace(/\s+/g, ' ').trim();
-  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line;
 }

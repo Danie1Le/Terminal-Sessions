@@ -171,7 +171,7 @@ describe('Claude Code Provider: list', () => {
     expect(await titleOf('  <div> layout broken')).toBe('<div> layout broken');
   });
 
-  it.each(['command-name', 'command-message', 'command-args', 'local-command-stdout', 'local-command-stderr', 'local-command-caveat', 'system-reminder'])(
+  it.each(['command-name', 'command-message', 'command-args', 'local-command-stdout', 'local-command-stderr', 'local-command-caveat', 'system-reminder', 'task-notification'])(
     "skips Claude Code's own <%s> lines when finding the first prompt",
     async (tag) => {
       expect(await titleOf(`<${tag}>/clear</${tag}>`, 'Fix the flaky test')).toBe('Fix the flaky test');
@@ -190,6 +190,167 @@ describe('Claude Code Provider: list', () => {
   it('passes over a message of parts with no prompt in it: images only, or only wrappers', async () => {
     const command = { type: 'text', text: '<command-name>/clear</command-name>' };
     expect(await titleOf([{ type: 'image', source: {} }], [reminder, command], 'The real one')).toBe('The real one');
+  });
+});
+
+describe('Claude Code Provider: thread', () => {
+  const TERMINAL_SESSIONS = '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22';
+  const DOTFILES = '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33';
+  /** Writes session `id` into a project folder, one entry per line, and reads its thread. */
+  async function threadOf(id: string, entries: object[]) {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', `${id}.jsonl`), entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    return createClaudeCodeProvider(configDir).thread(id);
+  }
+  const user = (content: unknown, extra: object = {}) => ({ type: 'user', message: { role: 'user', content }, ...extra });
+  const assistant = (...content: object[]) => ({ type: 'assistant', message: { role: 'assistant', content } });
+  const toolUse = (name: string, input: object) => assistant({ type: 'tool_use', id: 'toolu_x', name, input });
+
+  it("reads the user's messages, the Agent's replies and each tool step as one line, oldest first", async () => {
+    const thread = await createClaudeCodeProvider(configDir).thread(TERMINAL_SESSIONS);
+
+    // Titles, thinking and tool results are not part of the thread.
+    expect(thread).toEqual({
+      items: [
+        { kind: 'you', text: 'Read docs/research/0002-status-sources.md and check every claim against the logs.' },
+        { kind: 'tool', tool: 'Read', target: 'docs/research/0002-status-sources.md', change: null },
+        // Two of the edit's three lines changed: the unchanged heading doesn't count.
+        { kind: 'tool', tool: 'Edit', target: 'docs/research/0002-status-sources.md', change: { added: 2, removed: 2 } },
+        { kind: 'tool', tool: 'Bash', target: 'npm run test:smoke', change: null },
+        { kind: 'agent', text: 'Checked 14 claims against the two logs. Two needed a fix.' },
+      ],
+      earlier: false,
+      problem: null,
+    });
+  });
+
+  it("skips Claude Code's own lines, unknown entry types, a stray list and the half-written last line", async () => {
+    const thread = await createClaudeCodeProvider(configDir).thread(DOTFILES);
+
+    expect(thread).toEqual({
+      items: [
+        { kind: 'you', text: 'Sync the PowerShell profile\n   across   machines' },
+        { kind: 'agent', text: 'Done: the profile now loads from the repo on both machines.' },
+      ],
+      earlier: false,
+      problem: null,
+    });
+  });
+
+  it('keeps every text part the user typed, past reminders, images, task notices, summaries and subagent lines', async () => {
+    const reminder = { type: 'text', text: '<system-reminder>Context the user never typed</system-reminder>' };
+    const thread = await threadOf('parts', [
+      user([reminder, { type: 'text', text: 'Fix the login bug' }, { type: 'image', source: {} }, { type: 'text', text: 'Here is why' }]),
+      user('<task-notification><task-id>b1</task-id><status>completed</status></task-notification>'),
+      user('This session is being continued from a previous conversation…', { isCompactSummary: true, isVisibleInTranscriptOnly: true }),
+      user('A subagent prompt', { isSidechain: true }),
+      { ...assistant({ type: 'text', text: 'A subagent reply' }), isSidechain: true },
+      user([{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'output' }]),
+      assistant({ type: 'text', text: '  ' }),
+    ]);
+
+    expect(thread.items).toEqual([{ kind: 'you', text: 'Fix the login bug\n\nHere is why' }]);
+  });
+
+  it('keeps text that looks like markup as text', async () => {
+    const markup = '<img src=x onerror="alert(1)"> **bold** <script>x()</script>';
+    const thread = await threadOf('markup', [user(markup), assistant({ type: 'text', text: markup })]);
+
+    expect(thread.items).toEqual([
+      { kind: 'you', text: markup },
+      { kind: 'agent', text: markup },
+    ]);
+  });
+
+  it("names each tool step's target: a file, the first line of a command, a pattern, a link, a task", async () => {
+    const thread = await threadOf('tools', [
+      toolUse('Write', { file_path: 'src/new.ts', content: 'a\nb\nc\n' }),
+      toolUse('MultiEdit', { file_path: 'src/x.ts', edits: [{ old_string: 'a', new_string: 'b\nc' }, { old_string: 'd\ne', new_string: '' }] }),
+      toolUse('Edit', { file_path: 'src/same.ts', old_string: 'same', new_string: 'same' }),
+      toolUse('Bash', { command: 'git add .\ngit commit -m "x"', description: 'Commit' }),
+      toolUse('Grep', { pattern: 'TODO', path: 'src' }),
+      toolUse('WebFetch', { url: 'https://example.com/a', prompt: 'Summarize' }),
+      toolUse('Agent', { description: 'Find the tests', prompt: 'Look everywhere' }),
+      toolUse('mcp__server__do_thing', { items: [1] }),
+      toolUse('Bash', { command: 'x'.repeat(300) }),
+      assistant({ type: 'tool_use', id: 'toolu_y', name: 'Odd\n name', input: 'not an object' }),
+    ]);
+
+    expect(thread.items).toEqual([
+      { kind: 'tool', tool: 'Write', target: 'src/new.ts', change: { added: 3, removed: 0 } },
+      { kind: 'tool', tool: 'MultiEdit', target: 'src/x.ts', change: { added: 2, removed: 3 } },
+      { kind: 'tool', tool: 'Edit', target: 'src/same.ts', change: { added: 0, removed: 0 } },
+      { kind: 'tool', tool: 'Bash', target: 'git add .', change: null },
+      { kind: 'tool', tool: 'Grep', target: 'TODO', change: null },
+      { kind: 'tool', tool: 'WebFetch', target: 'https://example.com/a', change: null },
+      { kind: 'tool', tool: 'Agent', target: 'Find the tests', change: null },
+      { kind: 'tool', tool: 'mcp__server__do_thing', target: '', change: null },
+      { kind: 'tool', tool: 'Bash', target: `${'x'.repeat(199)}…`, change: null },
+      { kind: 'tool', tool: 'Odd name', target: '', change: null },
+    ]);
+  });
+
+  it('keeps only the newest 200 steps of a long thread, and says older ones were left out', async () => {
+    const replies = Array.from({ length: 250 }, (_, i) => assistant({ type: 'text', text: `Reply ${i}` }));
+
+    const thread = await threadOf('long', replies);
+
+    expect(thread.items).toHaveLength(200);
+    expect(thread.items[0]).toEqual({ kind: 'agent', text: 'Reply 50' });
+    expect(thread.items.at(-1)).toEqual({ kind: 'agent', text: 'Reply 249' });
+    expect(thread.earlier).toBe(true);
+  });
+
+  it('reads only the end of a huge file, and cuts a huge message', async () => {
+    const filler = { type: 'api-request-blob', message: { content: 'x'.repeat(10_000) } };
+    const thread = await threadOf('huge-thread', [
+      user('The first prompt, long ago'),
+      ...Array.from({ length: 1_000 }, () => filler), // ~10 MB
+      user('The newest prompt'),
+      assistant({ type: 'text', text: `${'y'.repeat(20_000)}` }),
+    ]);
+
+    expect(thread.items).toEqual([
+      { kind: 'you', text: 'The newest prompt' },
+      { kind: 'agent', text: `${'y'.repeat(9_999)}…` },
+    ]);
+    expect(thread.earlier).toBe(true);
+  });
+
+  it('says so when the newest step alone is bigger than the end it reads, rather than calling the file unreadable', async () => {
+    const thread = await threadOf('huge-step', [user('Paste this screenshot'), user([{ type: 'tool_result', tool_use_id: 't', content: 'x'.repeat(5 * 1024 * 1024) }])]);
+
+    expect(thread).toEqual({ items: [], earlier: false, problem: 'The newest step is too big to show here' });
+  });
+
+  it('says so, instead of failing, for a session that is gone, an id that names no session, or a file it cannot read', async () => {
+    const provider = createClaudeCodeProvider(configDir);
+    const gone = { items: [], earlier: false, problem: 'This session’s file is gone' };
+
+    expect(await provider.thread('no-such-session')).toEqual(gone);
+    // Never a path: an id is only ever matched against the files a listing found.
+    expect(await provider.thread('../C--work-portfolio-site/1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11')).toEqual(gone);
+    expect(await provider.thread('')).toEqual(gone);
+    expect(vi.mocked(open)).not.toHaveBeenCalled();
+
+    const unreadable = join(projects(), 'C--work-portfolio-site', 'locked.jsonl');
+    writeFileSync(unreadable, '{}\n');
+    vi.mocked(open).mockImplementation(async () => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    });
+    expect(await provider.thread('locked')).toEqual({ items: [], earlier: false, problem: 'Couldn’t read this session’s file' });
+  });
+
+  it('says a file with nothing readable in it could not be read, as its row does', async () => {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'garbage.jsonl'), '\u0000\u0001 not json\n{"type": "user", "message"');
+
+    expect(await createClaudeCodeProvider(configDir).thread('garbage')).toEqual({ items: [], earlier: false, problem: 'Couldn’t read this session’s file' });
+  });
+
+  it('never opens a folder named like a session', async () => {
+    mkdirSync(join(projects(), 'C--work-portfolio-site', 'a-folder.jsonl'));
+
+    expect((await createClaudeCodeProvider(configDir).thread('a-folder')).problem).toBe('This session’s file is gone');
+    expect(vi.mocked(open)).not.toHaveBeenCalled();
   });
 });
 
@@ -282,6 +443,8 @@ describe('Claude Code Provider: read-only', () => {
 
     await provider.list();
     await provider.list();
+    for (const { id } of await provider.list()) await provider.thread(id);
+    await provider.thread('unreadable');
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     stop();
 
