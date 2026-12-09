@@ -83,6 +83,11 @@ export interface HooksStatus {
   file: string;
   /** Exactly what is added to that file's `hooks` object. */
   entries: HookEntries;
+  /**
+   * With hooks on, the entries of events this version adds that the user's yes did not cover and
+   * the file lacks (#62), which the consent screen asks about on their own; null when there are none.
+   */
+  newEntries: HookEntries | null;
   /** Why the last change couldn't be made (the file was left as it was), or null. */
   problem: string | null;
 }
