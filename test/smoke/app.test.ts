@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -258,12 +258,20 @@ async function peekSlideOnOpen(edge: Edge) {
   }, PEEK);
 }
 
+/** Whether the app under test has quit, as a test that restarts it can leave it if it fails midway. */
+let appClosed = true;
+
 /**
  * Starts the app, its requests and tray menus recorded (menu-entry.cjs), with the test's userData
  * folder and waits for the Indicator to show.
  */
 async function launch() {
   app = await launchCopy(userData);
+  appClosed = false;
+  const launched = app;
+  launched.once('close', () => {
+    if (app === launched) appClosed = true; // Not once a later launch has taken its place.
+  });
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -278,6 +286,26 @@ async function launch() {
 }
 
 beforeAll(() => launch());
+
+// A failed test can leave the app where no test starts from: the Peek open on a thread or a search
+// (Esc steps back one level at a time) or summoned by the hotkey (no pointer closes it), the app's
+// cursor on the dots, or the app closed mid-restart. Put it back, so one failure fails only its
+// own test (#97). A passing test is left as it ended: a SEQUENTIAL describe's next test may go on
+// from there. The cursor always moves away, whatever the Esc presses did.
+afterEach(async ({ task }) => {
+  if (task.result?.state !== 'fail') return;
+  if (appClosed) return launch();
+  try {
+    // Thread, then search, then the list, then out: four presses at most, each checked.
+    for (let press = 0; press < 4 && (await peekVisible()); press++) {
+      await pressInPeek('Escape');
+      await new Promise((resolve) => setTimeout(resolve, 300)); // Its hide starts on the next view.
+    }
+  } finally {
+    await moveCursorAway();
+  }
+  await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+});
 
 afterAll(async () => {
   await app?.close();
