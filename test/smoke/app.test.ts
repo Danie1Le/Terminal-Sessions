@@ -2263,7 +2263,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     expect(edges.map(([status]) => status)).toContain('done');
     expect(edges.filter(([, shadow]) => shadow !== 'none')).toEqual([]);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
-    expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
+    expect(Object.keys(entries.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
     // This executable as the forwarder, in exec form; from a checkout, Electron runs the built main.js.
     expect(entries.hooks.Notification).toEqual([
       {

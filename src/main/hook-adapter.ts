@@ -15,10 +15,10 @@ import { isSessionId } from '../shared/session-id';
 export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnded' }>;
 
 /**
- * The events read below that the hook installer adds (#7). SessionStart is read too but not added:
- * it changes nothing the user can see yet.
+ * The events read below that the hook installer adds (#7). SessionStart tells the Peek a process
+ * holds the session again (#62): a session opened again in a terminal may be sent no reply.
  */
-export const INSTALLED_HOOK_EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
+export const INSTALLED_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
 /** One of INSTALLED_HOOK_EVENTS. */
 export type InstalledHookEvent = (typeof INSTALLED_HOOK_EVENTS)[number];
 

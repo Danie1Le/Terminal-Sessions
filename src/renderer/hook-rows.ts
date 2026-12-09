@@ -9,6 +9,7 @@ import { STATUS_LABEL } from './list-state';
  * described here.
  */
 const MEANINGS: Record<InstalledHookEvent, { status: Status; text: string }> = {
+  SessionStart: { status: 'idle', text: 'Code session open: no reply from the Peek' },
   UserPromptSubmit: { status: 'working', text: STATUS_LABEL.working },
   Stop: { status: 'done', text: STATUS_LABEL.done },
   StopFailure: { status: 'done', text: `${STATUS_LABEL.done}, on an error` },

@@ -61,7 +61,7 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(save).toHaveBeenCalledWith({ claudeHooks: true });
   });
 
@@ -267,7 +267,7 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(save).toHaveBeenCalledWith({ claudeHooks: true });
   });
 
@@ -384,5 +384,29 @@ describe('removeHooksAndForget (--remove-hooks)', () => {
     expect(result.code).toBe(1);
     expect(result.message).toMatch(/couldn't clear the saved choice/);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+  });
+});
+
+describe('startHooked (#62)', () => {
+  it('says whether our SessionStart hook is in the file now, read afresh each time', () => {
+    const { hooks } = choice(null);
+    expect(hooks.startHooked()).toBe(false);
+
+    hooks.turn(true);
+    expect(hooks.startHooked()).toBe(true);
+
+    // Taken out by hand, the rest of ours left: an install from before #62 looks the same.
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    delete settings.hooks.SessionStart;
+    writeFileSync(file, JSON.stringify(settings));
+    expect(hooks.startHooked()).toBe(false);
+
+    hooks.turn(false);
+    expect(hooks.startHooked()).toBe(false);
+  });
+
+  it('is false for a file it cannot read', () => {
+    writeFileSync(file, '{ "hooks": { "SessionStart": [ // a comment');
+    expect(choice(true).hooks.startHooked()).toBe(false);
   });
 });

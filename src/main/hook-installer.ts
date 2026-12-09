@@ -91,6 +91,21 @@ export function addHooks(text: string | null, forwarder: ForwarderCommand): Sett
   });
 }
 
+/**
+ * Whether the settings `text` (null: no file) runs our forwarder on `event`, as install or an
+ * upgrade leaves it. False for anything that isn't settings JSON. The Peek replies only while our
+ * SessionStart hook is there (#62): without it, a session opened again would go unheard.
+ */
+export function hasOurHook(text: string | null, event: string): boolean {
+  try {
+    const settings: unknown = JSON.parse(text?.replace(/^﻿/, '') ?? 'null');
+    const groups = isObject(settings) && isObject(settings.hooks) ? settings.hooks[event] : null;
+    return Array.isArray(groups) && groups.some((group) => holds(group, (handler) => isObject(handler) && isCurrent(handler)));
+  } catch {
+    return false;
+  }
+}
+
 /** Takes our hooks, of this version or an earlier one, out of the settings `text`, and nothing else. */
 export function removeHooks(text: string | null): SettingsChange {
   return removeWhere(text, isOurs);

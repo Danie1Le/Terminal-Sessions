@@ -1,6 +1,6 @@
 import type { HooksStatus } from '../shared/ipc';
 import type { ForwarderCommand } from './hook-forwarder';
-import { addHooks, hookEntries, removeHooks, removeOldHooks, updateHooks } from './hook-installer';
+import { addHooks, hasOurHook, hookEntries, removeHooks, removeOldHooks, updateHooks } from './hook-installer';
 import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
 import { clearSetting, type Settings } from './settings';
 
@@ -86,6 +86,15 @@ export function createHookChoice({ file, forwarder, saved, save, onStartupProble
 
   return {
     status: () => status(),
+    /**
+     * Whether our SessionStart hook is in the file now (#62): the Peek replies to a session only
+     * while it is, so a session opened again in a terminal is heard. Installs from before #62 lack it
+     * until hooks are turned off and on again.
+     */
+    startHooked(): boolean {
+      const read = readSettingsFile(file);
+      return read.ok && hasOurHook(read.text, 'SessionStart');
+    },
     turn,
     /**
      * No on the consent screen, or closing it unanswered: takes out any of our entries first (a yes
