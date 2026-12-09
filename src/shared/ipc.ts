@@ -44,8 +44,17 @@ export const IPC = {
   send: 'peek:send',
   /** main -> Peek page: a ReplyUpdate, each time a reply sent from the Peek moves on (#62). */
   reply: 'peek:reply',
-  /** Peek page -> main: `true` when the shown thread's composer holds unsent text, `false` when not; it holds the Peek open (#62). */
+  /** Peek page -> main: `true` while the page holds unsent text (the composer's, or the New session form, #64), `false` when not; it holds the Peek open (#62). */
   draft: 'peek:draft',
+  /** Peek page -> main (invoke): the FolderChoice a new session would start in now, the last one used if it is still there (#64). */
+  folder: 'peek:folder',
+  /** Peek page -> main (invoke): opens the folder dialog; answers the FolderChoice after it (#64). */
+  chooseFolder: 'peek:choose-folder',
+  /**
+   * Peek page -> main (invoke): a NewSession to start in the chosen folder (#64); answers a Started.
+   * How its first turn goes comes back as ReplyUpdates for its id, as a reply's does.
+   */
+  start: 'peek:start',
   /** Settings page -> main (invoke): the HotkeyStatus to show when the page opens (#5). */
   hotkeyStatus: 'settings:hotkey-status',
   /** Settings page -> main (invoke): an accelerator string to use as the hotkey; answers a HotkeyStatus. */
@@ -83,6 +92,25 @@ export interface ReplyUpdate {
   state: 'working' | 'done' | 'failed';
   /** The answer's steps so far: transcript text, drawn as text only. */
   items: ThreadItem[];
+  problem: string | null;
+}
+
+/** The folder a new session from the Peek starts in (#64), as main last chose it. */
+export interface FolderChoice {
+  /** A plain local folder that is there now, or null before one is chosen. */
+  folder: string | null;
+  /** Why the folder just picked can't be used (the one before stays), or null. */
+  problem: string | null;
+}
+
+/** A new session to start from the Peek (#64): its first message, sent as a Reply is. The folder is main's own (FolderChoice). */
+export interface NewSession {
+  text: string;
+}
+
+/** How a start from the Peek went (#64): the new session's id once it runs and is listed, else a short note why not. */
+export interface Started {
+  id: string | null;
   problem: string | null;
 }
 
@@ -177,7 +205,13 @@ export interface PeekApi {
   /** Sends a reply to its session (#62); onReply hears how it goes. Rejects only for input main refuses. */
   send(reply: Reply): Promise<void>;
   onReply(listener: (update: ReplyUpdate) => void): void;
-  /** Whether the shown composer holds unsent text, which holds the Peek open (#62). */
+  /** Whether the page holds unsent text (a composer's or the New session form's), which holds the Peek open (#62, #64). */
   draft(held: boolean): void;
+  /** The folder a new session would start in now (#64). */
+  folder(): Promise<FolderChoice>;
+  /** Lets the user pick the folder in the system's dialog; the folder after (#64). */
+  chooseFolder(): Promise<FolderChoice>;
+  /** Starts a new session in that folder (#64); onReply hears how its first turn goes. */
+  start(session: NewSession): Promise<Started>;
   onTheme: OnTheme;
 }

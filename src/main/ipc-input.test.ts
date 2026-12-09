@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_REPLY_CHARS } from '../shared/ipc';
-import { isPageRect, isReply } from './ipc-input';
+import { isNewSession, isPageRect, isReply } from './ipc-input';
 
 describe('isPageRect', () => {
   it('accepts a rectangle of finite numbers', () => {
@@ -27,6 +27,18 @@ describe('isReply (#62)', () => {
   it('rejects a blank or over-long text, a path for an id, and anything else a page could send', () => {
     for (const value of [null, 'hi', [id, 'hi'], { id }, { text: 'hi' }, { id, text: '' }, { id, text: ' \n ' }, { id, text: 3 }, { id: '../x', text: 'hi' }, { id: 7, text: 'hi' }, { id, text: 'x'.repeat(MAX_REPLY_CHARS + 1) }]) {
       expect(isReply(value), JSON.stringify(value)?.slice(0, 40)).toBe(false);
+    }
+  });
+});
+
+describe('isNewSession (#64)', () => {
+  it('accepts a first message up to the cap, markup and leading dashes too', () => {
+    for (const text of ['hi', '-p --resume x', '<b>\n"', 'x'.repeat(MAX_REPLY_CHARS)]) expect(isNewSession({ text }), text.slice(0, 20)).toBe(true);
+  });
+
+  it('rejects a blank or over-long message, a folder from the page, and anything else a page could send', () => {
+    for (const value of [null, 'hi', ['hi'], {}, { text: '' }, { text: ' \n ' }, { text: 3 }, { text: 'hi', folder: 'C:\\' }, { text: 'x'.repeat(MAX_REPLY_CHARS + 1) }]) {
+      expect(isNewSession(value), JSON.stringify(value)?.slice(0, 40)).toBe(false);
     }
   });
 });
