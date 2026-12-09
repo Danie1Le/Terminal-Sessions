@@ -15,13 +15,21 @@
   --ts-theme-border: #e3e5e8;
   /* Hairlines between rows. */
   --ts-theme-rule: #eff0f2;
+  /* Under the pointer: a row, the back button. */
+  --ts-theme-hover: #f6f7f8;
   --ts-theme-text: #0a0a0a;
   /* Secondary text: 6.4:1 on the sheet, 5.6:1 on the ground. */
   --ts-theme-muted: #5c5f63;
   /* The one hue: the brand mark and the keyboard focus ring. */
   --ts-theme-accent: #1d5fbf;
-  /* The OS's own face until #59 bundles Ink ledger's. */
+  /* The one filled button on a sheet (Open Claude, later Send): ink on paper. */
+  --ts-theme-primary: #0a0a0a;
+  --ts-theme-primary-hover: #2b2b2b;
+  --ts-theme-on-primary: #ffffff;
+  --ts-theme-control-radius: 6px;
+  /* The OS's own faces until #59 bundles Ink ledger's. */
   --ts-theme-font: var(--ts-font);
+  --ts-theme-mono: var(--ts-font-mono);
   /* Ink ledger draws Provider marks as circles. */
   --ts-theme-mark-radius: 50%;
 }

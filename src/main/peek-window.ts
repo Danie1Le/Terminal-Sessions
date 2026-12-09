@@ -4,6 +4,7 @@ import { BrowserWindow, app, nativeTheme, systemPreferences } from 'electron';
 import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import { IPC } from '../shared/ipc';
+import { onSignalFrom } from './ipc-input';
 import { SANDBOXED, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
 /**
@@ -81,9 +82,9 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   });
   win.on('focus', () => dispatch({ type: 'peekFocused' }));
   win.on('blur', () => dispatch({ type: 'peekBlurred' }));
-  win.webContents.on('before-input-event', (_event, input) => {
-    if (input.type === 'keyDown' && input.key === 'Escape') dispatch({ type: 'escPressed' });
-  });
+  // Esc belongs to the page, which knows what it shows: in a thread it goes back to the list (#58),
+  // on the list it reports Esc here to close the Peek.
+  onSignalFrom(IPC.escape, win.webContents, () => dispatch({ type: 'escPressed' }));
 
   let opacity: number = OPACITY.idle;
   /** Set only while the slide-in runs. */

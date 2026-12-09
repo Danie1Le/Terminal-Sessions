@@ -5,3 +5,6 @@
  */
 export const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '') =>
   Object.assign(document.createElement(tag), className ? { className, textContent: text } : { textContent: text });
+
+/** The page's element with this id, which its HTML always holds. */
+export const byId = (id: string) => document.getElementById(id)!;
