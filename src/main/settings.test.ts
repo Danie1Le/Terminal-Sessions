@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, claudeHookEvents: null, theme: 'ink-ledger' };
+const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, claudeHookEvents: null, theme: 'ink-ledger', lastFolder: null };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -172,6 +172,24 @@ describe('the Theme (#59)', () => {
     ['an inherited property name', '"constructor"'],
   ])('falls back to Ink ledger on %s, keeping the other settings', (_case, value) => {
     writeFileSync(file, `{"edge": "left", "theme": ${value}}`);
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left' });
+  });
+});
+
+describe('the last folder a session was started in (#64)', () => {
+  it('reads back the folder saved, keeping the other settings', () => {
+    writeSettings(file, { edge: 'left' });
+    writeSettings(file, { lastFolder: '/Users/dan/my project' });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', lastFolder: '/Users/dan/my project' });
+  });
+
+  it.each([
+    ['a number', '2'],
+    ['an empty string', '""'],
+    ['an object', '{"path": "/x"}'],
+    ['a path of over 4096 characters', JSON.stringify('/'.repeat(4097))],
+  ])('reads none for %s, keeping the other settings', (_case, value) => {
+    writeFileSync(file, `{"edge": "left", "lastFolder": ${value}}`);
     expect(readSettings(file)).toEqual({ ...defaults, edge: 'left' });
   });
 });
