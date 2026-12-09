@@ -98,7 +98,7 @@ function nameOf(hook: Record<string, unknown>): string {
 }
 
 /** The first non-blank line of `text`, trimmed and capped, or undefined if there is none. */
-function firstLineOf(text: unknown): string | undefined {
+export function firstLineOf(text: unknown): string | undefined {
   if (typeof text !== 'string') return undefined;
   // Stops at the first non-blank line, without splitting a reply that may run to a megabyte.
   return /\S[^\r\n]*/.exec(text)?.[0].trimEnd().slice(0, FIRST_LINE_MAX);
