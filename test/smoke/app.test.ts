@@ -1075,7 +1075,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
             {
               status: li.dataset.status,
               label: status.hidden ? null : status.textContent,
-              dot: status.hidden ? null : getComputedStyle(status.querySelector('.dot')!).backgroundColor,
+              dot: status.hidden ? null : getComputedStyle(status.querySelector('.status-dot')!).backgroundColor,
               preview: preview.hidden ? null : preview.textContent,
             },
           ];
@@ -2387,10 +2387,9 @@ describe('Themes (#59)', () => {
       Object.fromEntries(
         ['working', 'needs-approval', 'done'].map((status) => {
           const probe = document.createElement('div');
-          probe.dataset.status = status;
-          probe.innerHTML = '<span class="status"><span class="dot"></span></span>';
+          probe.innerHTML = `<span class="status"><span class="status-dot" data-status="${status}"></span></span>`;
           document.body.append(probe);
-          const colour = getComputedStyle(probe.querySelector('.dot')!).backgroundColor;
+          const colour = getComputedStyle(probe.querySelector('.status-dot')!).backgroundColor;
           probe.remove();
           return [status, colour];
         }),
@@ -2494,7 +2493,7 @@ describe('Themes (#59)', () => {
 
       // Orange, white and blue mean the same Status in every Theme; the dots' strip doesn't change.
       expect(await statusDots(peekPage())).toEqual(STATUS);
-      expect(await page.$eval('#card .card-dot', (dot) => getComputedStyle(dot).backgroundColor)).toBe(STATUS.done);
+      expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).backgroundColor)).toBe(STATUS.done);
       expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
       // The Indicator window stays see-through away from the strip and the card.
       expect((await capture(INDICATOR, null, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 })).alpha).toBe(0);

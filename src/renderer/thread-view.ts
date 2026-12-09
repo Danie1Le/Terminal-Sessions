@@ -76,11 +76,14 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     newSteps.remove();
   }
 
+  /** Gives the steps keyboard focus, so the arrow keys and Page Up scroll the thread. */
+  const focus = () => scroller.focus({ preventScroll: true });
+
   /** Draws the newest thread held back while the reader was scrolled up, and follows from here. */
   function resume() {
     if (pending === null) return;
     draw(pending);
-    scroller.focus({ preventScroll: true }); // The button just left; keep the arrow keys on the thread.
+    focus(); // The button just left; keep the arrow keys on the thread.
     onCurrent();
   }
 
@@ -105,7 +108,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     if (ticket !== reads) return;
     reading = false;
     if (JSON.stringify(thread) === drawn) dropPending(); // Nothing the reader can see changed.
-    else if (opening || followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight)) draw(thread);
+    else if (opening || atNewest()) draw(thread);
     else {
       pending = thread;
       newStepsSlot.append(newSteps);
@@ -114,14 +117,14 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     onCurrent();
   }
 
-  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps unless not to `focus`. */
-  function show(session: SessionSummary, focus = true) {
+  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps unless not to `focusSteps`. */
+  function show(session: SessionSummary, focusSteps = true) {
     shown = session;
     drawHead(session);
     draw(null);
     openNote.textContent = replyHint;
     view.hidden = false;
-    if (focus) scroller.focus({ preventScroll: true }); // So the arrow keys and Page Up scroll the thread.
+    if (focusSteps) focus();
     void read(true);
   }
 
@@ -159,8 +162,5 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     openNote.textContent = opened ? replyHint : 'Couldn’t open the Claude app. Is it installed?';
   });
 
-  /** Gives the steps keyboard focus, so the arrow keys and Page Up scroll the thread. */
-  const focus = () => scroller.focus({ preventScroll: true });
-
-  return { show, hide, follow, focus, isShown: () => shown !== null,shownId: () => shown?.id ?? null, current };
+  return { show, hide, follow, focus, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
 }

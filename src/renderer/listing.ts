@@ -6,7 +6,7 @@ import { statusOf } from './list-state';
  * How long after its last activity an Idle session stays listed (spec #54, #57). Inclusive: a
  * session exactly 48 h old is still listed, one a millisecond older is hidden.
  */
-export const LISTED_FOR_MS = 48 * 60 * 60_000;
+const LISTED_FOR_MS = 48 * 60 * 60_000;
 
 /** A group of the Session list: the three listed ones, then, in search results only, the hidden ones. */
 export type Group = 'needs-you' | 'working' | 'recent' | 'older';

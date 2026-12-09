@@ -1,4 +1,6 @@
 import type { IndicatorApi } from '../shared/ipc';
+import { byId } from './element';
+import { STATUS_LABEL } from './list-state';
 import { drawTheme } from './theme';
 
 declare global {
@@ -9,10 +11,11 @@ declare global {
 
 // Draws the OverlayView it is sent and reports where the Indicator is; the main process watches the
 // pointer and makes all decisions.
-const indicator = document.getElementById('indicator')!;
-const card = document.getElementById('card')!;
+const indicator = byId('indicator');
+const card = byId('card');
 const cardName = card.querySelector('.card-name')!;
 const cardLine = card.querySelector('.card-line')!;
+card.querySelector('.card-status')!.append(STATUS_LABEL.done);
 // The Done card draws in the Theme; the dots' strip and Status colours are the same in every Theme (#59).
 window.indicator.onTheme(drawTheme);
 

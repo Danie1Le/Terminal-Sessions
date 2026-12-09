@@ -26,7 +26,7 @@ export const CONNECT_TIMEOUT_MS = 500;
  */
 export const FORWARD_DEADLINE_MS = 2_000;
 /** Longest text kept from any one field; the adapter cuts names and lines shorter still. */
-export const FIELD_MAX = 500;
+const FIELD_MAX = 500;
 
 /** Largest hook payload read from stdin; PostToolUse carries whole tool output. A larger one is skipped. */
 export const MAX_INPUT_BYTES = 16 * 1024 * 1024;

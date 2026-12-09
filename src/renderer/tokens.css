@@ -44,10 +44,6 @@
   /* Fields, buttons and boxes in the app's own windows (Settings, consent). */
   --ts-radius-control: 8px;
 
-  /* Material: blur behind frame elements drawn over content inside a window (CSS backdrop-filter).
-     Blur of the desktop behind a window comes from the OS (Windows acrylic / macOS vibrancy). */
-  --ts-blur: 24px;
-
   /* Motion: one curve, two durations, one pulse period. */
   --ts-ease: cubic-bezier(0.2, 0, 0, 1);
   --ts-duration-fast: 120ms;

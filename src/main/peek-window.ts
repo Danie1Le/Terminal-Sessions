@@ -8,11 +8,7 @@ import { themeArgs, type Theme } from '../shared/themes';
 import { onSignalFrom } from './ipc-input';
 import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
-/**
- * Window opacity: spec #1 asks for 85-90% opaque when idle, fully opaque while hovered or typed in.
- * On Windows any opacity below 1 makes the window layered, which turns acrylic off, so the blur
- * shows only while the Peek is active.
- */
+/** Window opacity: spec #1 asks for 85-90% opaque when idle, fully opaque while hovered or typed in. */
 const OPACITY = { idle: 0.88, active: 1 } as const;
 /**
  * Slide-out from the Indicator. The main process can't read tokens.css, so the distance mirrors
@@ -47,11 +43,6 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     fullscreenable: false,
     // Windows: a tool window stays out of Alt-Tab (spec #1, story 34).
     ...(process.platform === 'win32' && { type: 'toolbar' }),
-    // The OS blurs what is behind the window; the page's frame shows through where it is tinted.
-    backgroundColor: '#00000000',
-    backgroundMaterial: 'acrylic',
-    vibrancy: 'under-window',
-    visualEffectState: 'active',
     webPreferences: { preload: path.join(__dirname, 'peek-preload.js'), additionalArguments: themeArgs(theme), ...SANDBOXED },
   });
   win.setAlwaysOnTop(true, 'screen-saver');

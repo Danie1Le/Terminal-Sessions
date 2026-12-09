@@ -1,5 +1,6 @@
 @import './tokens.css';
 @import './themes.css';
+@import './status-dot.css';
 
 /* The Peek's layout (mockup A, Framed sheet): every theme shares it and sets only the --ts-theme-*
    colours and type (themes.css). No outer corner radius: the OS rounds the window itself. */
@@ -329,24 +330,9 @@ body {
   font-weight: 500;
 }
 
-.status .dot {
+.status .status-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
-  /* A hairline edge keeps the white Done dot visible on a light sheet. */
-  box-shadow: inset 0 0 0 1px var(--ts-dot-edge);
-}
-
-[data-status='working'] .dot {
-  background: var(--ts-status-working);
-}
-
-[data-status='needs-approval'] .dot {
-  background: var(--ts-status-needs-approval);
-}
-
-[data-status='done'] .dot {
-  background: var(--ts-status-done);
 }
 
 /* The one session waiting on the user: its words in the Theme's approval blue, and in Ink ledger its

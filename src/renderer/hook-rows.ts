@@ -1,6 +1,7 @@
 import type { InstalledHookEvent } from '../main/hook-adapter';
 import type { Status } from '../overlay/overlay';
 import type { HookEntries } from '../shared/ipc';
+import { STATUS_LABEL } from './list-state';
 
 /**
  * The Status each hook event gives a Code session (hook-adapter.ts, README "Claude Code hooks").
@@ -8,11 +9,11 @@ import type { HookEntries } from '../shared/ipc';
  * described here.
  */
 const MEANINGS: Record<InstalledHookEvent, { status: Status; text: string }> = {
-  UserPromptSubmit: { status: 'working', text: 'Working' },
-  Stop: { status: 'done', text: 'Done' },
-  StopFailure: { status: 'done', text: 'Done, on an error' },
-  Notification: { status: 'needs-approval', text: 'Needs approval' },
-  PostToolUse: { status: 'working', text: 'Working again' },
+  UserPromptSubmit: { status: 'working', text: STATUS_LABEL.working },
+  Stop: { status: 'done', text: STATUS_LABEL.done },
+  StopFailure: { status: 'done', text: `${STATUS_LABEL.done}, on an error` },
+  Notification: { status: 'needs-approval', text: STATUS_LABEL['needs-approval'] },
+  PostToolUse: { status: 'working', text: `${STATUS_LABEL.working} again` },
   SessionEnd: { status: 'idle', text: 'Code session forgotten' },
 };
 

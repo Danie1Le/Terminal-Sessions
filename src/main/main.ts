@@ -2,10 +2,10 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { app, globalShortcut, screen, shell } from 'electron';
-import { createOverlay, type OverlayEvent, type TranscriptStatus } from '../overlay/overlay';
+import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
-import type { SessionSummary } from '../providers/provider';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
+import { isSessionId } from '../shared/session-id';
 import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
 import { watchDisplays } from './display-events';
@@ -16,7 +16,7 @@ import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { handleFrom, isBoolean, isSessionId, isUndefined, onRectFrom, onSignalFrom } from './ipc-input';
+import { handleFrom, isBoolean, isUndefined, onRectFrom, onSignalFrom } from './ipc-input';
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { removeOldClaudeData } from './old-claude-data';
@@ -287,13 +287,3 @@ else app.whenReady().then(() => {
     events.forEach(dispatch);
   }, POINTER_POLL_MS);
 });
-
-/**
- * What `session`'s transcript file says for the overlay (#60), its times moved from the wall clock
- * (`wallNow`) to the overlay's monotonic one (`clockNow`). The Done card names it by its project
- * (its folder's name), as it names a hook's session that sends no title.
- */
-function transcriptStatus(session: SessionSummary, wallNow: number, clockNow: number): TranscriptStatus {
-  const { id, project, title, replying, preview, lastActivity } = session;
-  return { id, name: project ?? title, replying, ...(preview !== null && { preview }), lastActivity: clockNow - (wallNow - lastActivity) };
-}

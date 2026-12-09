@@ -1,7 +1,8 @@
 import type { HooksStatus, HotkeyStatus, SettingsApi } from '../shared/ipc';
 import { isTheme } from '../shared/themes';
 import { chordFromKey } from './chord';
-import { element, isMac } from './element';
+import { byId, element } from './element';
+import { isMac } from './platform';
 import { drawStatus } from './status-line';
 import { drawTheme } from './theme';
 
@@ -13,8 +14,8 @@ declare global {
 
 // The hotkey recorder (#5): click the field, press a chord, and the main process tries it. It is
 // saved only if the OS gives it to us; otherwise the old one stays and the status line says why.
-const field = document.getElementById('hotkey') as HTMLButtonElement;
-const status = document.getElementById('hotkey-status')!;
+const field = byId('hotkey') as HTMLButtonElement;
+const status = byId('hotkey-status');
 
 /** Fills the field with one keycap per key, or a prompt while recording. Text only, never markup. */
 function drawField(text: string | null) {
@@ -64,14 +65,15 @@ void window.settings.hotkeyStatus().then((next) => draw(next));
 // Claude Code hooks on/off (#7). The switch shows whether our entries are in the Claude Code
 // settings file, read again whenever this window gains focus (they may have been taken out by hand
 // or by --remove-hooks). A change that couldn't be written leaves the file as it was, and the
-// status line says why; so does a start-up update (new hook port, Remote Control header) that failed.
-const hooks = document.getElementById('hooks') as HTMLButtonElement;
-const hooksStatus = document.getElementById('hooks-status')!;
+// status line says why; so does a failed start-up update (moving the forwarder, taking out an
+// earlier version's http hooks, #65).
+const hooks = byId('hooks') as HTMLButtonElement;
+const hooksStatus = byId('hooks-status');
 
 function drawHooks(next: HooksStatus, saved = false) {
   hooks.disabled = false;
   hooks.setAttribute('aria-checked', String(next.on === true));
-  document.getElementById('hooks-file')!.textContent = next.file;
+  byId('hooks-file').textContent = next.file;
   drawStatus(hooksStatus, next.problem, saved ? (next.on ? 'Hooks added' : 'Hooks removed') : '');
 }
 

@@ -2,9 +2,10 @@ import type { OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
-import { byId, element, isMac } from './element';
+import { byId, element } from './element';
 import { doneToRead, moveSelection, rowStatus, where } from './list-state';
 import { countsSaid, hiddenNote, listing, MAX_QUERY, tabAfter, type Group, type Tab } from './listing';
+import { isMac } from './platform';
 import { drawTheme } from './theme';
 import { createThreadView } from './thread-view';
 
@@ -85,7 +86,7 @@ function createRow(id: string) {
   badge.setAttribute('aria-hidden', 'true');
   const line1 = element('span', 'line1');
   line1.append(element('span', 'title'), element('time', 'age'));
-  const dot = element('span', 'dot');
+  const dot = element('span', 'status-dot');
   dot.setAttribute('aria-hidden', 'true');
   const status = element('span', 'status');
   status.append(dot, element('span', 'status-label'));
@@ -112,7 +113,7 @@ function patchRow(item: HTMLLIElement, session: SessionSummary, now: number) {
   when.dateTime = new Date(session.lastActivity).toISOString();
   when.title = new Date(session.lastActivity).toLocaleString();
   const { status, label, preview } = rowStatus(session, statuses);
-  if (item.dataset.status !== status) item.dataset.status = status;
+  if (item.dataset.status !== status) item.dataset.status = q<HTMLElement>('.status-dot').dataset.status = status;
   const previewLine = q<HTMLElement>('.preview');
   previewLine.hidden = preview === null;
   setText(previewLine, preview ?? '');

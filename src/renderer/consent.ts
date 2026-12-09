@@ -1,5 +1,5 @@
 import type { ConsentApi, HooksStatus } from '../shared/ipc';
-import { element } from './element';
+import { byId, element } from './element';
 import { hookRows } from './hook-rows';
 import { drawStatus } from './status-line';
 
@@ -12,18 +12,19 @@ declare global {
 // The first-run hooks consent screen (#7): shows exactly what would be added, then asks. The main
 // process closes the window once the answer is saved; a file it can't change keeps it open and says why.
 // Closing it, or Esc, is the same as Don't add.
-const buttons = [document.getElementById('decline'), document.getElementById('accept')] as HTMLButtonElement[];
-const status = document.getElementById('status')!;
+const buttons = [byId('decline'), byId('accept')] as HTMLButtonElement[];
+const status = byId('status');
 let drawn = false;
 
 function draw(next: HooksStatus) {
   const hooks = next.entries;
-  document.getElementById('file')!.textContent = next.file;
-  document.getElementById('json')!.textContent = JSON.stringify({ hooks }, null, 2);
-  document.getElementById('entries')!.replaceChildren(
+  byId('file').textContent = next.file;
+  byId('json').textContent = JSON.stringify({ hooks }, null, 2);
+  byId('entries').replaceChildren(
     ...hookRows(hooks).map((row) => {
       const item = element('li', 'entry');
-      const dot = element('span', `dot ${row.status}`);
+      const dot = element('span', 'status-dot');
+      dot.dataset.status = row.status;
       dot.ariaHidden = 'true'; // The words say the same.
       item.append(
         dot,
