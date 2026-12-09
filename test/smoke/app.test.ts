@@ -287,20 +287,24 @@ async function launch() {
 
 beforeAll(() => launch());
 
-// A failed test can leave the app where no test starts from: the Peek open (or summoned by the
-// hotkey, which no pointer closes), the app's cursor on the dots, or the app closed mid-restart.
-// Put it back, so one failure fails only its own test (#97). A passing test is left as it ended:
-// a SEQUENTIAL describe's next test may go on from there.
+// A failed test can leave the app where no test starts from: the Peek open on a thread or a search
+// (Esc steps back one level at a time) or summoned by the hotkey (no pointer closes it), the app's
+// cursor on the dots, or the app closed mid-restart. Put it back, so one failure fails only its
+// own test (#97). A passing test is left as it ended: a SEQUENTIAL describe's next test may go on
+// from there. The cursor always moves away, whatever the Esc presses did.
 afterEach(async ({ task }) => {
   if (task.result?.state !== 'fail') return;
   if (appClosed) return launch();
-  if (await peekVisible()) {
-    await pressInPeek('Escape'); // Closes any open Peek, a summoned one too.
-    await vi.waitFor(async () => {
-      if (await peekVisible()) throw new Error('Peek still open');
-    });
+  try {
+    // Thread, then search, then the list, then out: four presses at most, each checked.
+    for (let press = 0; press < 4 && (await peekVisible()); press++) {
+      await pressInPeek('Escape');
+      await new Promise((resolve) => setTimeout(resolve, 300)); // Its hide starts on the next view.
+    }
+  } finally {
+    await moveCursorAway();
   }
-  await moveCursorAway();
+  await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
 });
 
 afterAll(async () => {
