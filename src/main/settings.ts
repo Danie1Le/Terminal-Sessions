@@ -6,7 +6,6 @@
  */
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
-import { claudePage } from './claude-policy';
 import { isObject } from '../shared/is-object';
 import type { Edge } from './placement';
 
@@ -37,11 +36,6 @@ export interface Settings {
    * until the first-run consent screen gets an answer, then changed from Settings.
    */
   claudeHooks: boolean | null;
-  /**
-   * The claude.ai page last viewed in the Peek, where it opens after a restart (#8); null for
-   * claude.ai's home. Only an allowlisted claude.ai page (claude-policy.ts) is ever kept.
-   */
-  lastPage: string | null;
 }
 
 /**
@@ -62,14 +56,14 @@ function readSaved(file: string): Record<string, unknown> | null {
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
-  const { edge, launchAtLogin, hotkey, claudeHooks, lastPage } = readSaved(file) ?? {};
+  // Keys an earlier version saved and nothing reads now (#8's `lastPage`, #6's `hookPort`) are
+  // left in the file, unread, until a write carries them along with any other unknown key (#61).
+  const { edge, launchAtLogin, hotkey, claudeHooks } = readSaved(file) ?? {};
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     launchAtLogin: launchAtLogin !== false,
     hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
-    // Any program running as the user can edit the file, so the page is checked again here.
-    lastPage: claudePage(lastPage),
   };
 }
 
@@ -101,7 +95,7 @@ export function isHotkeyText(value: unknown, platform: NodeJS.Platform = process
  * a newer version wrote). Returns whether it saved. A failure is logged, never thrown: the choice
  * still applies until the app quits, and the previous file is left intact. A file that exists but
  * can't be read is never replaced (it would lose every other setting); the write is skipped and
- * logged until the user fixes it (#8 review: `lastPage` is saved on every page viewed).
+ * logged until the user fixes it (#8 review).
  */
 export function writeSettings(file: string, changes: Partial<Settings>): boolean {
   const saved = readSaved(file);

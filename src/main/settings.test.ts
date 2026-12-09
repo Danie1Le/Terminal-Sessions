@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, lastPage: null };
+const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -204,7 +204,7 @@ describe('writing settings', () => {
     writeFileSync(file, contents);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    expect(writeSettings(file, { lastPage: 'https://claude.ai/code' })).toBe(false);
+    expect(writeSettings(file, { edge: 'left' })).toBe(false);
 
     expect(readFileSync(file, 'utf8')).toBe(contents);
     expect(readdirSync(dir)).toEqual(['settings.json']);
@@ -285,29 +285,36 @@ describe('clearing a setting', () => {
   });
 });
 
-describe('the page last viewed in the Peek (#8)', () => {
-  it('reads back a claude.ai conversation page saved before a restart', () => {
-    writeSettings(file, { lastPage: 'https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666' });
+describe('a settings file from a version that embedded claude.ai (#61)', () => {
+  // As #8-#60 builds saved it: the claude.ai page last viewed, and #6's hook port. Nothing reads either now.
+  const old = JSON.stringify(
+    { edge: 'left', hotkey: 'Alt+Shift+K', claudeHooks: true, lastPage: 'https://claude.ai/code/session_abc', hookPort: 47615 },
+    null,
+    2,
+  );
 
-    expect(readSettings(file).lastPage).toBe('https://claude.ai/chat/0b5a1c2e-1111-2222-3333-444455556666');
+  it('reads the settings it still has and ignores the dead keys, without rewriting the file', () => {
+    writeFileSync(file, old);
+
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hotkey: 'Alt+Shift+K', claudeHooks: true });
+    expect(readFileSync(file, 'utf8')).toBe(old);
   });
 
   it.each([
     ['another site', 'https://evil.example/'],
-    ['a claude.ai page off the allowlist', 'https://claude.ai/settings/billing'],
-    ['plain http', 'http://claude.ai/code'],
     ['no string', 42],
-  ])('reads %s, edited into the file by hand, as none', (_case, lastPage) => {
+    ['null', null],
+  ])('ignores a dead lastPage holding %s', (_case, lastPage) => {
     writeFileSync(file, JSON.stringify({ edge: 'left', lastPage }));
 
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', lastPage: null });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left' });
   });
 
-  it('keeps the other settings when it saves the page', () => {
-    writeSettings(file, { edge: 'left', hotkey: 'Alt+Shift+K' });
+  it('keeps the dead keys when it saves a change, as it keeps any key it does not know', () => {
+    writeFileSync(file, old);
 
-    writeSettings(file, { lastPage: 'https://claude.ai/code' });
+    expect(writeSettings(file, { edge: 'right' })).toBe(true);
 
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hotkey: 'Alt+Shift+K', lastPage: 'https://claude.ai/code' });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...JSON.parse(old), edge: 'right' });
   });
 });
