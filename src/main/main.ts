@@ -43,6 +43,7 @@ const REMOVE_HOOKS_FLAG = '--remove-hooks';
 
 /** What a reply refused for a session some process holds says (#62): resuming it would fork its transcript. */
 const HELD = 'This session is open somewhere else, so reply there or in the Claude app';
+const BUSY = 'A reply to this session is still running';
 
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
@@ -139,25 +140,31 @@ else app.whenReady().then(() => {
   // Replies from the Peek's composer (#62): only to a session no process holds (its newest hook
   // event was SessionEnd), which the Provider sends through `claude -p --resume`, one at a time.
   // The page hears each step as it streams, then Done or Failed. A draft holds the Peek open.
-  /** The sessions a reply runs for now. */
-  const replying = new Set<string>();
+  /**
+   * The sessions a reply runs for now, each with how many more SessionStarts than SessionEnds its
+   * hooks have said since: the reply's own claude says one of each, so more means another process
+   * opened the session meanwhile, and it stays held.
+   */
+  const replying = new Map<string, number>();
   handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
     const update = (state: ReplyUpdate['state'], items: ThreadItem[] = [], problem: string | null = null) => {
       if (!quitting) peek.webContents.send(IPC.reply, { id, state, items, problem } satisfies ReplyUpdate);
     };
     checkStartHook();
-    if (replying.has(id) || !overlay.view().released.includes(id)) return update('failed', [], HELD);
-    replying.add(id);
+    if (replying.has(id)) return update('failed', [], BUSY);
+    if (!overlay.view().released.includes(id)) return update('failed', [], HELD);
+    replying.set(id, 0);
     update('working');
     let steps: ThreadItem[] = [];
     void claudeCode
       .send(id, text, (items) => update('working', (steps = items)))
       .then((problem) => {
+        const opened = replying.get(id) ?? 0;
         replying.delete(id);
         update(problem === null ? 'done' : 'failed', steps, problem);
-        // Its claude has exited, so nothing holds the session now, whatever hook a crash left
-        // unanswered: it is never left Working.
-        if (!quitting) dispatch({ type: 'codeSessionEnded', id });
+        // Its claude has exited, so unless another process opened the session meanwhile nothing
+        // holds it now, whatever hook a crash left unanswered: it is never left Working.
+        if (!quitting && opened <= 0) dispatch({ type: 'codeSessionEnded', id });
       });
   });
   onValidFrom(IPC.draft, peek.webContents, isBoolean, (held) => dispatch({ type: 'draftChanged', empty: !held }));
@@ -165,6 +172,9 @@ else app.whenReady().then(() => {
 
   /** Feeds one event to the state machine and draws the result. */
   function dispatch(event: OverlayEvent) {
+    const opened = replying.get('id' in event ? event.id : '');
+    if (opened !== undefined && event.type === 'status' && event.status === 'idle') replying.set(event.id, opened + 1); // SessionStart
+    if (opened !== undefined && event.type === 'codeSessionEnded') replying.set(event.id, opened - 1);
     overlay.dispatch(event);
     render();
   }
