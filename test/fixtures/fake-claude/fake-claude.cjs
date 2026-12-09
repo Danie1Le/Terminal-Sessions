@@ -70,7 +70,8 @@ function writeNew(entry) {
   mkdirSync(folder, { recursive: true });
   appendFileSync(join(folder, `${newId}.jsonl`), `${JSON.stringify({ sessionId: newId, cwd: process.cwd(), entrypoint: 'sdk-cli', timestamp: new Date().toISOString(), ...entry })}\n`);
 }
-const newAnswer = (text, end) => writeNew({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }], ...(end && { stop_reason: 'end_turn' }) } });
+/** One step of the new session's answer: the last ends the turn; one before it says the turn goes on, as one before a tool call does. */
+const newAnswer = (text, end) => writeNew({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }], stop_reason: end ? 'end_turn' : 'tool_use' } });
 
 async function run() {
   if (mode === 'exit') {
