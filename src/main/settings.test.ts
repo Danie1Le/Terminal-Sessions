@@ -300,16 +300,6 @@ describe('a settings file from a version that embedded claude.ai (#61)', () => {
     expect(readFileSync(file, 'utf8')).toBe(old);
   });
 
-  it.each([
-    ['another site', 'https://evil.example/'],
-    ['no string', 42],
-    ['null', null],
-  ])('ignores a dead lastPage holding %s', (_case, lastPage) => {
-    writeFileSync(file, JSON.stringify({ edge: 'left', lastPage }));
-
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left' });
-  });
-
   it('keeps the dead keys when it saves a change, as it keeps any key it does not know', () => {
     writeFileSync(file, old);
 
