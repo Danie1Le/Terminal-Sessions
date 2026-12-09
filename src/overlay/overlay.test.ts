@@ -1579,9 +1579,17 @@ describe('Which Code sessions no process holds (#62)', () => {
     return { clock, overlay };
   }
   const report = (id: string, status: Status): StatusEvent & { type: 'status' } => ({ type: 'status', id, name: id, status, preview: null });
+  /** A process opening the session: its SessionStart hook. */
+  const opened = (id: string): StatusEvent & { type: 'status' } => ({ ...report(id, 'idle'), opened: true });
+  /** A session opened and then closed again, both heard. */
+  function openAndEnd(overlay: ReturnType<typeof hooked>['overlay'], id: string) {
+    overlay.dispatch(opened(id));
+    overlay.dispatch({ type: 'codeSessionEnded', id });
+  }
 
-  it('releases a session whose newest hook event is SessionEnd', () => {
+  it('releases a session whose SessionEnd follows a SessionStart heard under the current hooks', () => {
     const { overlay } = hooked();
+    overlay.dispatch(opened('a'));
     overlay.dispatch(report('a', 'working'));
     overlay.dispatch(report('a', 'done'));
 
@@ -1590,10 +1598,19 @@ describe('Which Code sessions no process holds (#62)', () => {
     expect(overlay.view().released).toEqual(['a']);
   });
 
+  it('releases nothing for a SessionEnd with no SessionStart heard before it: whatever opened it may still hold it (fail closed)', () => {
+    const { overlay } = hooked();
+    overlay.dispatch(report('a', 'working'));
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'b' });
+
+    expect(overlay.view().released).toEqual([]);
+  });
+
   it('holds it again on any later hook event: a start, a prompt, a tool, an Approval, a reply', () => {
     for (const status of ['idle', 'working', 'needs-approval', 'done'] as const) {
       const { overlay } = hooked();
-      overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+      openAndEnd(overlay, 'a');
 
       overlay.dispatch(report('a', status));
 
@@ -1603,28 +1620,34 @@ describe('Which Code sessions no process holds (#62)', () => {
 
   it('releases nothing it has heard no hook event for, nor a session still running', () => {
     const { overlay } = hooked();
+    overlay.dispatch(opened('a'));
     overlay.dispatch(report('a', 'working'));
     overlay.dispatch(report('b', 'done'));
 
     expect(overlay.view().released).toEqual([]);
   });
 
-  it('releases nothing while the SessionStart hook is not installed: a session opened again would go unheard', () => {
+  it('counts nothing heard while the SessionStart hook was not installed, and forgets what it knew when the hooks change', () => {
     const { overlay } = hiddenOverlay();
+    overlay.dispatch(opened('a'));
     overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
     expect(overlay.view().released).toEqual([]);
 
+    // Installed later: that end was heard without its start, so `a` may have been opened again unheard.
     overlay.dispatch({ type: 'sessionStartHook', installed: true });
-    expect(overlay.view().released).toEqual(['a']);
+    expect(overlay.view().released).toEqual([]);
 
+    openAndEnd(overlay, 'b');
+    expect(overlay.view().released).toEqual(['b']);
     overlay.dispatch({ type: 'sessionStartHook', installed: false });
+    overlay.dispatch({ type: 'sessionStartHook', installed: true });
     expect(overlay.view().released).toEqual([]);
   });
 
   it('holds a released session again when its file shows a turn under way: something with no hooks is writing to it', () => {
     const { clock, overlay } = hooked();
-    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
-    overlay.dispatch({ type: 'codeSessionEnded', id: 'b' });
+    openAndEnd(overlay, 'a');
+    openAndEnd(overlay, 'b');
     const file = (id: string, replying: boolean | null): TranscriptStatus => ({ id, name: id, replying, preview: null, lastActivity: clock.now() });
 
     overlay.dispatch({ type: 'transcripts', sessions: [file('a', true), file('b', false)] });
@@ -1636,7 +1659,7 @@ describe('Which Code sessions no process holds (#62)', () => {
 
   it(`keeps at most ${MAX_CODE_SESSIONS} released sessions, letting the one released longest ago go`, () => {
     const { overlay } = hooked();
-    for (let i = 0; i <= MAX_CODE_SESSIONS; i++) overlay.dispatch({ type: 'codeSessionEnded', id: `s${i}` });
+    for (let i = 0; i <= MAX_CODE_SESSIONS; i++) openAndEnd(overlay, `s${i}`);
 
     const { released } = overlay.view();
     expect(released).toHaveLength(MAX_CODE_SESSIONS);
@@ -1646,12 +1669,45 @@ describe('Which Code sessions no process holds (#62)', () => {
 
   it('keeps a session released through Peek opens and closes and the passing of time', () => {
     const { clock, overlay } = hooked();
-    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+    openAndEnd(overlay, 'a');
     overlay.dispatch({ type: 'hotkeyPressed' });
     overlay.dispatch({ type: 'escPressed' });
     clock.advance(CODE_SESSION_EXPIRY_MS * 2);
     overlay.dispatch({ type: 'tick' });
 
     expect(overlay.view().released).toEqual(['a']);
+  });
+
+  it("releases a session when the app's own reply process ends, however it ended, and drops the Working it left", () => {
+    const { overlay } = hooked();
+    openAndEnd(overlay, 'a');
+    overlay.dispatch(opened('a')); // The reply's claude: its start, then its prompt, then killed (no SessionEnd).
+    overlay.dispatch(report('a', 'working'));
+
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+
+    expect(overlay.view().released).toEqual(['a']);
+    expect(overlay.view().statuses).toEqual({});
+  });
+
+  it('drops that Working but leaves the session held when another process opened it meanwhile', () => {
+    const { overlay } = hooked();
+    overlay.dispatch(opened('a'));
+    overlay.dispatch(report('a', 'working'));
+
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: true });
+
+    expect(overlay.view().released).toEqual([]);
+    expect(overlay.view().statuses).toEqual({});
+  });
+
+  it('keeps an unread Done when the reply process ends', () => {
+    const { overlay } = hooked();
+    overlay.dispatch(opened('a'));
+    overlay.dispatch(report('a', 'done'));
+
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+
+    expect(overlay.view().statuses).toEqual({ a: 'done' });
   });
 });

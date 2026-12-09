@@ -459,6 +459,12 @@ describe('a newer version that installs more hook events (#62)', () => {
     expect(choice(true).hooks.newEvents()).toEqual([]);
   });
 
+  it('asks nothing when the user took every one of ours out by hand: those stay out (#7)', () => {
+    installedBefore62();
+    writeFileSync(file, JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }));
+    expect(choice(true).hooks.newEvents()).toEqual([]);
+  });
+
   it('asks nothing when the file cannot be read: nothing would be added to it', () => {
     writeFileSync(file, '{ "hooks": { "Stop": [ // a comment');
     expect(choice(true).hooks.newEvents()).toEqual([]);

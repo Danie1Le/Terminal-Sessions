@@ -670,13 +670,7 @@ body {
 }
 
 .reply-note[data-status='working'] .status-dot {
-  animation: pulse 1.6s var(--ts-ease) infinite;
-}
-
-@keyframes pulse {
-  50% {
-    opacity: 0.45;
-  }
+  animation: ts-pulse var(--ts-duration-pulse) var(--ts-ease) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
