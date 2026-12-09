@@ -1413,6 +1413,26 @@ describe('Status and the Done card on the Peek (#60)', () => {
     }
   });
 
+  it('reads a turn its file shows unanswered for over 30 minutes as Idle, and one under as Working', async () => {
+    /** A session whose newest line, `minutesAgo` old, is a prompt with no reply after it. */
+    const unanswered = (id: string, title: string, minutesAgo: number) => {
+      const line = (entry: object) => transcriptLine(id, 'C:\work\status-app', entry, new Date(Date.now() - minutesAgo * 60_000).toISOString());
+      writeFileSync(join(statusFolder, `${id}.jsonl`), line({ type: 'custom-title', customTitle: title }) + line({ type: 'user', message: { role: 'user', content: 'Still going?' } }));
+    };
+    unanswered('stale-turn-session', 'Unanswered for 31 minutes', 31);
+    unanswered('recent-turn-session', 'Unanswered for 29 minutes', 29);
+    try {
+      await hoverIndicatorUntilPeekOpens('left');
+      // The file's wall-clock times reach the overlay's own clock unchanged in age (transcriptStatus).
+      await expect.poll(async () => (await rowStatuses())['Unanswered for 29 minutes']?.status, { timeout: 5_000 }).toBe('working');
+      expect((await rowStatuses())['Unanswered for 31 minutes']?.status).toBe('idle');
+    } finally {
+      for (const id of ['stale-turn-session', 'recent-turn-session']) rmSync(join(statusFolder, `${id}.jsonl`), { force: true });
+      await pressInPeek('Escape');
+      await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    }
+  });
+
   it('never ran the `claude` program', () => {
     expect(existsSync(fakeClaudeLog)).toBe(false);
   });
