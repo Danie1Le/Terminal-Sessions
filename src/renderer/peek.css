@@ -663,6 +663,12 @@ body {
   color: var(--ts-theme-text);
 }
 
+/* A problem is read in full: it wraps rather than trailing off. */
+.reply-note[data-status='problem'] #reply-text {
+  white-space: normal;
+  text-wrap: pretty;
+}
+
 .reply-note[data-status='working'] .status-dot {
   animation: pulse 1.6s var(--ts-ease) infinite;
 }
