@@ -44,6 +44,10 @@ _Avoid_: button, toggle, pill
 The compact hover panel that opens from the Indicator, where the user sees their Code sessions and replies to them without leaving their current app.
 _Avoid_: sidebar, popup, window
 
+**Done card**:
+The small card that appears beside the Indicator for about 5 s when a reply is Done, naming the Code session and previewing the reply's first sentences. Hovering or clicking it opens that Code session's Thread in the Peek.
+_Avoid_: notification, toast, popup
+
 **Thread**:
 What happened in one Code session as the Peek shows it: the user's messages, the Agent's replies and each tool step as one line, newest at the bottom. Read from the session's transcript file, which holds much more.
 _Avoid_: transcript (the file it is read from), conversation, history

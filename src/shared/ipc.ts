@@ -21,6 +21,8 @@ export const IPC = {
    * changes. The main process hit-tests the cursor against it (main/pointer-regions.ts).
    */
   indicatorRect: 'overlay:indicator-rect',
+  /** Indicator page -> main: the user clicked the Done card, which opens its session in the Peek (#60). */
+  cardClicked: 'overlay:card-clicked',
   /** main -> Peek page: the Session list, every SessionSummary from the Providers, newest first (#56). */
   sessions: 'peek:sessions',
   /** Peek page -> main (invoke): a session id from the list; answers that session's Thread (#58). */
@@ -108,12 +110,14 @@ export interface IndicatorApi {
   onView(listener: (view: OverlayView) => void): void;
   onEdge(listener: (edge: Edge) => void): void;
   setIndicatorRect(rect: PageRect): void;
+  /** The user clicked the Done card. */
+  cardClicked(): void;
 }
 
 /** What the Peek window's preload exposes to its page as `window.peek`. */
 export interface PeekApi {
   onSessions(listener: (sessions: SessionSummary[]) => void): void;
-  /** Each OverlayView: every session's Status, and whether the Peek is open (#60). */
+  /** Each OverlayView: every session's Status, and the session the Peek was opened on (#60). */
   onView(listener: (view: OverlayView) => void): void;
   /** The Peek shows session `id`'s thread: its Done counts as read (#60). */
   read(id: string): Promise<void>;

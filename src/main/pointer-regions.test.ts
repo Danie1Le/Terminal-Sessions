@@ -31,6 +31,13 @@ describe('pointer regions on the right edge', () => {
     expect(pointerRegions({ x: 1895, y: 520 }, right, true)).toEqual({ ...nowhere, inPeek: true });
   });
 
+  it('counts the Peek only while it is open, so one that opens under a still pointer is entered (#60)', () => {
+    expect(pointerRegions({ x: 1600, y: 520 }, { ...right, peek: null }, true)).toEqual(nowhere);
+    expect(pointerEvents(pointerRegions({ x: 1600, y: 520 }, { ...right, peek: null }, true), pointerRegions({ x: 1600, y: 520 }, right, true))).toEqual([
+      { type: 'peekEntered' },
+    ]);
+  });
+
   it('counts the whole Peek, 420 x 600 and vertically centred, and nothing past it (#56)', () => {
     // The Peek spans x 1476-1895 and y 220-819.
     for (const corner of [{ x: 1476, y: 220 }, { x: 1895, y: 220 }, { x: 1476, y: 819 }, { x: 1895, y: 819 }]) {

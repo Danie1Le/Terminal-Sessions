@@ -987,7 +987,7 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
   });
 });
 
-describe('Status on the Peek (#60)', () => {
+describe('Status and the Done card on the Peek (#60)', () => {
   const projects = join(claudeDir, 'projects');
   const statusFolder = join(projects, 'C--work-status-app');
   const SPIKE = { id: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22', title: 'Review the spike #2 write-up' };
@@ -1021,14 +1021,49 @@ describe('Status on the Peek (#60)', () => {
       ),
     );
   const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
+  /**
+   * Clicks the Done card with the app's cursor away from it, so only the click can open the Peek
+   * (no hover); the Peek then closes on its own, as the pointer isn't on it. Resolves once it was shown.
+   */
+  async function clickCard() {
+    await app.evaluate(({ BrowserWindow }, title) => {
+      const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+      (globalThis as { peekShown?: boolean }).peekShown = false;
+      w.once('show', () => ((globalThis as { peekShown?: boolean }).peekShown = true));
+    }, PEEK);
+    await card().click();
+    await expect.poll(() => app.evaluate(() => (globalThis as { peekShown?: boolean }).peekShown), { timeout: 2_000 }).toBe(true);
+  }
+  /** Waits for the Done card to show, then for it to go; resolves with how long it was up (ms). */
+  async function cardLifetime() {
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+    const shown = performance.now();
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000, interval: 50 }).toBe('hidden');
+    return performance.now() - shown;
+  }
+
   beforeAll(() => mkdirSync(statusFolder, { recursive: true }));
   afterAll(() => rmSync(statusFolder, { recursive: true, force: true }));
 
-  it('colours each row by its Status, in words beside the dot: Working from its file, Needs approval and Done from hooks', async () => {
+  it("shows the Done card for about 5 s, with Done in words and the reply's first sentences in about 3 lines", async () => {
     await moveCursorAway();
+
     await runHook({ session_id: SPIKE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\terminal-sessions', last_assistant_message: `## Result\n\n${REPLY}` });
+
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+    expect(await card().locator('.card-name').textContent()).toBe('terminal-sessions');
+    expect(await card().locator('.card-status').textContent()).toBe('Done');
+    const line = card().locator('.card-line');
+    expect(await line.textContent()).toBe(`Result ${REPLY}`.slice(0, 239) + '…');
+    // Clamped to 3 lines of 18 px, the rest cut with an ellipsis.
+    expect((await line.boundingBox())!.height).toBeLessThanOrEqual(3 * 18 + 1);
+    expect(await line.evaluate((p) => p.scrollHeight > p.clientHeight)).toBe(true);
+    const lifetime = await cardLifetime();
+    expect(lifetime).toBeGreaterThan(3_500); // Already up for a moment when the first poll saw it.
+    expect(lifetime).toBeLessThan(6_000);
+  });
+
+  it('colours each row by its Status, in words beside the dot: Working from its file, Needs approval and Done from hooks', async () => {
     writeFileSync(fileOnly, fileLine({ type: 'user', message: { role: 'user', content: FILE_ONLY.title } }));
     await runHook({ session_id: PORTFOLIO.id, hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: 'C:\\work\\portfolio-site' });
 
@@ -1085,6 +1120,54 @@ describe('Status on the Peek (#60)', () => {
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
+  it('stays open after a card click while the pointer rests where the card was, now inside the Peek', async () => {
+    await moveCursorAway();
+    await runHook({ session_id: DOTFILES.id, hook_event_name: 'Stop', cwd: '/home/dan/dotfiles', last_assistant_message: 'Synced again.' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+    await moveCursorOntoIndicator('#card');
+    await card().click(); // At once, before the hover delay could open it.
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(true);
+    // The Peek opened over the spot: the pointer, which hasn't moved, is now in it.
+    expect(
+      await app.evaluate(({ BrowserWindow, screen }, title) => {
+        const peek = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getBounds();
+        const { x, y } = screen.getCursorScreenPoint();
+        return x >= peek.x && x < peek.x + peek.width && y >= peek.y && y < peek.y + peek.height;
+      }, PEEK),
+    ).toBe(true);
+
+    // Sampled, not checked once: the close countdown is 300 ms.
+    const samples: boolean[] = [];
+    for (let i = 0; i < 20; i++) {
+      samples.push(await peekVisible());
+      await peekPage().waitForTimeout(100);
+    }
+    expect(samples.every(Boolean)).toBe(true);
+
+    await expect.poll(() => peekPage().locator('#thread-title').textContent()).toBe(DOTFILES.title);
+    await peekPage().locator('#back').click();
+    await moveCursorAway();
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it("opens the card's thread at once when the card is clicked, which reads its Done", async () => {
+    await moveCursorAway();
+    await runHook({ session_id: DOTFILES.id, hook_event_name: 'Stop', cwd: '/home/dan/dotfiles', last_assistant_message: 'The profile now loads from the repo.' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+
+    await clickCard();
+
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 3_000 }).toBe(DOTFILES.title);
+    expect(await showing()).toEqual({ list: false, thread: true });
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() === null)).toBe(true); // As a hover-open: typing stays where it was.
+    // Opened by the pointer: no keyboard focus moved onto the thread, so no focus ring around it.
+    expect(await peekPage().evaluate(() => document.activeElement === document.body)).toBe(true);
+    expect(await card().getAttribute('data-state')).toBe('hidden');
+    await expect.poll(async () => (await rowStatuses())[DOTFILES.title].status).toBe('idle');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false); // The pointer never came.
+    await peekPage().locator('#back').click();
+  });
+
   it('turns a session no hook reports from Working to Done, with a card, once its file shows the turn ended', async () => {
     appendFileSync(fileOnly, fileLine({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Wired it up.\nThe status app builds.' }], stop_reason: 'end_turn' } }));
 
@@ -1097,6 +1180,18 @@ describe('Status on the Peek (#60)', () => {
     await expect.poll(async () => (await rowStatuses())[FILE_ONLY.title]).toMatchObject({ status: 'done', label: 'Done', preview: 'Wired it up. The status app builds.' });
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it('opens on the list when the card is for a session the list does not hold, and reads nothing it was not asked to', async () => {
+    await moveCursorAway();
+    await runHook({ session_id: 'not-listed', hook_event_name: 'Stop', last_assistant_message: 'Elsewhere.' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+
+    await clickCard();
+
+    await peekPage().waitForTimeout(1_500); // A list push or two: still nothing to open.
+    expect(await showing()).toEqual({ list: true, thread: false });
+    expect((await rowStatuses())[FILE_ONLY.title].status).toBe('done');
   });
 
   it('takes a read only from the Peek page, and only with a session id', async () => {

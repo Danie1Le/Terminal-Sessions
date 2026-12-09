@@ -93,14 +93,14 @@ export function createThreadView(peek: PeekApi) {
     newStepsSlot.append(newSteps);
   }
 
-  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps. */
-  function show(session: SessionSummary) {
+  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps unless not to `focus`. */
+  function show(session: SessionSummary, focus = true) {
     shown = session;
     drawHead(session);
     draw(null);
     openNote.textContent = replyHint;
     view.hidden = false;
-    scroller.focus({ preventScroll: true }); // So the arrow keys and Page Up scroll the thread.
+    if (focus) scroller.focus({ preventScroll: true }); // So the arrow keys and Page Up scroll the thread.
     void read(true);
   }
 
