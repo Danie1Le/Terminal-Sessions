@@ -2283,6 +2283,11 @@ describe('New session from the Peek (#64)', SEQUENTIAL, () => {
     await pick(null);
     expect(await folderShown()).toBe(spaced);
     expect(await startButton().isDisabled()).toBe(false);
+    // The first message is required, with a folder too: blank or only spaces keeps Start disabled.
+    await box().fill('  \n ');
+    expect(await startButton().isDisabled()).toBe(true);
+    await box().fill('Set up the project');
+    expect(await startButton().isDisabled()).toBe(false);
     expect(readSettings().lastFolder).toBe(spaced); // Remembered for next time.
   });
 
@@ -2367,6 +2372,30 @@ describe('New session from the Peek (#64)', SEQUENTIAL, () => {
     expect(existsSync(join(projectDir, `${calls()[0].args[2]}.jsonl`))).toBe(false); // ...and the app deleted it.
     await pressInPeek('Escape');
     expect(await row('Never listed').count()).toBe(0);
+  });
+
+  it('keeps the first of two starts: when it fails after the second began, the form brings back its reason and message', async () => {
+    setMode({ mode: 'signed-out', delayMs: 4_000 });
+    await openForm();
+    await box().fill('First, fails later');
+    const before = calls().length;
+    await startButton().click();
+    await expect.poll(() => calls().length, { timeout: 5_000 }).toBe(before + 1); // It has read its mode.
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe('First, fails later');
+
+    setMode({ reply: 'Second is done.' });
+    await openForm();
+    await box().fill('Second, goes through');
+    await startButton().click();
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe('Second, goes through');
+
+    // The first fails meanwhile and leaves nothing: its row goes, and the next New session says why.
+    await expect.poll(() => row('First, fails later').count(), { timeout: 10_000 }).toBe(0);
+    await openForm();
+    await expect.poll(note).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(await box().inputValue()).toBe('First, fails later');
+    await box().fill('');
+    await pressInPeek('Escape');
   });
 
   it('says why when claude crashes before writing anything, back on the form, and leaves no row', async () => {
