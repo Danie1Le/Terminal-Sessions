@@ -37,7 +37,8 @@ export const CODE_SESSION_EXPIRY_MS = 30 * 60_000;
 
 /**
  * How many Code sessions are tracked at once. A new one past this evicts the one heard from least
- * recently, so a local program posting endless distinct ids can't grow the map without bound.
+ * recently that isn't an unread Done (a Done lasts until it is read, #91 ruling), so a local
+ * program posting endless distinct ids can't grow the map without bound.
  */
 export const MAX_CODE_SESSIONS = 64;
 
@@ -185,12 +186,20 @@ export function createOverlay(clock: Clock): Overlay {
 
   /**
    * Records Code session `id`'s Status, last true at `heardAt`, as the newest heard of. Past
-   * MAX_CODE_SESSIONS, the one heard from least recently goes.
+   * MAX_CODE_SESSIONS, the one heard from least recently goes, passing over unread Dones unless
+   * nothing else is tracked.
    */
   function track(id: string, status: Status, from: StatusSource, heardAt: number) {
     statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
     statuses.set(id, { status, from, expiresAt: doneLasts(id, status) ? null : heardAt + CODE_SESSION_EXPIRY_MS });
-    if (statuses.size > MAX_CODE_SESSIONS) statuses.delete(statuses.keys().next().value!);
+    if (statuses.size <= MAX_CODE_SESSIONS) return;
+    let evicted = statuses.keys().next().value!;
+    for (const [tracked, known] of statuses) {
+      if (known.status === 'done') continue;
+      evicted = tracked;
+      break;
+    }
+    statuses.delete(evicted);
   }
 
   /**

@@ -184,7 +184,7 @@ describe('listing: what an empty list says (#57)', () => {
 describe('listing: the session kept while its thread is open (#57 ruling)', () => {
   const old = 5 * 24 * HOUR;
 
-  it('keeps an old session listed in its place under Needs you once its Done is read, while counting it as read', () => {
+  it('keeps an old session listed in its place under Needs you once its Done is read, and counts it where it is drawn (#91 ruling)', () => {
     const sessions = [session('new', MINUTE), session('read', old), session('done', 6 * 24 * HOUR)];
     const kept = new Map([['read', 'needs-you' as const]]);
 
@@ -194,7 +194,9 @@ describe('listing: the session kept while its thread is open (#57 ruling)', () =
       ['needs-you', ['read', 'done']],
       ['recent', ['new']],
     ]);
-    expect(view.counts).toEqual({ all: 2, 'needs-you': 1, working: 0 });
+    // One number per thing on screen: the Needs you heading and both tabs count the kept row.
+    expect(view.groups[0].rows).toHaveLength(2);
+    expect(view.counts).toEqual({ all: 3, 'needs-you': 2, working: 0 });
     expect(view.hidden).toBe(0);
   });
 
@@ -204,7 +206,15 @@ describe('listing: the session kept while its thread is open (#57 ruling)', () =
     const view = listing(sessions, { other: 'needs-approval' }, NOW, 'needs-you', '', new Map([['read', 'needs-you' as const]]));
 
     expect(shown(view)).toEqual([['needs-you', ['read', 'other']]]);
-    expect(view.counts['needs-you']).toBe(1);
+    expect(view.counts['needs-you']).toBe(2);
+  });
+
+  it('counts a kept row once, in the group it is drawn in, not the one its Status would put it in', () => {
+    // Kept under Needs you, though Working by Status now: the Needs you tab counts it, as its heading does, and Working doesn't.
+    const view = listing([session('kept', MINUTE)], { kept: 'working' }, NOW, 'all', '', new Map([['kept', 'needs-you' as const]]));
+
+    expect(shown(view)).toEqual([['needs-you', ['kept']]]);
+    expect(view.counts).toEqual({ all: 1, 'needs-you': 1, working: 0 });
   });
 
   it('lets the rule have it again with nothing kept', () => {
