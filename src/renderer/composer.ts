@@ -74,6 +74,16 @@ export function createComposer(
     peek.draft(held);
   }
 
+  /**
+   * Whether the box's text can be sent now, by the Send button or Enter: there is some, no reply
+   * is under way, and the session no process holds was run in a terminal. A failure stays in view
+   * on a held session, but only a released one can be sent to.
+   */
+  function sendable(): boolean {
+    if (shown === null || box.value.trim() === '' || sent.get(shown.id)?.state === 'working') return false;
+    return shown.canReply && released.includes(shown.id);
+  }
+
   /** The composer or Open Claude, the note and the Send button, for the shown session. */
   function drawFoot() {
     if (shown === null) return hold();
@@ -81,8 +91,7 @@ export function createComposer(
     form.hidden = !composerShown(shown, released, reply);
     openFoot.hidden = !form.hidden;
     const working = reply?.state === 'working';
-    // A failure stays in view on a held session, but only a released one can be sent to.
-    send.disabled = working || box.value.trim() === '' || !(shown.canReply && released.includes(shown.id));
+    send.disabled = !sendable();
     const status = working ? 'working' : reply?.state === 'done' ? 'done' : null;
     note.dataset.status = status ?? (reply?.state === 'failed' ? 'problem' : '');
     note.querySelector<HTMLElement>('.status-dot')!.dataset.status = status ?? 'idle';
@@ -102,8 +111,8 @@ export function createComposer(
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (shown === null || !sendable()) return;
     const text = box.value;
-    if (shown === null || text.trim() === '' || sent.get(shown.id)?.state === 'working') return;
     const { id } = shown;
     sent.set(id, { id, state: 'working', items: [], problem: null, text, streaming: true });
     drafts.delete(id);

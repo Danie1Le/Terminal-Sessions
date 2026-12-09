@@ -10,6 +10,7 @@
  */
 import { readSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
+import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
 import { channelEndpoint, readKey, seal } from './hook-channel';
 import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
@@ -94,9 +95,10 @@ export function readInput(): string | null {
  * What a hook payload says that Status needs, and nothing else: which Code session, which event,
  * the kind of notification, the reply's first sentences, 240 characters at most, and the Code session's title or folder name (not
  * its path). Unknown and private fields (the prompt, tool input and output, the transcript path)
- * stay behind.
+ * stay behind. From the forwarder's own `env`, not the payload: the marker of a reply the app
+ * started (#62), if this hook runs under one.
  */
-export function statusFields(hook: unknown): Record<string, string> | null {
+export function statusFields(hook: unknown, env: NodeJS.ProcessEnv = process.env): Record<string, string> | null {
   if (!isObject(hook)) return null;
   const text = (value: unknown) => (typeof value === 'string' ? value.slice(0, FIELD_MAX) : undefined);
   const fields = {
@@ -107,6 +109,7 @@ export function statusFields(hook: unknown): Record<string, string> | null {
     session_title: text(hook.session_title),
     cwd: typeof hook.cwd === 'string' ? folderName(hook.cwd)?.slice(0, FIELD_MAX) : undefined,
     last_assistant_message: previewOf(hook.last_assistant_message),
+    reply_marker: isReplyMarker(env[REPLY_MARKER_ENV]) ? env[REPLY_MARKER_ENV] : undefined,
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Record<string, string>;
 }
