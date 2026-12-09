@@ -10,8 +10,8 @@
  */
 import { readSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
-import { firstLineOf } from './hook-adapter';
-import { channelEndpoint, readKey, seal, type HookMessage } from './hook-channel';
+import { channelEndpoint, readKey, seal } from './hook-channel';
+import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
 import { isObject } from '../shared/is-object';
 
@@ -25,11 +25,6 @@ export const CONNECT_TIMEOUT_MS = 500;
  * name of an app that crashed, whose key was left behind (ADR 0003).
  */
 export const FORWARD_DEADLINE_MS = 2_000;
-/**
- * The Claude Code environment variable that holds a Code session's Remote Control id while
- * Remote Control is connected (code.claude.com/docs/en/env-vars, v2.1.199+); hook commands get it.
- */
-const BRIDGE_SESSION_ENV = 'CLAUDE_CODE_BRIDGE_SESSION_ID';
 /** Longest text kept from any one field; the adapter cuts names and lines shorter still. */
 export const FIELD_MAX = 500;
 
@@ -64,7 +59,7 @@ export function channelFolderOf(argv: string[]): string | null {
  * prints a newline of its own at start, which alone would read as plain-text output), then reads
  * the payload from stdin and forwards it. Resolves when done; the caller exits with code 0.
  */
-export async function runForwarder(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
+export async function runForwarder(argv: string[]): Promise<void> {
   try {
     writeSync(1, '{}');
   } catch {
@@ -72,7 +67,7 @@ export async function runForwarder(argv: string[], env: NodeJS.ProcessEnv): Prom
   }
   const dir = channelFolderOf(argv);
   const input = readInput();
-  if (dir && input !== null) await forwardHook(input, dir, env);
+  if (dir && input !== null) await forwardHook(input, dir);
 }
 
 /**
@@ -97,7 +92,7 @@ export function readInput(): string | null {
 
 /**
  * What a hook payload says that Status needs, and nothing else: which Code session, which event,
- * the kind of notification, the reply's first line, and the Code session's title or folder name (not
+ * the kind of notification, the reply's first sentences, 240 characters at most, and the Code session's title or folder name (not
  * its path). Unknown and private fields (the prompt, tool input and output, the transcript path)
  * stay behind.
  */
@@ -111,17 +106,17 @@ export function statusFields(hook: unknown): Record<string, string> | null {
     source: text(hook.source),
     session_title: text(hook.session_title),
     cwd: typeof hook.cwd === 'string' ? folderName(hook.cwd)?.slice(0, FIELD_MAX) : undefined,
-    last_assistant_message: firstLineOf(hook.last_assistant_message),
+    last_assistant_message: previewOf(hook.last_assistant_message),
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Record<string, string>;
 }
 
 /**
  * Sends the Status in hook payload `input` (Claude Code's stdin) to the app whose channel folder is
- * `dir`, with the Remote Control id from `env` (#8). Resolves once it is sent, or as soon as it
- * can't be (no app, a malformed payload, a channel that doesn't answer); never rejects.
+ * `dir`. Resolves once it is sent, or as soon as it can't be (no app, a malformed payload, a channel
+ * that doesn't answer); never rejects.
  */
-export function forwardHook(input: string, dir: string, env: NodeJS.ProcessEnv): Promise<void> {
+export function forwardHook(input: string, dir: string): Promise<void> {
   const key = readKey(dir); // None: the app has never run with this folder.
   if (!key) return Promise.resolve();
   let fields: Record<string, string> | null;
@@ -132,8 +127,6 @@ export function forwardHook(input: string, dir: string, env: NodeJS.ProcessEnv):
   }
   if (!fields) return Promise.resolve();
 
-  const codeSessionPageId = env[BRIDGE_SESSION_ENV];
-  const message: HookMessage = { hook: fields, ...(codeSessionPageId && { codeSessionPageId: codeSessionPageId.slice(0, FIELD_MAX) }) };
   return new Promise((resolve) => {
     const socket = connect(channelEndpoint(dir, key));
     const done = () => {
@@ -149,7 +142,7 @@ export function forwardHook(input: string, dir: string, env: NodeJS.ProcessEnv):
     // of an app that crashed) holds it until the deadline. An error means no app.
     socket.on('connect', () => {
       clearTimeout(connecting);
-      socket.end(seal(key, message), done);
+      socket.end(seal(key, { hook: fields }), done);
     });
     socket.on('close', done);
     socket.on('error', done);

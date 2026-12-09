@@ -9,7 +9,6 @@ import { channelEndpoint, KEY_FILE, readKey, startHookChannel, unseal, type Hook
 import {
   channelFolderOf,
   CONNECT_TIMEOUT_MS,
-  FIELD_MAX,
   FORWARD_DEADLINE_MS,
   forwardHook,
   forwarderCommand,
@@ -91,7 +90,7 @@ const stop = {
   cwd: '/Users/me/code/overlay',
   permission_mode: 'default',
   hook_event_name: 'Stop',
-  last_assistant_message: 'All tests pass.\nThe API key in .env is sk-secret.',
+  last_assistant_message: 'All tests pass.\nOne warning is left.',
 };
 /** A PostToolUse payload: the tool's input and output are the most private part of any hook. */
 const toolUse = {
@@ -108,26 +107,18 @@ describe('forwarding a hook to the app', () => {
   it('turns what Claude Code hands the forwarder into a Status event in the app', async () => {
     await open();
 
-    await forwardHook(JSON.stringify(stop), dir, {});
+    await forwardHook(JSON.stringify(stop), dir);
 
     await expect.poll(() => reported).toEqual([
-      { type: 'status', id: 'abc123', name: 'overlay', status: 'done', firstLine: 'All tests pass.', source: 'hook', page: 'https://claude.ai/code' },
+      { type: 'status', id: 'abc123', name: 'overlay', status: 'done', preview: 'All tests pass. One warning is left.' },
     ]);
-  });
-
-  it('passes the Remote Control id on from the environment, so the Code session opens on its own page (#8)', async () => {
-    await open();
-
-    await forwardHook(JSON.stringify(stop), dir, { CLAUDE_CODE_BRIDGE_SESSION_ID: 'session_01AbCdEf' });
-
-    await expect.poll(() => reported).toMatchObject([{ id: 'abc123', page: 'https://claude.ai/code/session_01AbCdEf' }]);
   });
 
   it('turns an Approval notification into Needs approval, and a tool use into Working', async () => {
     await open();
 
-    await forwardHook(JSON.stringify({ session_id: 's2', hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' }), dir, {});
-    await forwardHook(JSON.stringify(toolUse), dir, {});
+    await forwardHook(JSON.stringify({ session_id: 's2', hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' }), dir);
+    await forwardHook(JSON.stringify(toolUse), dir);
 
     await expect.poll(() => reported).toMatchObject([
       { id: 's2', status: 'needs-approval' },
@@ -138,17 +129,18 @@ describe('forwarding a hook to the app', () => {
   it('sends nothing for a payload that is not a JSON object, and is done at once', async () => {
     await open();
 
-    for (const input of ['', 'not json', '[]', 'null']) await forwardHook(input, dir, {});
-    await forwardHook(JSON.stringify(stop), dir, {});
+    for (const input of ['', 'not json', '[]', 'null']) await forwardHook(input, dir);
+    await forwardHook(JSON.stringify(stop), dir);
 
     await expect.poll(() => reported).toHaveLength(1);
   });
 });
 
 describe('what leaves the forwarder', () => {
-  it('keeps only what Status needs: no prompt, tool input or output, transcript path or full reply', () => {
+  it("keeps only what Status needs: no prompt, tool input or output, transcript path, or anything past the reply's first sentences, 240 characters at most", () => {
     expect(statusFields(toolUse)).toEqual({ session_id: 'abc123', hook_event_name: 'PostToolUse', cwd: 'overlay' });
-    expect(statusFields(stop)).toEqual({ session_id: 'abc123', hook_event_name: 'Stop', cwd: 'overlay', last_assistant_message: 'All tests pass.' });
+    expect(statusFields(stop)).toEqual({ session_id: 'abc123', hook_event_name: 'Stop', cwd: 'overlay', last_assistant_message: 'All tests pass. One warning is left.' });
+    expect(statusFields({ ...stop, last_assistant_message: `${'word '.repeat(100)}SECRET` })!.last_assistant_message).not.toContain('SECRET');
     expect(statusFields({ session_id: 's', hook_event_name: 'Notification', notification_type: 'permission_prompt', session_title: 'Fix CI', message: 'x' })).toEqual({
       session_id: 's',
       hook_event_name: 'Notification',
@@ -178,30 +170,21 @@ describe('what leaves the forwarder', () => {
     const key = await squat((socket) => socket.on('data', (chunk) => received.push(chunk)).on('end', () => socket.end()));
     const payload = { ...stop, session_id: 'session-in-the-clear' };
 
-    await forwardHook(JSON.stringify(payload), dir, { CLAUDE_CODE_BRIDGE_SESSION_ID: 'session_rc' });
+    await forwardHook(JSON.stringify(payload), dir);
 
     await expect.poll(() => received.length).toBeGreaterThan(0);
     const text = Buffer.concat(received).toString('utf8');
-    for (const secret of ['session-in-the-clear', 'All tests pass', 'overlay', 'session_rc', 'Stop']) expect(text).not.toContain(secret);
-    expect(unseal(key, text)).toEqual({ hook: statusFields(payload), codeSessionPageId: 'session_rc' });
+    for (const secret of ['session-in-the-clear', 'All tests pass', 'overlay', 'Stop']) expect(text).not.toContain(secret);
+    expect(unseal(key, text)).toEqual({ hook: statusFields(payload) });
     // The squatter's reply, if any, is never read back into Claude Code: forwardHook prints nothing.
-  });
-
-  it('caps the Remote Control id it passes on', async () => {
-    const received: Buffer[] = [];
-    const key = await squat((socket) => socket.on('data', (chunk) => received.push(chunk)).on('end', () => socket.end()));
-
-    await forwardHook(JSON.stringify(stop), dir, { CLAUDE_CODE_BRIDGE_SESSION_ID: `session_${'x'.repeat(10_000)}` });
-
-    await expect.poll(() => received.length).toBeGreaterThan(0);
-    expect(unseal(key, Buffer.concat(received).toString('utf8'))?.codeSessionPageId).toHaveLength(FIELD_MAX);
   });
 });
 
 describe('what the adapter reads', () => {
   // Every kind of payload the adapter tells apart, with private fields beside: the event from the
   // fields the forwarder keeps must be the event from the whole payload, so a field the adapter
-  // starts to read can't be left behind by the forwarder without this failing.
+  // starts to read can't be left behind by the forwarder without this failing. The reply goes as its
+  // first sentences, 240 characters at most, so a long one is here too.
   const extras = { transcript_path: '/t.jsonl', prompt: 'private', tool_input: { a: 1 }, permission_mode: 'default' };
   const payloads: Record<string, unknown>[] = [
     { hook_event_name: 'UserPromptSubmit', session_title: '  Fix CI  ', cwd: '/Users/me/code/overlay' },
@@ -210,6 +193,7 @@ describe('what the adapter reads', () => {
     { hook_event_name: 'PostToolUse', cwd: '/srv/app', tool_response: { content: 'x' } },
     { hook_event_name: 'Stop', cwd: '/srv/app', last_assistant_message: '\n\n  All tests pass.  \nMore.' },
     { hook_event_name: 'Stop', last_assistant_message: 'y'.repeat(1_000) },
+    { hook_event_name: 'Stop', last_assistant_message: `## Done\n\n${'One sentence of the reply. '.repeat(20)}` },
     { hook_event_name: 'StopFailure', cwd: '/srv/app' },
     { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' },
     { hook_event_name: 'Notification', notification_type: 'idle_prompt' },
@@ -220,7 +204,7 @@ describe('what the adapter reads', () => {
   ].map((payload, n) => ({ session_id: `s${n}-${'i'.repeat(200)}`, ...extras, ...payload }));
 
   it.each(payloads.map((payload) => [payload.hook_event_name, payload]))('%s: the same event from the kept fields as from the whole payload', (_, payload) => {
-    expect(eventFromHook(statusFields(payload), 'session_01AbCdEf')).toEqual(eventFromHook(payload, 'session_01AbCdEf'));
+    expect(eventFromHook(statusFields(payload))).toEqual(eventFromHook(payload));
   });
 });
 
@@ -259,9 +243,9 @@ describe('the whole run', () => {
     vi.mocked(writeSync).mockReturnValue(2);
 
     stdin(JSON.stringify({ ...stop, session_id: 'no-folder' }));
-    await runForwarder(['electron.exe', HOOK_FLAG], {});
+    await runForwarder(['electron.exe', HOOK_FLAG]);
     stdin(JSON.stringify({ ...stop, session_id: 'with-folder' }));
-    await runForwarder(['electron.exe', HOOK_FLAG, dir], {});
+    await runForwarder(['electron.exe', HOOK_FLAG, dir]);
 
     expect(vi.mocked(writeSync).mock.calls).toEqual([
       [1, '{}'],
@@ -297,7 +281,7 @@ describe('the command that runs the forwarder', () => {
 
 describe('when the app is not there', () => {
   it('is done at once when the app has never run (no key)', async () => {
-    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
+    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir))).toBeLessThan(CONNECT_TIMEOUT_MS);
   });
 
   it('is done at once when the app has quit, without connecting: Quit deleted the key', async () => {
@@ -305,7 +289,7 @@ describe('when the app is not there', () => {
     channel!.close();
     channel = undefined;
 
-    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
+    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir))).toBeLessThan(CONNECT_TIMEOUT_MS);
     expect(connect).not.toHaveBeenCalled();
   });
 
@@ -314,7 +298,7 @@ describe('when the app is not there', () => {
     const socket = stuckConnection();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let done = false;
-    const run = forwardHook(JSON.stringify(stop), dir, {}).then(() => (done = true));
+    const run = forwardHook(JSON.stringify(stop), dir).then(() => (done = true));
 
     await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS - 1);
     expect(done).toBe(false);
@@ -330,7 +314,7 @@ describe('when the app is not there', () => {
     const socket = stuckConnection();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let done = false;
-    const run = forwardHook(JSON.stringify(stop), dir, {}).then(() => (done = true));
+    const run = forwardHook(JSON.stringify(stop), dir).then(() => (done = true));
     socket.emit('connect');
 
     await vi.advanceTimersByTimeAsync(FORWARD_DEADLINE_MS - 1);
@@ -345,12 +329,12 @@ describe('when the app is not there', () => {
   it('is done at once when the key is not one the app wrote', async () => {
     writeFileSync(join(dir, KEY_FILE), 'not a key');
 
-    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
+    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir))).toBeLessThan(CONNECT_TIMEOUT_MS);
   });
 
   it('is done at once on a channel that takes the message but never closes (a squatter after a crash)', async () => {
     await squat(() => {}, { allowHalfOpen: true }); // Accepts, then holds the connection open.
 
-    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir, {}))).toBeLessThan(CONNECT_TIMEOUT_MS);
+    expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir))).toBeLessThan(CONNECT_TIMEOUT_MS);
   });
 });

@@ -2,8 +2,9 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { app, globalShortcut, screen, shell } from 'electron';
-import { createOverlay, type OverlayEvent } from '../overlay/overlay';
+import { createOverlay, type OverlayEvent, type TranscriptStatus } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
+import type { SessionSummary } from '../providers/provider';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
 import { openClaudeApp } from './claude-app';
 import { watchDisplays } from './display-events';
@@ -44,7 +45,7 @@ const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json'
 // A Claude Code hook ran this executable as the forwarder (#65, ADR 0003): pass the event on and
 // exit 0, before anything else starts (no lock, no windows, no tray).
 if (process.argv.includes(HOOK_FLAG)) {
-  void runForwarder(process.argv, process.env).finally(() => app.exit(0));
+  void runForwarder(process.argv).finally(() => app.exit(0));
 } else if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
   const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile());
   if (message) console.error(message);
@@ -93,12 +94,14 @@ else app.whenReady().then(() => {
   });
 
   // The Session list (#56): this computer's Code sessions, from Claude Code's transcript files
-  // (read-only), redrawn whenever they change. Only the newest answer is drawn, so a slow read
-  // can't overwrite a newer one.
+  // (read-only), redrawn whenever they change, and the Status their files show for sessions no
+  // hook reports (#60). Only the newest answer is drawn, so a slow read can't overwrite a newer one.
   const claudeCode = createClaudeCodeProvider(claudeConfigDir(process.env, homedir()));
   const stopWatchingSessions = claudeCode.watch(() => {
     void claudeCode.list().then((sessions) => {
-      if (!quitting) peek.showSessions(sessions);
+      if (quitting) return;
+      peek.showSessions(sessions);
+      dispatch({ type: 'transcripts', sessions: sessions.map((session) => transcriptStatus(session, Date.now(), clock.now())) });
     });
   });
   // The thread view (#58), and Open Claude, which only ever opens one fixed link (claude-app.ts).
@@ -265,3 +268,13 @@ else app.whenReady().then(() => {
     events.forEach(dispatch);
   }, POINTER_POLL_MS);
 });
+
+/**
+ * What `session`'s transcript file says for the overlay (#60), its times moved from the wall clock
+ * (`wallNow`) to the overlay's monotonic one (`clockNow`). The Done card names it by its project
+ * (its folder's name), as it names a hook's session that sends no title.
+ */
+function transcriptStatus(session: SessionSummary, wallNow: number, clockNow: number): TranscriptStatus {
+  const { id, project, title, replying, preview, lastActivity } = session;
+  return { id, name: project ?? title, replying, ...(preview !== null && { preview }), lastActivity: clockNow - (wallNow - lastActivity) };
+}

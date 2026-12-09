@@ -934,7 +934,7 @@ const indicator = () => page.locator('#indicator');
 const card = () => page.locator('#card');
 
 describe('Status from Claude Code hooks (#6, #65)', () => {
-  it('shows the Done card beside the Indicator with the Code session name and first line', async () => {
+  it('shows the Done card beside the Indicator with the Code session name and a preview of the reply', async () => {
     // The test before leaves the cursor on the dots, which holds the Indicator up.
     await moveCursorAway();
     await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
@@ -948,7 +948,7 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
     expect(await indicator().getAttribute('data-state')).toBe('visible');
     expect(await indicator().getAttribute('data-status')).toBe('done');
     expect(await card().locator('.card-name').textContent()).toBe('overlay');
-    expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass.');
+    expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass. More.');
     // The card sits beside the dots on the screen's side (right of them on the left edge, left of
     // them on the right edge), inside the click-through window, whichever edge earlier tests left.
     const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
@@ -1273,6 +1273,8 @@ describe('Claude Code hooks consent (#7)', () => {
     const notes = await consent.locator('.notes').textContent();
     expect(notes).toMatch(/your prompt, each tool’s input and output, and the reply/);
     expect(notes).toMatch(/keeps only the Code session’s id/);
+    expect(notes).toMatch(/the reply’s first\s+sentences, 240 characters at most,/);
+    expect(notes).not.toMatch(/Remote Control|first\s+line/);
     expect(notes).toMatch(/sealed with a key kept where only your account can/);
     expect(notes).toMatch(/After a crash, until the app starts again, each hook may wait/);
     expect(notes).toMatch(/stay in your Claude Code settings while Terminal-Sessions isn’t running/);
