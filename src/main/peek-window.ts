@@ -65,7 +65,13 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   function sendSessions() {
     if (sessions !== null && !win.isDestroyed()) win.webContents.send(IPC.sessions, sessions);
   }
-  win.webContents.on('did-finish-load', sendSessions);
+  /** The latest view, sent again on (re)load: the page colours each row by its Status and opens the card's session (#60). */
+  let view: OverlayView | null = null;
+  const sendView = () => view && !win.isDestroyed() && win.webContents.send(IPC.view, view);
+  win.webContents.on('did-finish-load', () => {
+    sendSessions();
+    sendView();
+  });
   function showSessions(next: SessionSummary[]) {
     sessions = next;
     sendSessions();
@@ -115,9 +121,11 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     slideTimer = setInterval(step, FRAME_MS);
   }
 
-  /** Shows, hides and fades the Peek as the view says. Hiding it hands focus back to the app underneath. */
-  function render(view: OverlayView) {
+  /** Shows, hides and fades the Peek as the view says, and sends it to the page. Hiding it hands focus back to the app underneath. */
+  function render(next: OverlayView) {
     if (win.isDestroyed()) return; // While the app quits, the pointer poll may still render.
+    view = next;
+    sendView();
     // Reduce transparency (Windows and macOS accessibility setting) keeps it fully opaque.
     opacity = nativeTheme.prefersReducedTransparency ? OPACITY.active : OPACITY[view.peekOpacity];
     const open = view.peek !== 'closed';

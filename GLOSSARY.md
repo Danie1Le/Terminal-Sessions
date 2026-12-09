@@ -27,7 +27,7 @@ The AI on the other end of a Chat or Code session, such as Claude (later Codex o
 _Avoid_: bot, model, LLM
 
 **Status**:
-Where a Chat or Code session stands right now: _Working_ (the Agent is replying), _Done_ (the Agent finished and the reply is unread), _Needs approval_ (the Agent is paused on an Approval), or _Idle_ (nothing new).
+Where a Chat or Code session stands right now: _Working_ (the Agent is replying), _Done_ (the Agent finished and the reply is unread until the user opens the Code session in the Peek), _Needs approval_ (the Agent is paused on an Approval), or _Idle_ (nothing new). Comes from Claude Code hooks, or from the session's transcript file for a Code session no hook reports.
 _Avoid_: state, mode
 
 **Approval**:

@@ -104,6 +104,8 @@ else app.whenReady().then(() => {
       dispatch({ type: 'transcripts', sessions: sessions.map((session) => transcriptStatus(session, Date.now(), clock.now())) });
     });
   });
+  // Opening a session in the Peek reads its Done (#60).
+  handleFrom(IPC.read, peek.isPage, isSessionId, (id) => dispatch({ type: 'sessionRead', id }));
   // The thread view (#58), and Open Claude, which only ever opens one fixed link (claude-app.ts).
   handleFrom(IPC.thread, peek.isPage, isSessionId, (id) => claudeCode.thread(id));
   handleFrom(IPC.openClaude, peek.isPage, isUndefined, () => openClaudeApp((url) => shell.openExternal(url)));

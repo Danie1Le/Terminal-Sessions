@@ -932,6 +932,8 @@ function runHook(payload: object, channelData = userData, extraEnv: Record<strin
 }
 const indicator = () => page.locator('#indicator');
 const card = () => page.locator('#card');
+/** How the Indicator's first dot is drawn: a Done is a hollow ring, scaled up; every other Status a small filled dot. */
+const dotLook = () => page.$eval('#indicator .dot', (dot) => ({ hollow: getComputedStyle(dot).backgroundColor === 'rgba(0, 0, 0, 0)', scaled: getComputedStyle(dot).transform !== 'none' }));
 
 describe('Status from Claude Code hooks (#6, #65)', () => {
   it('shows the Done card beside the Indicator with the Code session name and a preview of the reply', async () => {
@@ -939,6 +941,7 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
     await moveCursorAway();
     await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
+    expect(await dotLook()).toEqual({ hollow: false, scaled: false }); // Idle: a small filled dot.
     const run = await runHook({ session_id: 's1', hook_event_name: 'Stop', last_assistant_message: 'All 42 tests pass.\nMore.' });
 
     // Exit 0 and an empty JSON object: no decision and no context for Claude Code.
@@ -947,6 +950,8 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
     expect(await indicator().getAttribute('data-status')).toBe('done');
+    // A lasting Done is told from Idle by shape and fill, not alpha alone: a larger hollow ring.
+    expect(await dotLook()).toEqual({ hollow: true, scaled: true });
     expect(await card().locator('.card-name').textContent()).toBe('overlay');
     expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass. More.');
     // The card sits beside the dots on the screen's side (right of them on the left edge, left of
@@ -984,6 +989,242 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
     } finally {
       rmSync(never, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Status on the Peek (#60)', () => {
+  const projects = join(claudeDir, 'projects');
+  const statusFolder = join(projects, 'C--work-status-app');
+  const SPIKE = { id: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22', title: 'Review the spike #2 write-up' };
+  const PORTFOLIO = { id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', title: 'Move the contact form to its own route' };
+  const DOTFILES = { id: '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33', title: 'Sync the PowerShell profile across machines' };
+  /** A session no hook reports: its Status comes from its file alone. */
+  const FILE_ONLY = { id: '5e2b7c43-1f6c-4d8e-a091-2c3d4e5f6a55', title: 'Wire the status app' };
+  const fileOnly = join(statusFolder, `${FILE_ONLY.id}.jsonl`);
+  const fileLine = (entry: object) => transcriptLine(FILE_ONLY.id, 'C:\\work\\status-app', entry);
+  const REPLY =
+    'The contact form now lives at /contact with its own validation. All 38 tests pass; one warning is left about the unused mailer import. ' +
+    'I also moved the success message into the form component so the page stays small, and checked the route in both themes.';
+
+  /** Each row's title with the Status it shows (dot colour and words) and its Done preview. */
+  const rowStatuses = () =>
+    peekPage().$$eval('#sessions > li', (items) =>
+      Object.fromEntries(
+        items.map((li) => {
+          const status = li.querySelector<HTMLElement>('.status')!;
+          const preview = li.querySelector<HTMLElement>('.preview')!;
+          return [
+            li.querySelector('.title')!.textContent,
+            {
+              status: li.dataset.status,
+              label: status.hidden ? null : status.textContent,
+              dot: status.hidden ? null : getComputedStyle(status.querySelector('.dot')!).backgroundColor,
+              preview: preview.hidden ? null : preview.textContent,
+            },
+          ];
+        }),
+      ),
+    );
+  const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
+  beforeAll(() => mkdirSync(statusFolder, { recursive: true }));
+  afterAll(() => rmSync(statusFolder, { recursive: true, force: true }));
+
+  it('colours each row by its Status, in words beside the dot: Working from its file, Needs approval and Done from hooks', async () => {
+    await moveCursorAway();
+    await runHook({ session_id: SPIKE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\terminal-sessions', last_assistant_message: `## Result\n\n${REPLY}` });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+    writeFileSync(fileOnly, fileLine({ type: 'user', message: { role: 'user', content: FILE_ONLY.title } }));
+    await runHook({ session_id: PORTFOLIO.id, hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: 'C:\\work\\portfolio-site' });
+
+    await hoverIndicatorUntilPeekOpens('left'); // The card has gone: the Peek opens on the list.
+    expect(await showing()).toEqual({ list: true, thread: false });
+
+    await expect.poll(rowStatuses, { timeout: 5_000 }).toMatchObject({
+      [FILE_ONLY.title]: { status: 'working', label: 'Working', dot: 'rgb(255, 159, 10)', preview: null },
+      [PORTFOLIO.title]: { status: 'needs-approval', label: 'Needs approval', dot: 'rgb(10, 132, 255)', preview: null },
+      // A Done row previews the newest reply in the session's file.
+      [SPIKE.title]: { status: 'done', label: 'Done', dot: 'rgb(245, 245, 247)', preview: 'Checked 14 claims against the two logs. Two needed a fix.' },
+      [DOTFILES.title]: { status: 'idle', label: null, preview: null },
+    });
+    // The dots show the most important: an Approval waits.
+    expect(await indicator().getAttribute('data-status')).toBe('needs-approval');
+  });
+
+  it('reads a Done when its session is opened: back on the list, its row no longer says Done', async () => {
+    await peekPage().locator('#sessions .row', { hasText: SPIKE.title }).click();
+    await expect.poll(showing).toEqual({ list: false, thread: true });
+
+    await peekPage().locator('#back').click();
+
+    await expect.poll(async () => (await rowStatuses())[SPIKE.title], { timeout: 3_000 }).toEqual({ status: 'idle', label: null, dot: null, preview: null });
+    expect((await rowStatuses())[PORTFOLIO.title].status).toBe('needs-approval'); // Only the opened one.
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it('reads a reply that finishes while its thread is on screen, and not one that finishes while the Peek is closed', async () => {
+    const spike = async () => (await rowStatuses())[SPIKE.title].status;
+    const stop = (text: string) => runHook({ session_id: SPIKE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\terminal-sessions', last_assistant_message: text });
+    await hoverIndicatorUntilPeekOpens('left');
+    await peekPage().locator('#sessions .row', { hasText: SPIKE.title }).click();
+    await expect.poll(showing).toEqual({ list: false, thread: true });
+
+    await stop('Read while open.');
+    await peekPage().waitForTimeout(1_000); // The view with it Done reaches the page, which reads it.
+    expect(await spike()).toBe('idle');
+
+    await moveCursorAway();
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+
+    await stop('Finished while closed.');
+    await expect.poll(spike, { timeout: 3_000 }).toBe('done');
+    await peekPage().waitForTimeout(1_000);
+    expect(await spike()).toBe('done'); // Still: the thread behind the closed Peek wasn't read.
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 6_000 }).toBe('hidden');
+    await hoverIndicatorUntilPeekOpens('left');
+
+    await expect.poll(spike, { timeout: 3_000 }).toBe('idle');
+    await peekPage().locator('#back').click();
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it.each([['the line is listed first', true], ['the hook arrives first', false]])('keeps a Done unread while its reply is held back behind "New steps" (%s), and reads it once the reply is shown', async (_order, lineFirst) => {
+    const HELD = { id: `held-reply-${lineFirst ? 'line' : 'hook'}`, title: `Held reply ${lineFirst ? 'line' : 'hook'} first` };
+    const heldFile = join(statusFolder, `${HELD.id}.jsonl`);
+    const heldLine = (entry: object) => transcriptLine(HELD.id, 'C:\\work\\status-app', entry);
+    const replyLine = (text: string) => heldLine({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } });
+    writeFileSync(heldFile, heldLine({ type: 'custom-title', customTitle: HELD.title }) + Array.from({ length: 60 }, (_, i) => replyLine(`Reply ${i}: ${'a fairly long sentence '.repeat(6)}`)).join(''));
+    const heldStatus = async () => (await rowStatuses())[HELD.title]?.status;
+    const newSteps = peekPage().locator('#new-steps-slot button');
+    try {
+      await moveCursorAway();
+      await hoverIndicatorUntilPeekOpens('left');
+      await expect.poll(heldStatus, { timeout: 5_000 }).toBe('idle');
+      await peekPage().locator('#sessions .row', { hasText: HELD.title }).click();
+      await expect.poll(showing).toEqual({ list: false, thread: true });
+      await expect.poll(() => peekPage().locator('#items > li').count(), { timeout: 5_000 }).toBe(60);
+      await peekPage().evaluate(() => (document.getElementById('steps')!.scrollTop = 0)); // Scrolled up: the newest step is held back.
+
+      const line = async () => {
+        appendFileSync(heldFile, replyLine('Held reply.'));
+        await expect.poll(() => newSteps.count(), { timeout: 5_000 }).toBe(1);
+      };
+      const hook = () => runHook({ session_id: HELD.id, hook_event_name: 'Stop', cwd: 'C:\\work\\status-app', last_assistant_message: 'Held reply.' });
+      for (const step of lineFirst ? [line, hook] : [hook, line]) {
+        await step();
+        await peekPage().waitForTimeout(1_500); // Time enough for a wrong read to arrive.
+      }
+
+      await expect.poll(heldStatus, { timeout: 3_000 }).toBe('done');
+      expect(await heldStatus()).toBe('done'); // The reply isn't on screen: not read, in either order.
+
+      await newSteps.click();
+
+      await expect.poll(heldStatus, { timeout: 3_000 }).toBe('idle'); // Shown now: read.
+    } finally {
+      await peekPage().locator('#back').click();
+      await pressInPeek('Escape');
+      await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+      rmSync(heldFile, { force: true });
+    }
+  });
+
+  it("reads the session the thread shows, never the list's first row: the shown row vanishing leaves another unopened Done unread", async () => {
+    const SHOWN = { id: 'shown-then-gone-session', title: 'Shown then gone' };
+    const UNOPENED = { id: 'unopened-done-session', title: 'Unopened Done session' };
+    const file = (id: string) => join(statusFolder, `${id}.jsonl`);
+    const title = (id: string, name: string, minutesAgo: number) =>
+      transcriptLine(id, 'C:\\work\\status-app', { type: 'custom-title', customTitle: name }, new Date(Date.now() - minutesAgo * 60_000).toISOString());
+    writeFileSync(file(SHOWN.id), title(SHOWN.id, SHOWN.title, 10));
+    writeFileSync(file(UNOPENED.id), title(UNOPENED.id, UNOPENED.title, 0)); // The newest: the list's first row.
+    const titles = () => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
+    try {
+      await moveCursorAway();
+      await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
+      await runHook({ session_id: UNOPENED.id, hook_event_name: 'Stop', cwd: 'C:\\work\\status-app', last_assistant_message: 'Finished while you were away.' });
+      await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+      await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+      await hoverIndicatorUntilPeekOpens('left');
+      await expect.poll(async () => (await titles())[0], { timeout: 5_000 }).toBe(UNOPENED.title);
+      await peekPage().locator('#sessions .row', { hasText: SHOWN.title }).click();
+      await expect.poll(showing).toEqual({ list: false, thread: true });
+
+      rmSync(file(SHOWN.id)); // Its row goes while its thread is still on screen.
+      await expect.poll(async () => (await titles()).includes(SHOWN.title), { timeout: 5_000 }).toBe(false);
+      // Any new view reaches the page, which would read the selected row if it read by selection.
+      await runHook({ session_id: 'vanish-ghost', hook_event_name: 'UserPromptSubmit' });
+      await peekPage().waitForTimeout(1_500);
+
+      expect((await rowStatuses())[UNOPENED.title].status).toBe('done');
+      await peekPage().locator('#back').click();
+      expect((await rowStatuses())[UNOPENED.title].status).toBe('done');
+      // Opening it is what reads it.
+      await peekPage().locator('#sessions .row', { hasText: UNOPENED.title }).click();
+      await expect.poll(async () => (await rowStatuses())[UNOPENED.title].status, { timeout: 3_000 }).toBe('idle');
+      await peekPage().locator('#back').click();
+    } finally {
+      await runHook({ session_id: 'vanish-ghost', hook_event_name: 'SessionEnd' });
+      await pressInPeek('Escape');
+      await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+      rmSync(file(SHOWN.id), { force: true });
+      rmSync(file(UNOPENED.id), { force: true });
+    }
+  });
+
+  it('turns a session no hook reports from Working to Done, with a card, once its file shows the turn ended', async () => {
+    appendFileSync(fileOnly, fileLine({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Wired it up.\nThe status app builds.' }], stop_reason: 'end_turn' } }));
+
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 5_000 }).toBe('visible');
+    expect(await card().locator('.card-name').textContent()).toBe('status-app');
+    expect(await card().locator('.card-line').textContent()).toBe('Wired it up. The status app builds.');
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+
+    await hoverIndicatorUntilPeekOpens('left');
+    await expect.poll(async () => (await rowStatuses())[FILE_ONLY.title]).toMatchObject({ status: 'done', label: 'Done', preview: 'Wired it up. The status app builds.' });
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it('takes a read only from the Peek page, and only with a session id', async () => {
+    expect(await invokeAs(app, 'indicator.html', 'peek:read', FILE_ONLY.id)).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:read', { id: FILE_ONLY.id })).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:read', '../x')).toBe('refused');
+    expect((await rowStatuses())[FILE_ONLY.title].status).toBe('done');
+
+    expect(await invokeAs(app, 'peek.html', 'peek:read', FILE_ONLY.id)).toBeUndefined();
+    await expect.poll(async () => (await rowStatuses())[FILE_ONLY.title].status).toBe('idle');
+  });
+
+  it('shows Working as a still orange mark under reduced motion: no pulse, the dots told apart by more than colour', async () => {
+    // Only Working left: the Approval was allowed and a tool ran; the sessions earlier tests left Done or waiting ended.
+    await runHook({ session_id: PORTFOLIO.id, hook_event_name: 'PostToolUse', cwd: 'C:\\work\\portfolio-site' });
+    // An unread Done survives its session ending, so the ones left unread are read first (the Peek page's own read), then all end.
+    for (const id of ['not-listed', 's1', 's2']) await invokeAs(app, 'peek.html', 'peek:read', id);
+    for (const id of ['not-listed', 's1', 's2']) await runHook({ session_id: id, hook_event_name: 'SessionEnd' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    try {
+      await moveCursorAway();
+      await touchEdge('left');
+      await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+      expect(await indicator().getAttribute('data-status')).toBe('working');
+
+      const dots = await page.$$eval('#indicator .dot', (dots) =>
+        dots.map((dot) => ({ animations: dot.getAnimations().length, color: getComputedStyle(dot).color, opacity: getComputedStyle(dot).opacity })),
+      );
+      expect(dots.map(({ animations }) => animations)).toEqual([0, 0, 0, 0, 0]);
+      expect(new Set(dots.map(({ color }) => color))).toEqual(new Set(['rgb(255, 159, 10)']));
+      // Still, and still not colour alone: every other dot is dimmed, which no other Status does.
+      expect(dots.map(({ opacity }) => Number(opacity) < 1)).toEqual([false, true, false, true, false]);
+    } finally {
+      await page.emulateMedia({ reducedMotion: null });
+      await moveCursorAway();
+    }
+  });
+
+  it('never ran the `claude` program', () => {
+    expect(existsSync(fakeClaudeLog)).toBe(false);
   });
 });
 

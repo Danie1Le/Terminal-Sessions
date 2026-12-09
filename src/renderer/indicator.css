@@ -93,8 +93,27 @@ body {
   animation-delay: calc(4 * var(--ts-duration-fast));
 }
 
+/* Under reduced motion nothing loops: Working is a still mark, every other dot dimmed, which no
+   other Status shows, so orange is still not told from blue by colour alone. */
+@media (prefers-reduced-motion: reduce) {
+  #indicator[data-state='visible'][data-status='working'] .dot {
+    animation: none;
+  }
+
+  [data-status='working'] .dot:nth-child(even) {
+    opacity: 0.45;
+  }
+}
+
+/* A Done lasts until it is read, long after its card: it is a hollow ring, a larger one, where Idle is a
+   small filled dot, so the two differ in shape and fill and not only in alpha (the rows' Done says it in words). */
 [data-status='done'] .dot {
   color: var(--ts-status-done);
+  background: transparent;
+  box-shadow:
+    inset 0 0 0 1px currentColor,
+    var(--ts-dot-glow) color-mix(in srgb, currentColor 40%, transparent);
+  transform: scale(1.5);
 }
 
 [data-status='needs-approval'] .dot {

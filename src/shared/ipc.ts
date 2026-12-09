@@ -12,7 +12,7 @@ export interface PageRect {
 
 /** IPC channels between the main process and the overlay's pages. */
 export const IPC = {
-  /** main -> Indicator page: the latest OverlayView to draw. */
+  /** main -> Indicator and Peek pages: the latest OverlayView to draw. */
   view: 'overlay:view',
   /** main -> Indicator page: which screen edge ('left' | 'right') to draw the Indicator against (#18). */
   edge: 'overlay:edge',
@@ -25,6 +25,8 @@ export const IPC = {
   sessions: 'peek:sessions',
   /** Peek page -> main (invoke): a session id from the list; answers that session's Thread (#58). */
   thread: 'peek:thread',
+  /** Peek page -> main (invoke): a session id the Peek just opened, which reads its Done (#60). */
+  read: 'peek:read',
   /** Peek page -> main: Esc on the Session list, which closes the Peek. In a thread the page takes Esc as Back (#58). */
   escape: 'peek:escape',
   /** Peek page -> main (invoke): opens the Claude desktop app (main/claude-app.ts); answers whether it could (#58). */
@@ -111,6 +113,10 @@ export interface IndicatorApi {
 /** What the Peek window's preload exposes to its page as `window.peek`. */
 export interface PeekApi {
   onSessions(listener: (sessions: SessionSummary[]) => void): void;
+  /** Each OverlayView: every session's Status, and whether the Peek is open (#60). */
+  onView(listener: (view: OverlayView) => void): void;
+  /** The Peek shows session `id`'s thread: its Done counts as read (#60). */
+  read(id: string): Promise<void>;
   /** The newest part of session `id`'s thread; never rejects for a session that is gone (Thread.problem). */
   thread(id: string): Promise<Thread>;
   /** Esc on the Session list: closes the Peek. */

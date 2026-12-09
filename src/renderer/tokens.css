@@ -20,8 +20,8 @@
   --ts-font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
   /* Status colors (GLOSSARY: Status). Orange and blue are hard to tell apart for some people,
-     so Working also pulses its opacity (never travel or scale, so it stays on under reduced
-     motion): color is never the only cue (HIG accessibility). */
+     so Working also pulses its opacity, or under reduced motion dims every other dot, still
+     (indicator.css): color is never the only cue (HIG accessibility). */
   --ts-status-idle: rgb(245 245 247 / 0.7);
   --ts-status-done: #f5f5f7;
   --ts-status-working: #ff9f0a;
@@ -74,7 +74,7 @@
   }
 }
 
-/* Keep fades and the opacity pulse (they carry state), drop travel. */
+/* Keep fades (they carry state), drop travel; the Working pulse stops too (indicator.css). */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --ts-slide: 0px;

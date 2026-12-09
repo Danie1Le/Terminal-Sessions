@@ -20,7 +20,7 @@
   --ts-theme-text: #0a0a0a;
   /* Secondary text: 6.4:1 on the sheet, 5.6:1 on the ground. */
   --ts-theme-muted: #5c5f63;
-  /* The one hue: the brand mark and the keyboard focus ring. */
+  /* The one hue: the brand mark, the keyboard focus ring and a session that Needs approval (6.1:1 on the sheet). */
   --ts-theme-accent: #1d5fbf;
   /* The one filled button on a sheet (Open Claude, later Send): ink on paper. */
   --ts-theme-primary: #0a0a0a;

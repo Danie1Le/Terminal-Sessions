@@ -170,6 +170,70 @@ body {
   text-overflow: ellipsis;
 }
 
+/* A Done reply's first lines (#60, mockup A): it reads from the list. */
+.body > .preview {
+  margin-top: 2px;
+  font-size: 13px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.body > .meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* A row with a Status gets a third line, like the mockup's: a little apart from what it describes. */
+.body > .meta:has(.status:not([hidden])) {
+  margin-top: 4px;
+}
+
+/* A row's Status (#60): a fixed Status colour on the dot, and the Status in words, never colour alone. */
+.status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  /* A hairline edge keeps the white Done dot visible on a light sheet. */
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.28);
+}
+
+[data-status='working'] .dot {
+  background: var(--ts-status-working);
+}
+
+[data-status='needs-approval'] .dot {
+  background: var(--ts-status-needs-approval);
+}
+
+[data-status='done'] .dot {
+  background: var(--ts-status-done);
+}
+
+/* The one session waiting on the user takes the Theme's one hue (mockup C). */
+[data-status='needs-approval'] .status {
+  color: var(--ts-theme-accent);
+}
+
+[data-status='needs-approval'] .mark {
+  background: var(--ts-theme-accent);
+  color: var(--ts-theme-on-primary);
+}
+
 .empty {
   padding: 24px 16px;
   max-width: 44ch;
