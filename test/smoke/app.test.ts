@@ -2188,6 +2188,263 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
   });
 });
 
+// Sequential: the folder picked in one test is the one the next starts in, as the app remembers it.
+describe('New session from the Peek (#64)', SEQUENTIAL, () => {
+  const projects = join(claudeDir, 'projects');
+  /** Real folders to start in, with the names a user's folders can have. */
+  const spaced = join(home, 'new project');
+  const unicode = join(home, 'Проект 世界 café');
+  const dashed = join(home, '-p --resume');
+  const view = () => peekPage().locator('#new');
+  const note = () => peekPage().locator('#new-note-text').textContent();
+  const folderShown = () => peekPage().locator('#folder-path').textContent();
+  const box = () => peekPage().locator('#first-message');
+  const startButton = () => peekPage().locator('#start');
+  const row = (title: string) => peekPage().locator('#sessions > li', { hasText: title });
+  const replyNote = () => peekPage().locator('#reply-text').textContent();
+  /** The thread's steps as drawn: those read from the file, then those streamed that the file has yet to show. */
+  const threadSteps = () => peekPage().$$eval('#items > li .text, #pending > li .text', (texts) => texts.map((text) => text.textContent));
+  const calls = (): { args: string[]; cwd: string; stdin: string; replyMarker: string | null }[] =>
+    existsSync(fakeClaudeLog) ? readFileSync(fakeClaudeLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  const setMode = (mode: object) => writeFileSync(fakeClaudeMode, JSON.stringify(mode));
+  /** Every session id started this run, for afterAll. */
+  const startedIds = () => calls().flatMap(({ args }) => (args[1] === '--session-id' ? [args[2]] : []));
+  /** Our SessionStart hook in the Claude Code settings: without it nothing counts as released (#62). */
+  const startHook = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: electronBinary, args: ['--terminal-sessions-hook', join(userData, 'hook-channel')], timeout: 5 }] }] } };
+  let settingsBefore: string | null;
+  let projectsBefore: string[];
+
+  /** Makes the folder dialog, run in the main process, answer `path` (null: cancelled) without showing. */
+  const dialogAnswers = (path: string | null) =>
+    app.evaluate(({ dialog }, path) => {
+      (dialog as unknown as { showOpenDialog: () => Promise<Electron.OpenDialogReturnValue> }).showOpenDialog = async () => (path === null ? { canceled: true, filePaths: [] } : { canceled: false, filePaths: [path] });
+    }, path);
+
+  /** Opens the New session form from the list's footer, in a Peek opened by hover. */
+  async function openForm() {
+    if (!(await peekVisible())) await hoverIndicatorUntilPeekOpens();
+    if (await peekPage().locator('#thread').isVisible()) await peekPage().locator('#back').click();
+    if (!(await view().isVisible())) await peekPage().locator('#new-session').click();
+    await expect.poll(() => view().isVisible()).toBe(true);
+  }
+
+  /** Picks `folder` in the (stubbed) folder dialog. */
+  async function pick(folder: string | null) {
+    await dialogAnswers(folder);
+    await peekPage().locator('#choose-folder').click();
+  }
+
+  beforeAll(() => {
+    settingsBefore = existsSync(claudeFile) ? readFileSync(claudeFile, 'utf8') : null;
+    writeFileSync(claudeFile, JSON.stringify(startHook));
+    for (const folder of [spaced, unicode, dashed]) mkdirSync(folder, { recursive: true });
+    projectsBefore = readdirSync(projects);
+    rmSync(fakeClaudeLog, { force: true });
+  });
+  afterAll(async () => {
+    const ids = startedIds();
+    await pressInPeek('Escape');
+    await pressInPeek('Escape');
+    await moveCursorAway();
+    for (const name of readdirSync(projects)) if (!projectsBefore.includes(name)) rmSync(join(projects, name), { recursive: true, force: true });
+    for (const folder of [spaced, unicode, dashed]) rmSync(folder, { recursive: true, force: true });
+    rmSync(fakeClaudeMode, { force: true });
+    rmSync(fakeClaudeLog, { force: true }); // Later describes check that nothing else ran it.
+    if (settingsBefore === null) rmSync(claudeFile, { force: true });
+    else writeFileSync(claudeFile, settingsBefore);
+    await forgetStatuses(...ids);
+  }, 30_000);
+
+  it('opens from New session in the footer: Start waits for a folder and a first message, and Esc goes back to the list', async () => {
+    await openForm();
+
+    expect(await folderShown()).toBe('No folder chosen');
+    expect(await startButton().isDisabled()).toBe(true);
+    await box().fill('Set up the project');
+    expect(await startButton().isDisabled()).toBe(true); // Still no folder.
+
+    await pressInPeek('Escape');
+    await expect.poll(() => view().isVisible()).toBe(false);
+    expect(await peekPage().locator('#list').isVisible()).toBe(true);
+    expect(await peekVisible()).toBe(true);
+  });
+
+  it('takes a folder from the dialog only if it is a plain local one, keeping the one before; a cancel keeps it too', async () => {
+    await openForm();
+    expect(await box().inputValue()).toBe('Set up the project'); // Kept across Back.
+
+    await pick(spaced);
+    await expect.poll(folderShown).toBe(spaced);
+    await pick('\\\\server\\share\\project');
+    await expect.poll(note).toBe('Choose a folder on this computer, not a network or device path');
+    expect(await folderShown()).toBe(spaced);
+    await pick(join(home, 'no-such-folder'));
+    await expect.poll(note).toBe('This folder isn’t there any more');
+    await pick(null);
+    expect(await folderShown()).toBe(spaced);
+    expect(await startButton().isDisabled()).toBe(false);
+    // The first message is required, with a folder too: blank or only spaces keeps Start disabled.
+    await box().fill('  \n ');
+    expect(await startButton().isDisabled()).toBe(true);
+    await box().fill('Set up the project');
+    expect(await startButton().isDisabled()).toBe(false);
+    expect(readSettings().lastFolder).toBe(spaced); // Remembered for next time.
+  });
+
+  it('starts it: our id, the message on stdin, in that folder; listed as Working at once, its thread streams, then Done and the composer', async () => {
+    setMode({ reply: 'The project is set up.', delayMs: 1_500 });
+    await openForm();
+    await box().fill('Set up the project');
+
+    await box().press('Enter');
+
+    // Its thread, with the first message and the answer streaming under it.
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe('Set up the project');
+    expect(await peekPage().locator('#thread-where').textContent()).toContain('new project');
+    await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
+    await expect.poll(threadSteps, { timeout: 5_000 }).toEqual(['Set up the project', 'The project']);
+    const [call] = calls();
+    expect(call.args).toEqual(['-p', '--session-id', expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/), '--output-format', 'stream-json', '--verbose']);
+    expect(call.cwd.toLowerCase()).toBe(spaced.toLowerCase());
+    expect(call.stdin).toBe('Set up the project');
+    expect(call.replyMarker).toMatch(/^[0-9a-f]{16}$/);
+    const spawns = await app.evaluate(() => (globalThis as unknown as { claudeSpawns: { shell: unknown }[] }).claudeSpawns);
+    expect(spawns.at(-1)!.shell).toBe(false);
+    await peekPage().locator('#back').click();
+    expect(await row('Set up the project').getAttribute('data-status')).toBe('working');
+    await row('Set up the project').locator('.row').click();
+
+    await expect.poll(replyNote, { timeout: 8_000 }).toBe('Done');
+    // Its claude has exited, so no process holds it: the composer continues it (#62).
+    await expect.poll(() => peekPage().locator('#reply').isVisible(), { timeout: 3_000 }).toBe(true);
+    expect(await peekPage().locator('#reply').getAttribute('placeholder')).toBe('Reply to Claude Code…');
+    await expect.poll(threadSteps, { timeout: 5_000 }).toEqual(['Set up the project', 'The project', ' is set up.']);
+  });
+
+  it.each([
+    ['unicode', unicode],
+    ['a leading dash', dashed],
+  ])('starts in a folder whose name has %s, never as an argument', async (_case, folder) => {
+    setMode({ reply: 'Ok.' });
+    rmSync(fakeClaudeLog, { force: true });
+    await openForm();
+    await pick(folder);
+    await expect.poll(folderShown).toBe(folder);
+    await box().fill(`Hello from ${_case}`);
+
+    await startButton().click();
+
+    await expect.poll(() => calls().length, { timeout: 5_000 }).toBe(1);
+    expect(calls()[0].cwd.toLowerCase()).toBe(folder.toLowerCase());
+    expect(calls()[0].args.slice(0, 2)).toEqual(['-p', '--session-id']);
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe(`Hello from ${_case}`);
+  });
+
+  it('passes a first message with quotes, new lines and a leading dash, 10k characters long, on unchanged', async () => {
+    setMode({ reply: 'Read it.' });
+    rmSync(fakeClaudeLog, { force: true });
+    await openForm();
+    const text = `--resume x\n"quoted" and 'single' \`ticks\` $HOME %PATH%\n`.padEnd(10_000, 'abcdefghij');
+    await box().fill(text);
+
+    await startButton().click();
+
+    await expect.poll(() => calls().length, { timeout: 5_000 }).toBe(1);
+    expect(calls()[0].stdin).toBe(text);
+    expect(calls()[0].args).toHaveLength(6);
+  });
+
+  it('says why when claude is not signed in, keeps the message, and deletes the prompt-only transcript it wrote: no row', async () => {
+    setMode({ mode: 'signed-out' }); // Writes the prompt, as the real claude does, then fails.
+    rmSync(fakeClaudeLog, { force: true });
+    await openForm();
+    await pick(spaced);
+    await box().fill('Never listed');
+
+    await startButton().click();
+
+    await expect.poll(note, { timeout: 5_000 }).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(await view().isVisible()).toBe(true);
+    expect(await box().inputValue()).toBe('Never listed');
+    expect(calls()).toHaveLength(1);
+    const projectDir = join(projects, spaced.replace(/[^a-zA-Z0-9]/g, '-'));
+    expect(existsSync(projectDir)).toBe(true); // The fake wrote there...
+    expect(existsSync(join(projectDir, `${calls()[0].args[2]}.jsonl`))).toBe(false); // ...and the app deleted it.
+    await pressInPeek('Escape');
+    expect(await row('Never listed').count()).toBe(0);
+  });
+
+  it('keeps the first of two starts: when it fails after the second began, the form brings back its reason and message', async () => {
+    setMode({ mode: 'signed-out', delayMs: 4_000 });
+    await openForm();
+    await box().fill('First, fails later');
+    const before = calls().length;
+    await startButton().click();
+    await expect.poll(() => calls().length, { timeout: 5_000 }).toBe(before + 1); // It has read its mode.
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe('First, fails later');
+
+    setMode({ reply: 'Second is done.' });
+    await openForm();
+    await box().fill('Second, goes through');
+    await startButton().click();
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe('Second, goes through');
+
+    // The first fails meanwhile and leaves nothing: its row goes, and the next New session says why.
+    await expect.poll(() => row('First, fails later').count(), { timeout: 10_000 }).toBe(0);
+    await openForm();
+    await expect.poll(note).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(await box().inputValue()).toBe('First, fails later');
+    await box().fill('');
+    await pressInPeek('Escape');
+  });
+
+  it('says why when claude crashes before writing anything, back on the form, and leaves no row', async () => {
+    setMode({ mode: 'exit', stderr: 'Error: boom\n' });
+    await openForm();
+    await box().fill('Crashes at once');
+
+    await startButton().click();
+
+    await expect.poll(note, { timeout: 5_000 }).toBe('Error: boom');
+    expect(await box().inputValue()).toBe('Crashes at once');
+    await pressInPeek('Escape');
+    expect(await row('Crashes at once').count()).toBe(0);
+  });
+
+  it('says why when claude is missing, or the folder has gone, without running anything', async () => {
+    rmSync(fakeClaudeLog, { force: true });
+    await openForm();
+    await box().fill('Nothing runs');
+    const path = await app.evaluate(() => process.env.PATH);
+    await app.evaluate(({}, empty) => void (process.env.PATH = empty), join(home, 'empty-bin'));
+    try {
+      await startButton().click();
+      await expect.poll(note, { timeout: 5_000 }).toBe('Claude Code isn’t installed here: no claude program found');
+    } finally {
+      await app.evaluate(({}, path) => void (process.env.PATH = path), path);
+    }
+
+    const gone = join(home, 'going');
+    mkdirSync(gone);
+    await pick(gone);
+    await expect.poll(folderShown).toBe(gone);
+    rmSync(gone, { recursive: true });
+    await startButton().click();
+    await expect.poll(note, { timeout: 5_000 }).toBe('This folder isn’t there any more');
+    expect(calls()).toEqual([]);
+  });
+
+  it('starts only from the Peek page, only a first message: never a folder the page names', async () => {
+    rmSync(fakeClaudeLog, { force: true });
+    expect(await invokeAs(app, 'indicator.html', 'peek:start', { text: 'hi' })).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:start', { text: 'hi', folder: home })).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:start', { text: '  ' })).toBe('refused');
+    expect(await invokeAs(app, 'indicator.html', 'peek:choose-folder', undefined)).toBe('refused');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(calls()).toEqual([]);
+  });
+});
+
 describe('Background behaviour (#10)', () => {
   let found: Edge;
   beforeAll(() => (found = currentEdge()));
