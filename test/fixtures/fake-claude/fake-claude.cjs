@@ -14,7 +14,7 @@
 //   { "mode": "reply", "reply": "text", "delayMs": 300 }  streams the reply in two parts, `delayMs`
 //       apart, and appends the prompt and the reply to the session's transcript, but only under
 //       CLAUDE_CONFIG_DIR: never a real ~/.claude
-//   { "mode": "signed-out" }  ends with an error result asking to log in, exit code 1
+//   { "mode": "signed-out", "delayMs": 0 }  after `delayMs`, ends with an error result asking to log in, exit code 1
 //   { "mode": "crash", "delayMs": 0 }  streams a start (a new session writes one step), then dies after `delayMs`
 //       with exit code 3 and no result
 //   { "mode": "exit", "stderr": "text" }  writes `stderr` (default "Error: something went wrong") and exits with code 2
@@ -82,6 +82,7 @@ async function run() {
   out({ type: 'system', subtype: 'init', session_id: id, cwd: process.cwd(), tools: [] });
   if (mode === 'signed-out') {
     writeNew({ type: 'user', message: { role: 'user', content: stdin } });
+    await later(delayMs);
     out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: id });
     process.exit(1);
   }
