@@ -4,7 +4,7 @@ import { BrowserWindow, app, nativeTheme, systemPreferences } from 'electron';
 import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import { IPC } from '../shared/ipc';
-import { SANDBOXED, lockDownLocalPage } from './lock-down';
+import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
 /**
  * Window opacity: spec #1 asks for 85-90% opaque when idle, fully opaque while hovered or typed in.
@@ -28,6 +28,7 @@ const FRAME_MS = 16;
  * app; only the hotkey (#5) focuses it. What happens in it (focus, Esc) is reported to `dispatch` as
  * Overlay events; main.ts hit-tests the pointer against the same placement. `place` moves it to
  * another edge or display while it is closed (#18, #10). `showSessions` draws the latest list.
+ * `isPage` tells its page's IPC apart from any other page's.
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void) {
   let current = initial;
@@ -147,5 +148,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     win.setBounds(placement.peek);
   }
 
-  return { render, place, focus, showSessions };
+  const isPage = isPageOf(() => win);
+
+  return { render, place, focus, showSessions, isPage };
 }
