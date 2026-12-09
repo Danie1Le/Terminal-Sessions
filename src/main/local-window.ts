@@ -37,7 +37,8 @@ export function createLocalWindow(spec: LocalWindowSpec, onClosed: (quitting: bo
       maximizable: false,
       fullscreenable: false,
       autoHideMenuBar: true,
-      // tokens.css --ts-surface-opaque, so no white flash before the page paints.
+      // tokens.css --ts-surface-opaque, so no white flash before the consent page paints; the
+      // window shows only once its page is ready, so Settings shows in its Theme's surface (#59).
       backgroundColor: '#161618',
       title: spec.title,
       webPreferences: {
