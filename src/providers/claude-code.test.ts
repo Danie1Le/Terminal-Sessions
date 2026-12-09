@@ -322,6 +322,53 @@ describe('Claude Code Provider: thread', () => {
     expect(thread).toEqual({ items: [], earlier: false, problem: 'The newest step is too big to show here' });
   });
 
+  describe('the end it reads (4 MiB)', () => {
+    const LIMIT = 4 * 1024 * 1024;
+    const TOO_BIG = { items: [], earlier: false, problem: 'The newest step is too big to show here' };
+    const UNREADABLE = { items: [], earlier: false, problem: 'Couldn’t read this session’s file' };
+    const encode = (e: object) => JSON.stringify(e);
+    /** A user line that is `bytes` long with its newline. */
+    const lineOf = (bytes: number) => {
+      const bare = encode({ type: 'user', message: { role: 'user', content: '' } }).length + 1;
+      return `${encode({ type: 'user', message: { role: 'user', content: 'z'.repeat(bytes - bare) } })}
+`;
+    };
+    const threadOfRaw = (id: string, content: string) => {
+      writeFileSync(join(projects(), 'C--work-portfolio-site', `${id}.jsonl`), content);
+      return createClaudeCodeProvider(configDir).thread(id);
+    };
+
+    it('shows a newest line of exactly 4 MiB: it fits the end it reads', async () => {
+      const thread = await threadOfRaw('exact', `${encode(user('Older prompt'))}
+${lineOf(LIMIT)}`);
+
+      expect(thread.problem).toBeNull();
+      expect(thread.items).toHaveLength(1);
+      expect(thread.earlier).toBe(true);
+    });
+
+    it('calls a newest line one byte over 4 MiB too big', async () => {
+      expect(await threadOfRaw('over', `${encode(user('Older prompt'))}
+${lineOf(LIMIT + 1)}`)).toEqual(TOO_BIG);
+    });
+
+    it('calls a 4 MiB end with no line break in it too big', async () => {
+      expect(await threadOfRaw('one-line', 'x'.repeat(LIMIT + 10))).toEqual(TOO_BIG);
+    });
+
+    it('says a big file of non-JSON lines could not be read, as its row does', async () => {
+      expect(await threadOfRaw('big-garbage', 'not json at all\n'.repeat(Math.ceil((5 * 1024 * 1024) / 16)))).toEqual(UNREADABLE);
+    });
+
+    it('says a big file cut short between the listing and the read could not be read', async () => {
+      writeFileSync(join(projects(), 'C--work-portfolio-site', 'cut-short.jsonl'), `${'x'.repeat(LIMIT + 10)}
+`);
+      vi.mocked(open).mockImplementation(async () => ({ read: async () => ({ bytesRead: 0 }), close: async () => {} }) as never);
+
+      expect(await createClaudeCodeProvider(configDir).thread('cut-short')).toEqual(UNREADABLE);
+    });
+  });
+
   it('says so, instead of failing, for a session that is gone, an id that names no session, or a file it cannot read', async () => {
     const provider = createClaudeCodeProvider(configDir);
     const gone = { items: [], earlier: false, problem: 'This session’s file is gone' };

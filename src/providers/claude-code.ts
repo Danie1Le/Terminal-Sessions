@@ -205,12 +205,18 @@ async function readEnds(file: string, size: number): Promise<Ends> {
  */
 async function readThread({ file, size }: TranscriptFile): Promise<Thread> {
   const windowed = size > THREAD_BYTES;
-  const length = Math.min(size, THREAD_BYTES);
+  // A windowed read takes one byte more, from before the window: when that byte ends a line, the
+  // window's first line is whole and is kept; otherwise it starts before the window and is dropped.
+  const length = windowed ? THREAD_BYTES + 1 : size;
   const [lines] = await readWindows(file, [[size - length, length]]);
-  const entries = parse(windowed ? lines.slice(1) : lines); // A windowed first line starts before the window.
-  // Nothing readable: a whole file gets the same note as its row (summarize); an end that is one
-  // line bigger than the window (a huge tool result) is healthy, only too big to show.
-  if (entries.length === 0) return noThread(windowed ? TOO_BIG : UNREADABLE);
+  const rest = windowed ? lines.slice(1) : lines;
+  const entries = parse(rest);
+  if (entries.length === 0) {
+    // Nothing readable. One line spanning the whole window (a huge tool result) is healthy, only too
+    // big to show; anything else, or a file cut short since the listing, gets the note its row has.
+    const spanned = windowed && lines[0] !== '' && rest.every((line) => line.trim() === '');
+    return noThread(spanned ? TOO_BIG : UNREADABLE);
+  }
   const items = threadItems(entries);
   return { items: items.slice(-THREAD_ITEMS), earlier: windowed || items.length > THREAD_ITEMS, problem: null };
 }
