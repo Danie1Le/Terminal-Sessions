@@ -24,6 +24,7 @@ import { handleFrom, isBoolean, isNewSession, isReply, isUndefined, onRectFrom, 
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { removeOldClaudeData } from './old-claude-data';
+import { createPeekRuns } from './peek-runs';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
@@ -50,7 +51,6 @@ const BUSY = 'A reply to this session is still running';
 /** What a start says before a folder is chosen (#64). */
 const NO_FOLDER = 'Choose a folder for the session first';
 /** What a start says that ran to the end yet left no session to list. */
-const NOTHING_STARTED = 'Claude Code started no session';
 
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
@@ -157,31 +157,19 @@ else app.whenReady().then(() => {
   const updateRun = (id: string, state: ReplyUpdate['state'], items: ThreadItem[] = [], problem: string | null = null) => {
     if (!quitting) peek.webContents.send(IPC.reply, { id, state, items, problem } satisfies ReplyUpdate);
   };
-  /**
-   * Runs `run`, the app's own claude for session `id` (a reply, or a new session's first turn), with
-   * a fresh marker for its hooks, telling the page each step and how it ended. `relist`: the list is
-   * read again before the end is told, so the page finds a start that wrote nothing already gone.
-   */
-  function runFromPeek(id: string, run: (onSteps: (items: ThreadItem[]) => void, marker: string) => Promise<string | null>, relist = false) {
-    const marker = replying.start(id);
-    updateRun(id, 'working');
-    let steps: ThreadItem[] = [];
-    return run((items) => updateRun(id, 'working', (steps = items)), marker).then(async (problem) => {
-      const held = replying.end(id);
-      if (relist) await refreshSessions();
-      updateRun(id, problem === null ? 'done' : 'failed', steps, problem);
-      // Its claude has exited, however it ended (done, killed, crashed, timed out): the app owned
-      // it, so its Working goes, and unless another process opened the session meanwhile nothing
-      // holds it now, whatever hook a kill left unsent.
+  const runs = createPeekRuns({
+    holds: replying,
+    update: ({ id, state, items, problem }) => updateRun(id, state, items, problem),
+    relist: () => refreshSessions().then(() => listed),
+    ended: (id, held) => {
       if (!quitting) dispatch({ type: 'replyEnded', id, held });
-      return problem;
-    });
-  }
+    },
+  });
   handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
     checkStartHook();
     if (replying.running(id)) return updateRun(id, 'failed', [], BUSY);
     if (!overlay.view().released.includes(id)) return updateRun(id, 'failed', [], HELD);
-    void runFromPeek(id, (onSteps, marker) => claudeCode.send(id, text, onSteps, marker));
+    void runs.reply(id, (onSteps, marker) => claudeCode.send(id, text, onSteps, marker));
   });
 
   // New sessions from the Peek (#64 ruling): one headless `claude -p` turn in a folder the user
@@ -211,11 +199,7 @@ else app.whenReady().then(() => {
     const problem = cwd === null ? NO_FOLDER : folderProblem(cwd, process.platform);
     if (cwd === null || problem !== null) return { id: null, problem };
     const id = randomUUID();
-    const ended = runFromPeek(id, (onSteps, marker) => claudeCode.start(id, cwd, text, onSteps, marker), true);
-    await refreshSessions();
-    // Refused before it ran (claude missing, say), or over with nothing written: there is no session to show.
-    if (!listed.some((session) => session.id === id)) return { id: null, problem: (await ended) ?? NOTHING_STARTED };
-    return { id, problem: null };
+    return runs.start(id, (onSteps, marker) => claudeCode.start(id, cwd, text, onSteps, marker));
   });
   onValidFrom(IPC.draft, peek.webContents, isBoolean, (held) => dispatch({ type: 'draftChanged', empty: !held }));
   handleFrom(IPC.openClaude, peek.isPage, isUndefined, () => openClaudeApp((url) => shell.openExternal(url)));
