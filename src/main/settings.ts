@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
+import { MAX_PATH } from '../shared/folder';
 import { isObject } from '../shared/is-object';
 import { DEFAULT_THEME, isTheme, type Theme } from '../shared/themes';
 import type { Edge } from './placement';
@@ -44,7 +45,13 @@ export interface Settings {
   claudeHookEvents: string[] | null;
   /** The Theme the Peek, the Done card and Settings draw in, chosen in Settings (#59). */
   theme: Theme;
+  /**
+   * The folder the last new session was started in from the Peek (#64), offered for the next one.
+   * Checked again before use (folder-choice.ts): it may be gone, or hand-edited.
+   */
+  lastFolder: string | null;
 }
+
 
 /**
  * The JSON object saved in `file`: an empty one if there is no file yet or it is blank, or null if there is one
@@ -66,7 +73,7 @@ function readSaved(file: string): Record<string, unknown> | null {
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
   // Keys an earlier version saved and nothing reads now (#8's `lastPage`, #6's `hookPort`) are
   // left in the file, unread, until a write carries them along with any other unknown key (#61).
-  const { edge, launchAtLogin, hotkey, claudeHooks, claudeHookEvents, theme } = readSaved(file) ?? {};
+  const { edge, launchAtLogin, hotkey, claudeHooks, claudeHookEvents, theme, lastFolder } = readSaved(file) ?? {};
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     launchAtLogin: launchAtLogin !== false,
@@ -74,6 +81,7 @@ export function readSettings(file: string, platform: NodeJS.Platform = process.p
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
     claudeHookEvents: Array.isArray(claudeHookEvents) && claudeHookEvents.every((event) => typeof event === 'string') ? claudeHookEvents : null,
     theme: isTheme(theme) ? theme : DEFAULT_THEME,
+    lastFolder: typeof lastFolder === 'string' && lastFolder !== '' && lastFolder.length <= MAX_PATH ? lastFolder : null,
   };
 }
 
