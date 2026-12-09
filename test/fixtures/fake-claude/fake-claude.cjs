@@ -13,7 +13,8 @@
 //   { "mode": "signed-out" }  ends with an error result asking to log in, exit code 1
 //   { "mode": "crash", "delayMs": 0 }  streams a start, then dies after `delayMs` with exit code 3 and no result
 //   { "mode": "exit" }        writes to stderr only and exits with code 2
-//   { "mode": "hang" }        streams a start, then never ends
+//   { "mode": "hang", "toolPidFile": path }  streams a start, then never ends; with toolPidFile it first
+//       starts a long-running child, as a tool would, and writes its pid there
 const { appendFileSync, existsSync, readFileSync, readdirSync, writeSync } = require('node:fs');
 const { join } = require('node:path');
 
@@ -33,7 +34,7 @@ if (process.env.FAKE_CLAUDE_LOG) {
 }
 
 const modeFile = process.env.FAKE_CLAUDE_MODE_FILE;
-const { mode = 'reply', reply = 'OK', delayMs = 0 } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
+const { mode = 'reply', reply = 'OK', delayMs = 0, toolPidFile } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
 const id = args[args.indexOf('--resume') + 1];
 // Written at once, line by line, as Claude Code streams: process.stdout may hold a pipe's writes back.
 const out = (line) => writeSync(1, `${JSON.stringify(line)}\n`);
@@ -67,7 +68,13 @@ async function run() {
     await later(delayMs);
     process.exit(3);
   }
-  if (mode === 'hang') return setInterval(() => {}, 60_000);
+  if (mode === 'hang') {
+    if (toolPidFile) {
+      const tool = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { stdio: 'ignore' });
+      require('node:fs').writeFileSync(toolPidFile, String(tool.pid));
+    }
+    return setInterval(() => {}, 60_000);
+  }
   const half = Math.ceil(reply.length / 2);
   out(assistant(reply.slice(0, half)));
   await later(delayMs);

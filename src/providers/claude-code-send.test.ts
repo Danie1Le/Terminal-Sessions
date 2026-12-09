@@ -213,6 +213,29 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
     expect(await claude.send(TERMINAL, 'again', () => {})).toBeNull();
   });
 
+  it('when claude takes too long: what it started (a tool, a build) is stopped with it', async () => {
+    const toolPidFile = join(configDir, 'tool.pid');
+    setMode({ mode: 'hang', toolPidFile });
+    const claude = provider({ timeoutMs: 1_000 });
+    await claude.list();
+
+    expect(await claude.send(TERMINAL, 'hi', () => {})).toBe('No answer in time, so the reply was stopped');
+    const tool = Number(readFileSync(toolPidFile, 'utf8'));
+    const running = () => {
+      try {
+        process.kill(tool, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      await expect.poll(running, { timeout: 3_000 }).toBe(false);
+    } finally {
+      if (running()) process.kill(tool);
+    }
+  });
+
   it('when the app stops it (quitting)', async () => {
     setMode({ mode: 'hang' });
     const quit = new AbortController();
@@ -245,6 +268,19 @@ describe('findClaude (#62)', () => {
     expect(findClaude({ PATH: [empty, first, second].join(delimiter) }, process.platform)).toBe(join(first, process.platform === 'win32' ? 'claude.exe' : 'claude'));
     expect(findClaude({ PATH: empty }, process.platform)).toBeNull();
     expect(findClaude({}, process.platform)).toBeNull();
+  });
+
+  it('skips a relative PATH folder: claude starts in the session\'s project, so it could be the project\'s own', () => {
+    const home = folder(process.platform === 'win32' ? 'claude.exe' : 'claude');
+    const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const before = process.cwd();
+    process.chdir(home);
+    try {
+      expect(findClaude({ PATH: ['.', 'bin', home].join(delimiter) }, process.platform)).toBe(join(home, name));
+      expect(findClaude({ PATH: '.' }, process.platform)).toBeNull();
+    } finally {
+      process.chdir(before);
+    }
   });
 
   it.runIf(process.platform === 'win32')('on Windows, follows PATHEXT and stops at the first hit, even a script it cannot start without a shell', () => {

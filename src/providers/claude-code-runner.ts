@@ -9,9 +9,9 @@
  * command line's length (32 767 characters on Windows), and other programs listing processes don't
  * see it.
  */
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { parse, threadItems } from './claude-code-entries';
 import type { ThreadItem } from './provider';
 
@@ -103,7 +103,7 @@ export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onStep
     let pending = '';
     const stop = (why: string) => {
       stoppedBy ??= why;
-      child.kill();
+      stopTree(child);
     };
     const timer = setTimeout(() => stop(TIMED_OUT), timeoutMs);
     const onAbort = () => stop(STOPPED);
@@ -158,6 +158,19 @@ function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
+ * Stops `child` and what it started (a tool's shell, a build). On Windows killing a process leaves
+ * its children running, so taskkill (from System32, by full path) ends the whole tree; it falls back
+ * to killing `child` alone.
+ */
+function stopTree(child: ChildProcess) {
+  if (process.platform !== 'win32' || child.pid === undefined) return void child.kill();
+  const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+  const kill = spawn(taskkill, ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+  kill.on('error', () => child.kill());
+  kill.on('exit', (code) => code !== 0 && child.kill());
+}
+
+/**
  * The `claude` a shell would run, from `env`'s PATH: the first folder holding one, on Windows by
  * PATHEXT order (claude.exe; a claude.cmd npm made, which can't be started without a shell, still
  * stops the search, so the search never runs a claude further on than the one the user's own
@@ -168,7 +181,10 @@ export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): s
   // Windows names it Path; a copied environment is no longer case-blind.
   const value = (name: string) => Object.entries(env).find(([key]) => (windows ? key.toUpperCase() === name : key === name))?.[1];
   const names = windows ? (value('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((ext) => `claude${ext.toLowerCase()}`) : ['claude'];
-  for (const dir of (value('PATH') ?? '').split(windows ? ';' : ':').filter(Boolean)) {
+  // Only absolute folders: a relative one would be read here against the app's folder, yet claude
+  // starts in the session's project, where it could find that project's own claude.
+  const absolute = windows ? win32.isAbsolute : posix.isAbsolute;
+  for (const dir of (value('PATH') ?? '').split(windows ? ';' : ':').filter(absolute)) {
     for (const name of names) {
       const file = join(dir, name);
       if (isProgram(file, windows)) return file;
