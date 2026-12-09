@@ -13,7 +13,7 @@ describe('hook adapter', () => {
   it('turns UserPromptSubmit into Working, named after the folder the Code session runs in', () => {
     const payload = { ...common, hook_event_name: 'UserPromptSubmit', prompt: 'Write a factorial function' };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'working' });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'working', preview: null });
   });
 
   it('turns Stop into Done previewing the first sentences of the reply, on one line', () => {
@@ -43,7 +43,7 @@ describe('hook adapter', () => {
   ])('turns Stop with %s into Done with no preview', (_case, extra) => {
     const status = eventFromHook({ ...common, hook_event_name: 'Stop', ...extra });
 
-    expect(status).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done' });
+    expect(status).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done', preview: null });
   });
 
   it('cuts a long reply to a 240-character preview, ending in an ellipsis', () => {
@@ -61,17 +61,15 @@ describe('hook adapter', () => {
   it('turns StopFailure (a turn that ended on an API error) into Done with no reply line', () => {
     const payload = { ...common, hook_event_name: 'StopFailure', error: 'rate_limit' };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done' });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done', preview: null });
   });
 
-  it('cuts a very long session_id to 128 characters, so a local poster cannot pin memory', () => {
-    const status = eventFromHook({ ...common, session_id: 'i'.repeat(5_000), hook_event_name: 'Stop' });
-
-    expect(status).toMatchObject({ id: 'i'.repeat(128) });
-    expect(eventFromHook({ ...common, session_id: 'i'.repeat(5_000), hook_event_name: 'SessionEnd' })).toEqual({
-      type: 'codeSessionEnded',
-      id: 'i'.repeat(128),
-    });
+  it('refuses a session_id the Peek would refuse: too long, so a local poster cannot pin memory, or not an id at all', () => {
+    for (const session_id of ['i'.repeat(129), 'i'.repeat(5_000), '../a', 'a b']) {
+      expect(eventFromHook({ ...common, session_id, hook_event_name: 'Stop' }), session_id).toBeNull();
+      expect(eventFromHook({ ...common, session_id, hook_event_name: 'SessionEnd' }), session_id).toBeNull();
+    }
+    expect(eventFromHook({ ...common, session_id: 'i'.repeat(128), hook_event_name: 'SessionEnd' })).toEqual({ type: 'codeSessionEnded', id: 'i'.repeat(128) });
   });
 
   it('cuts a very long session_title to 200 characters', () => {
@@ -94,7 +92,7 @@ describe('hook adapter', () => {
       notification_type: 'permission_prompt',
     };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'needs-approval' });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'needs-approval', preview: null });
   });
 
   it.each(['idle_prompt', 'auth_success', 'elicitation_dialog', undefined])('ignores a %s Notification', (notification_type) => {
@@ -104,7 +102,7 @@ describe('hook adapter', () => {
   it.each(['startup', 'resume', 'clear', 'fork'])('discovers a Code session on SessionStart (%s) as Idle', (source) => {
     const payload = { ...common, hook_event_name: 'SessionStart', source, model: 'claude-opus-5' };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'idle' });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'idle', preview: null });
   });
 
   it('ignores SessionStart after a compaction, which happens mid-turn and changes nothing', () => {
@@ -143,7 +141,7 @@ describe('hook adapter', () => {
       duration_ms: 1200,
     };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'working' });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'working', preview: null });
   });
 
   it.each(['clear', 'resume', 'logout', 'prompt_input_exit', 'other', undefined])('reports the Code session gone on SessionEnd (%s)', (reason) => {
@@ -171,6 +169,6 @@ describe('no claude.ai page any more (#60)', () => {
   it('never takes a page or link from the payload: the Peek opens sessions by id', () => {
     const payload = { ...common, hook_event_name: 'Stop', page: 'https://evil.example/', url: 'https://evil.example/' };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done' });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'done', preview: null });
   });
 });

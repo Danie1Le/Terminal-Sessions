@@ -6,6 +6,8 @@
  * time by hand (spec #1, "Overlay state machine").
  */
 
+import type { SessionSummary } from '../providers/provider';
+
 /** Source of the current time in milliseconds. Injected so tests can drive time by hand. */
 export interface Clock {
   now(): number;
@@ -54,8 +56,8 @@ export interface StatusEvent {
   /** What the user calls it, shown on the Done card. */
   name: string;
   status: Status;
-  /** The first sentences of a Done reply, when the hook carries them. */
-  preview?: string;
+  /** The first sentences of a Done reply, or null when the hook carries none. */
+  preview: string | null;
 }
 
 /** Where a session's tracked Status came from: its hooks win over its file while they're heard. */
@@ -75,10 +77,21 @@ export interface TranscriptStatus {
    * read cap): the session keeps the Status it had.
    */
   replying: boolean | null;
-  /** The first sentences of the newest reply. */
-  preview?: string;
+  /** The first sentences of the newest reply, or null when there is none (SessionSummary.preview). */
+  preview: string | null;
   /** When the session last did anything (its file's newest entry), in this overlay's clock time. */
   lastActivity: number;
+}
+
+/**
+ * What `session`'s transcript file says for the overlay (#60), its times moved from the wall clock
+ * (`wallNow`) to the overlay's monotonic one (`clockNow`), so how long ago it was stays the same:
+ * that age decides when a mid-turn file stops reading as Working. The Done card names it by its
+ * project (its folder's name), as it names a hook's Code session that sends no title.
+ */
+export function transcriptStatus(session: Pick<SessionSummary, 'id' | 'project' | 'title' | 'replying' | 'preview' | 'lastActivity'>, wallNow: number, clockNow: number): TranscriptStatus {
+  const { id, project, title, replying, preview, lastActivity } = session;
+  return { id, name: project ?? title, replying, preview, lastActivity: clockNow - (wallNow - lastActivity) };
 }
 
 /**

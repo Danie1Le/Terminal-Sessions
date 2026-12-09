@@ -1060,7 +1060,9 @@ describe('Status and the Done card on the Peek (#60)', () => {
   /** A session no hook reports: its Status comes from its file alone. */
   const FILE_ONLY = { id: '5e2b7c43-1f6c-4d8e-a091-2c3d4e5f6a55', title: 'Wire the status app' };
   const fileOnly = join(statusFolder, `${FILE_ONLY.id}.jsonl`);
-  const fileLine = (entry: object) => transcriptLine(FILE_ONLY.id, 'C:\\work\\status-app', entry);
+  /** A transcript line of Code session `id` in this describe's project, `minutesAgo` old. */
+  const statusLine = (id: string, entry: object, minutesAgo = 0) => transcriptLine(id, 'C:\\work\\status-app', entry, new Date(Date.now() - minutesAgo * 60_000).toISOString());
+  const fileLine = (entry: object) => statusLine(FILE_ONLY.id, entry);
   const REPLY =
     'The contact form now lives at /contact with its own validation. All 38 tests pass; one warning is left about the unused mailer import. ' +
     'I also moved the success message into the form component so the page stays small, and checked the route in both themes.';
@@ -1077,7 +1079,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
             {
               status: li.dataset.status,
               label: status.hidden ? null : status.textContent,
-              dot: status.hidden ? null : getComputedStyle(status.querySelector('.dot')!).backgroundColor,
+              dot: status.hidden ? null : getComputedStyle(status.querySelector('.status-dot')!).backgroundColor,
               preview: preview.hidden ? null : preview.textContent,
             },
           ];
@@ -1281,8 +1283,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     const SHOWN = { id: 'shown-then-gone-session', title: 'Shown then gone' };
     const UNOPENED = { id: 'unopened-done-session', title: 'Unopened Done session' };
     const file = (id: string) => join(statusFolder, `${id}.jsonl`);
-    const title = (id: string, name: string, minutesAgo: number) =>
-      transcriptLine(id, 'C:\\work\\status-app', { type: 'custom-title', customTitle: name }, new Date(Date.now() - minutesAgo * 60_000).toISOString());
+    const title = (id: string, name: string, minutesAgo: number) => statusLine(id, { type: 'custom-title', customTitle: name }, minutesAgo);
     writeFileSync(file(SHOWN.id), title(SHOWN.id, SHOWN.title, 10));
     writeFileSync(file(UNOPENED.id), title(UNOPENED.id, UNOPENED.title, 0)); // The newest: the list's first row.
     const titles = () => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
@@ -1411,6 +1412,24 @@ describe('Status and the Done card on the Peek (#60)', () => {
     } finally {
       await page.emulateMedia({ reducedMotion: null });
       await moveCursorAway();
+    }
+  });
+
+  it('reads a turn its file shows unanswered for over 30 minutes as Idle, and one under as Working', async () => {
+    /** A session whose newest line, `minutesAgo` old, is a prompt with no reply after it. */
+    const unanswered = (id: string, title: string, minutesAgo: number) =>
+      writeFileSync(join(statusFolder, `${id}.jsonl`), statusLine(id, { type: 'custom-title', customTitle: title }, minutesAgo) + statusLine(id, { type: 'user', message: { role: 'user', content: 'Still going?' } }, minutesAgo));
+    unanswered('stale-turn-session', 'Unanswered for 31 minutes', 31);
+    unanswered('recent-turn-session', 'Unanswered for 29 minutes', 29);
+    try {
+      await hoverIndicatorUntilPeekOpens('left');
+      // The file's wall-clock times reach the overlay's own clock unchanged in age (transcriptStatus).
+      await expect.poll(async () => (await rowStatuses())['Unanswered for 29 minutes']?.status, { timeout: 5_000 }).toBe('working');
+      expect((await rowStatuses())['Unanswered for 31 minutes']?.status).toBe('idle');
+    } finally {
+      for (const id of ['stale-turn-session', 'recent-turn-session']) rmSync(join(statusFolder, `${id}.jsonl`), { force: true });
+      await pressInPeek('Escape');
+      await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
     }
   });
 
@@ -2126,6 +2145,10 @@ describe('Claude Code hooks consent (#7)', () => {
     const consent = await windowOf('consent.html');
 
     await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
+    // Its Status dots (the Done one too) carry no hairline: the page never drew one.
+    const edges = await consent.$$eval('.entry .status-dot', (dots) => dots.map((dot) => [(dot as HTMLElement).dataset.status, getComputedStyle(dot).boxShadow]));
+    expect(edges.map(([status]) => status)).toContain('done');
+    expect(edges.filter(([, shadow]) => shadow !== 'none')).toEqual([]);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
     expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
     // This executable as the forwarder, in exec form; from a checkout, Electron runs the built main.js.
@@ -2381,20 +2404,23 @@ describe('Themes (#59)', () => {
   const settingsPage = () => app.windows().find((p) => p.url().endsWith('settings.html'))!;
   const themeOf = (p: Page) => p.evaluate(() => document.documentElement.dataset.theme);
   const groundOf = (p: Page) => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  /** Each Status's dot as a page draws it, from a row-shaped probe dropped in and taken out again. */
-  const statusDots = (p: Page) =>
-    p.evaluate(() =>
-      Object.fromEntries(
-        ['working', 'needs-approval', 'done'].map((status) => {
-          const probe = document.createElement('div');
-          probe.dataset.status = status;
-          probe.innerHTML = '<span class="status"><span class="dot"></span></span>';
-          document.body.append(probe);
-          const colour = getComputedStyle(probe.querySelector('.dot')!).backgroundColor;
-          probe.remove();
-          return [status, colour];
-        }),
-      ),
+  /** The hairline round a dot, as drawn (tokens.css --ts-dot-edge): Peek rows and the Done card; Settings previews on Done only; the consent screen none. */
+  const EDGE = 'rgba(0, 0, 0, 0.28) 0px 0px 0px 1px inset';
+  /** Each Status's dot, one style property of it, as a page draws it, from a row-shaped probe dropped in and taken out again. */
+  const statusDots = (p: Page, property: 'backgroundColor' | 'boxShadow' = 'backgroundColor') =>
+    p.evaluate(
+      (property) =>
+        Object.fromEntries(
+          ['working', 'needs-approval', 'done'].map((status) => {
+            const probe = document.createElement('div');
+            probe.innerHTML = `<span class="status"><span class="status-dot" data-status="${status}"></span></span>`;
+            document.body.append(probe);
+            const value = getComputedStyle(probe.querySelector('.status-dot')!)[property];
+            probe.remove();
+            return [status, value];
+          }),
+        ),
+      property,
     );
   /** Loads each face in a page; resolves with how many of the page's own @font-face files loaded for it. */
   const facesLoaded = (p: Page, families: string[]) =>
@@ -2494,7 +2520,11 @@ describe('Themes (#59)', () => {
 
       // Orange, white and blue mean the same Status in every Theme; the dots' strip doesn't change.
       expect(await statusDots(peekPage())).toEqual(STATUS);
-      expect(await page.$eval('#card .card-dot', (dot) => getComputedStyle(dot).backgroundColor)).toBe(STATUS.done);
+      expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).backgroundColor)).toBe(STATUS.done);
+      // Hairlines too (a refactor of the dot once moved them): every Peek row dot and the card's have one; Settings' previews only on Done.
+      expect(await statusDots(peekPage(), 'boxShadow')).toEqual({ working: EDGE, 'needs-approval': EDGE, done: EDGE });
+      expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).boxShadow)).toBe(EDGE);
+      expect(await settingsPage().$$eval('.sample .status-dot', (dots) => dots.map((dot) => getComputedStyle(dot).boxShadow))).toEqual(Array(3).fill(['none', 'none', EDGE]).flat());
       expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
       // The Indicator window stays see-through away from the strip and the card.
       expect((await capture(INDICATOR, null, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 })).alpha).toBe(0);

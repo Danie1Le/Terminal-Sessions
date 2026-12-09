@@ -8,6 +8,8 @@
 import type { OverlayEvent, Status } from '../overlay/overlay';
 import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
+import { isObject } from '../shared/is-object';
+import { isSessionId } from '../shared/session-id';
 
 /** What a hook can tell the overlay. */
 export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnded' }>;
@@ -23,21 +25,19 @@ export type InstalledHookEvent = (typeof INSTALLED_HOOK_EVENTS)[number];
 /** The Notification type for an Approval waiting; it also fires for idle prompts and sign-in, which don't matter (#6). */
 export const APPROVAL_NOTIFICATION = 'permission_prompt';
 
-/** Longest `session_id` kept: Claude Code's are UUIDs, and a local poster must not pin megabytes (#6 ruling). */
-const ID_MAX = 128;
 /** Longest Code session name kept, from the title or folder. */
 const NAME_MAX = 200;
 /** Name for a Code session with neither a title nor a folder to go by. */
 const FALLBACK_NAME = 'Code session';
 
-/** The event `payload` reports, or null if it reports none (unknown, irrelevant or malformed). */
-export function eventFromHook(payload: unknown): HookEvent | null {
-  if (typeof payload !== 'object' || payload === null) return null;
-  const hook = payload as Record<string, unknown>;
-  if (typeof hook.session_id !== 'string' || hook.session_id === '') return null;
-  const id = hook.session_id.slice(0, ID_MAX);
+/** The event a `hook`'s payload reports, or null if it reports none (unknown, irrelevant or malformed). */
+export function eventFromHook(hook: unknown): HookEvent | null {
+  if (!isObject(hook)) return null;
+  // Claude Code's are UUIDs. The Peek's IPC takes the same ids only, and a local poster can't pin memory (#6).
+  if (!isSessionId(hook.session_id)) return null;
+  const id = hook.session_id;
 
-  const report = (status: Status, preview?: string): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, ...(preview && { preview }) });
+  const report = (status: Status, preview: string | null = null): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, preview });
 
   switch (hook.hook_event_name) {
     case 'UserPromptSubmit':

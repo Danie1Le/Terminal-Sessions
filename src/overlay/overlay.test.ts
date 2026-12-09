@@ -7,6 +7,7 @@ import {
   CODE_SESSION_EXPIRY_MS,
   MAX_CODE_SESSIONS,
   createOverlay,
+  transcriptStatus,
   type Clock,
   type Overlay,
   type Status,
@@ -744,7 +745,7 @@ describe('Peek opacity', () => {
 });
 
 /** A Status event from a Code session's hooks, named after its id. */
-function status(id: string, status: Status, preview?: string): { type: 'status' } & StatusEvent {
+function status(id: string, status: Status, preview: string | null = null): { type: 'status' } & StatusEvent {
   return { type: 'status', id, name: `Code session ${id}`, status, preview };
 }
 
@@ -817,7 +818,7 @@ describe('Status', () => {
 
     overlay.dispatch(status('a', 'done'));
 
-    expect(overlay.view().card).toEqual({ name: 'Code session a' });
+    expect(overlay.view().card).toEqual({ name: 'Code session a', preview: null });
   });
 
   it('keeps the card and the Indicator up for about 5 s, then hides both', () => {
@@ -1338,11 +1339,36 @@ describe("Opening on the Done card's session (#60)", () => {
 });
 
 /** What session `id`'s transcript file says, written `ago` ms before now on `clock`. */
-function file(clock: FakeClock, id: string, replying: boolean | null, ago = 0, preview?: string): TranscriptStatus {
+function file(clock: FakeClock, id: string, replying: boolean | null, ago = 0, preview: string | null = null): TranscriptStatus {
   return { id, name: `project-${id}`, replying, preview, lastActivity: clock.now() - ago };
 }
 
 const transcripts = (...sessions: TranscriptStatus[]) => ({ type: 'transcripts', sessions }) as const;
+
+describe('transcriptStatus: a listed session as the overlay reads it (#60)', () => {
+  const WALL_NOW = 1_765_000_000_000;
+  const summary = { id: 's', title: 'Fix the tabs', project: 'terminal-sessions', replying: true, preview: 'Done.', lastActivity: WALL_NOW - 31 * 60_000 };
+
+  it("moves its last activity from the wall clock to the overlay's, keeping how long ago it was", () => {
+    expect(transcriptStatus(summary, WALL_NOW, 5_000_000)).toEqual({ id: 's', name: 'terminal-sessions', replying: true, preview: 'Done.', lastActivity: 5_000_000 - 31 * 60_000 });
+  });
+
+  it('names it by its project, else its title', () => {
+    expect(transcriptStatus({ ...summary, project: null }, WALL_NOW, 0).name).toBe('Fix the tabs');
+  });
+
+  it('reads a turn left mid-way 31 min ago as Idle, and one 29 min ago as Working, whatever the clocks read', () => {
+    for (const clockNow of [0, 5_000_000, 1e12]) {
+      const { clock, overlay } = hiddenOverlay();
+      clock.advance(clockNow - clock.now());
+      overlay.dispatch(transcripts(transcriptStatus(summary, WALL_NOW, clock.now())));
+      expect(overlay.view().status).toBe('idle');
+
+      overlay.dispatch(transcripts(transcriptStatus({ ...summary, lastActivity: WALL_NOW - 29 * 60_000 }, WALL_NOW, clock.now())));
+      expect(overlay.view().status).toBe('working');
+    }
+  });
+});
 
 describe('Status from transcript files, for sessions no hook reports (#60)', () => {
   it('shows a session whose file is mid-turn as Working, without showing the Indicator', () => {

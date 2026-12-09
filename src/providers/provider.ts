@@ -11,7 +11,7 @@ export interface SessionSummary {
   id: string;
   /** The Provider's name, as the row shows it, e.g. "Claude Code". */
   provider: string;
-  /** The Provider's short mark, as the row shows it, e.g. "CC" (Provider.mark). */
+  /** The Provider's short mark, as the row shows it, one or two letters, e.g. "CC": declared, not derived from the name. */
   mark: string;
   /** What the user calls it. Transcript text: always drawn as text, never markup. */
   title: string;
@@ -64,10 +64,6 @@ export interface Thread {
 
 /** Where the Peek gets one LLM tool's sessions from. Read-only: it never changes the tool's data. */
 export interface Provider {
-  /** What the user calls the tool, e.g. "Claude Code". */
-  readonly name: string;
-  /** Its short mark for each row, one or two letters, e.g. "CC": declared, not derived from the name. */
-  readonly mark: string;
   /** Every session on this computer, newest activity first. Never rejects: a bad session gets a `problem`. */
   list(): Promise<SessionSummary[]>;
   /**

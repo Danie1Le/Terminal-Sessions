@@ -11,8 +11,11 @@ export function moveSelection(key: string, index: number, count: number): number
   return to === undefined ? null : Math.min(Math.max(to, 0), count - 1);
 }
 
-/** Each Status as a row says it in words, so it never rests on colour alone; Idle says nothing. */
-const STATUS_LABEL: Record<Status, string> = { idle: '', working: 'Working', 'needs-approval': 'Needs approval', done: 'Done' };
+/**
+ * Each Status in words, as a row, the Done card and the consent screen say it, so it never rests on
+ * colour alone; Idle says nothing.
+ */
+export const STATUS_LABEL: Record<Status, string> = { idle: '', working: 'Working', 'needs-approval': 'Needs approval', done: 'Done' };
 
 /** Session `id`'s Status in `statuses` (OverlayView.statuses), Idle when it isn't there. */
 export const statusOf = (id: string, statuses: OverlayView['statuses']): Status => (Object.hasOwn(statuses, id) ? statuses[id] : 'idle');

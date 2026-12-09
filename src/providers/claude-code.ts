@@ -114,7 +114,7 @@ export function createClaudeCodeProvider(configDir: string): Provider {
     return readThread(found).catch(() => noThread(UNREADABLE));
   }
 
-  return { name: NAME, mark: MARK, list, thread, watch };
+  return { list, thread, watch };
 }
 
 /** A transcript file and what its stat said. */
