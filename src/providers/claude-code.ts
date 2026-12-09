@@ -4,19 +4,22 @@
  * one JSON entry per line. Sessions started in the Claude desktop app, a terminal or VS Code all
  * write there.
  *
- * Read-only: files are only ever opened for reading, never written, renamed or deleted. Defensive:
+ * Read-only: files are only ever opened for reading, never written or renamed, and deleted only in
+ * one case (#64 ruling): the transcript a failed new session of ours left with no answer in it
+ * (dropFailedStart). Defensive:
  * transcripts can be hundreds of MB, are appended to while read, and change shape between Claude
  * Code versions, so the list reads only both ends of a file (HEAD_BYTES, TAIL_BYTES) and a thread
  * only its end (THREAD_BYTES), lines that don't parse (the half-written last one) and entry types it
  * doesn't know are skipped (claude-code-entries.ts), and a file that can't be read lists with a
  * note instead of failing the list.
  */
-import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
-import { findClaude, installFolders, isFolder, NOT_INSTALLED, runReply, type ClaudeCommand } from './claude-code-runner';
+import { findClaude, installFolders, isFolder, NOT_INSTALLED, NOT_STARTED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import type { Provider, SessionSummary, Thread } from './provider';
 
 
@@ -48,7 +51,7 @@ const REPLY_TIMEOUT_MS = 30 * 60_000;
 const NOTHING_TO_SEND = 'Nothing to send';
 const TERMINAL_ONLY = 'Replies from here go only to sessions run in a terminal';
 const BUSY = 'A reply to this session is still running';
-const FOLDER_GONE = 'This session’s folder isn’t there any more';
+const SESSION_FOLDER_GONE = 'This session’s folder isn’t there any more';
 
 /** Where sends run, for createClaudeCodeProvider; every field has a default for the real app. */
 export interface ClaudeCodeOptions {
@@ -59,11 +62,14 @@ export interface ClaudeCodeOptions {
   claude(): ClaudeCommand | null;
   /** The environment it runs in (PATH, CLAUDE_CONFIG_DIR): the app's own by default. */
   env: NodeJS.ProcessEnv;
-  /** How long a reply may run before it is stopped. */
+  /** How long a reply, or a new session's first turn, may run before it is stopped. */
   timeoutMs: number;
-  /** Stops every reply still running (the app quitting). */
+  /** Stops every run still going (the app quitting). */
   signal?: AbortSignal;
+  /** Where the deletion of a failed start's transcript is told (dropFailedStart): the console by default. */
+  log(message: string): void;
 }
+
 
 /**
  * Claude Code's config folder: CLAUDE_CONFIG_DIR if set, else ~/.claude, as Claude Code reads it.
@@ -79,7 +85,7 @@ interface Seen extends TranscriptFile, Summarized {}
 /** The Claude Code Provider over the config folder `configDir` (claudeConfigDir), sending replies as `options` say. */
 export function createClaudeCodeProvider(configDir: string, options: Partial<ClaudeCodeOptions> = {}): Provider {
   const env = options.env ?? process.env;
-  const { timeoutMs = REPLY_TIMEOUT_MS, signal } = options;
+  const { timeoutMs = REPLY_TIMEOUT_MS, signal, log = console.info } = options;
   const claude =
     options.claude ??
     (() => {
@@ -89,6 +95,9 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   const projects = join(configDir, 'projects');
   /** By file path. */
   const cache = new Map<string, Seen>();
+
+  /** The sessions being started from here (#64), by id: listed as Working until their run ends, written or not. */
+  const starting = new Map<string, SessionSummary>();
 
   async function readAll() {
     const files = await transcriptFiles(projects);
@@ -103,6 +112,8 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     }
     const listed = new Set(files.map(({ file }) => file));
     for (const file of cache.keys()) if (!listed.has(file)) cache.delete(file);
+    const filed = new Set(sessions.map(({ id }) => id));
+    sessions.push(...[...starting.values()].filter(({ id }) => !filed.has(id)));
     return sessions.sort((a, b) => b.lastActivity - a.lastActivity);
   }
   /** One list at a time: a list asked for while one runs waits for it, then reuses its cache. */
@@ -121,7 +132,8 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     const poll = async () => {
       if (busy) return; // A slow disk: the next poll after this one finishes compares again.
       busy = true;
-      const fingerprint = (await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`).join('\n');
+      const files = (await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`);
+      const fingerprint = [...files, ...starting.keys()].join('\n');
       busy = false;
       if (fingerprint === lastFingerprint || stopped) return;
       lastFingerprint = fingerprint;
@@ -141,7 +153,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
    */
   async function thread(id: string): Promise<Thread> {
     const found = (await transcriptFiles(projects)).find(({ file }) => basename(file, '.jsonl') === id);
-    if (!found) return noThread(GONE);
+    if (!found) return starting.has(id) ? { items: [], earlier: false, problem: null } : noThread(GONE);
     return readThread(found).catch(() => noThread(UNREADABLE));
   }
 
@@ -160,17 +172,65 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     if (sending.has(id)) return BUSY;
     sending.add(id);
     try {
-      if (!isFolder(seen.cwd)) return FOLDER_GONE;
+      if (!isFolder(seen.cwd)) return SESSION_FOLDER_GONE;
       if (!(await runInTerminalThroughout(seen.file))) return TERMINAL_ONLY;
       const command = claude();
       if (command === null) return NOT_INSTALLED;
-      return await runReply({ claude: command, id, cwd: seen.cwd, text, env, marker, timeoutMs, signal, onSteps });
+      return await runClaude({ claude: command, args: replyArgs(id), cwd: seen.cwd, text, env, marker, timeoutMs, signal, onSteps });
     } finally {
       sending.delete(id);
     }
   }
 
-  return { list, thread, watch, send };
+  /**
+   * A new session `id` in `folder` (#64 ruling): one headless turn, after which no process holds it
+   * and `send` continues it. Listed as Working from the moment claude starts until the run ends;
+   * from then on only its transcript lists it, so a start that wrote none leaves no row, nor one
+   * that failed with only its prompt written (dropFailedStart). The checks come first, so a refused
+   * start is never listed.
+   */
+  async function start(id: string, folder: string, text: string, onSteps: Parameters<Provider['start']>[3], marker?: string): Promise<string | null> {
+    if (text.trim() === '') return NOTHING_TO_SEND;
+    // A fresh UUID only: never one that reads as an option, nor one a session has or is starting with.
+    if (!UUID.test(id) || starting.has(id) || [...cache.values()].some(({ summary }) => summary.id === id)) return NOT_STARTED;
+    if (!isFolder(folder)) return FOLDER_GONE;
+    const command = claude();
+    if (command === null) return NOT_INSTALLED;
+    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false });
+    try {
+      const spawned = Date.now();
+      const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
+      if (problem !== null) await dropFailedStart(id, spawned);
+      return problem;
+    } finally {
+      starting.delete(id);
+    }
+  }
+
+  /**
+   * Deletes the transcript a failed start left, as Claude Code writes the prompt even when it then
+   * fails (signed out, #64 real check), so nothing half-made stays listed. Only when all three hold
+   * (#64 rulings): it is this start's own file, named by the id we made, found as the list finds
+   * files (Claude Code names the project folder its own way: a long path is cut and hashed); it holds
+   * no assistant message; and it was made and last written during this run, not before `spawned`.
+   * Anything else, or any doubt (an error), keeps the file, and its row.
+   */
+  async function dropFailedStart(id: string, spawned: number) {
+    const file = (await transcriptFiles(projects)).find((found) => basename(found.file, '.jsonl') === id)?.file;
+    if (file === undefined) return;
+    try {
+      const info = await stat(file);
+      const made = info.birthtimeMs > 0 ? info.birthtimeMs : info.mtimeMs; // Some file systems keep no birth time.
+      if (!info.isFile() || made < spawned || info.mtimeMs < spawned) return;
+      if (parse((await readFile(file, 'utf8')).split('\n')).some((entry) => entry.type === 'assistant')) return;
+      await unlink(file);
+      log(`Deleted ${file}: a new session that failed left it with no answer (#64)`);
+    } catch {
+      // None written, or it couldn't be read or deleted: keep it.
+    }
+  }
+
+  return { list, thread, watch, send, start };
 }
 
 /** A transcript file and what its stat said. */

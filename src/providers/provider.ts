@@ -1,8 +1,8 @@
 /**
  * The Provider seam (spec #54, ADR 0002): one implementation per LLM tool whose sessions the Peek
  * shows. Claude Code is the first (claude-code.ts); later Providers (Codex, Grok, Antigravity)
- * implement the same interface and pass the same contract tests. Later tickets add sending a reply,
- * answering an Approval, starting a session and per-session capabilities.
+ * implement the same interface and pass the same contract tests. Later tickets add answering an
+ * Approval and per-session capabilities.
  */
 
 /** One session as the Session list shows it. Plain data: it crosses IPC to the Peek page. */
@@ -90,4 +90,13 @@ export interface Provider {
    * The tool runs with `marker` (if any) in its environment, for its hooks to pass on.
    */
   send(id: string, text: string, onSteps: (items: ThreadItem[]) => void, marker?: string): Promise<string | null>;
+  /**
+   * Starts a new session in the local folder `folder` with `text` as its first message, through the
+   * tool itself on the user's own account (#64): one turn, after which it takes replies as any other.
+   * `id` is a fresh id in the tool's own form (Claude Code: a random UUID). From the start until the
+   * run ends `list` holds the session as Working, before the tool has written anything; after, only
+   * if the tool wrote it. Otherwise as `send`: `onSteps`, `marker`, never rejects, null once the
+   * turn is done, else a short note why not.
+   */
+  start(id: string, folder: string, text: string, onSteps: (items: ThreadItem[]) => void, marker?: string): Promise<string | null>;
 }

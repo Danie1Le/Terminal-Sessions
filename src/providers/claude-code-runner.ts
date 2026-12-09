@@ -1,11 +1,12 @@
 /**
- * The Claude Code runner (spec #54, #62): sends a reply to a Code session through the unmodified
- * `claude` CLI on the user's own subscription, `claude -p --resume <id>`, and reads its stream-json
- * answer. Never the Agent SDK, never an endpoint of its own.
+ * The Claude Code runner (spec #54): runs one headless turn of the unmodified `claude` CLI on the
+ * user's own subscription and reads its stream-json answer: a reply to a Code session,
+ * `claude -p --resume <id>` (#62), or a new session's first turn, `claude -p --session-id <id>`
+ * (#64). Never the Agent SDK, never an endpoint of its own.
  *
  * Started from an argument list with a fixed executable path, never through a shell: `shell: false`,
- * so nothing in a reply or an id is ever parsed as a command. The reply itself goes on stdin, not in
- * the arguments: it can't be read as an option whatever it starts with, it isn't capped by the
+ * so nothing in a message, an id or a folder is ever parsed as a command. The message itself goes
+ * on stdin, not in the arguments: it can't be read as an option whatever it starts with, it isn't capped by the
  * command line's length (32 767 characters on Windows), and other programs listing processes don't
  * see it.
  */
@@ -14,6 +15,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { parse, threadItems } from './claude-code-entries';
 import type { ThreadItem } from './provider';
+import { FOLDER_GONE } from '../shared/folder';
 import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
 
 /** A program to run: an executable and the arguments that go before ours. */
@@ -22,8 +24,12 @@ export interface ClaudeCommand {
   args: string[];
 }
 
-/** The arguments of a reply to session `id`: print mode, streamed as JSON (which -p needs --verbose for). */
-const replyArgs = (id: string) => ['-p', '--resume', id, '--output-format', 'stream-json', '--verbose'];
+/** Print mode, streamed as JSON (which -p needs --verbose for). */
+const STREAMED = ['--output-format', 'stream-json', '--verbose'];
+/** The arguments of a reply to session `id` (#62). */
+export const replyArgs = (id: string) => ['-p', '--resume', id, ...STREAMED];
+/** The arguments of a new session's first turn, under the id `id` the app made for it (#64 ruling). */
+export const startArgs = (id: string) => ['-p', '--session-id', id, ...STREAMED];
 
 /**
  * The CLAUDE_CODE_* variables a user sets to configure Claude Code (code.claude.com/docs,
@@ -75,20 +81,20 @@ function firstLine(stderr: string): string | null {
 type RunEnd = string | null;
 
 export const NOT_INSTALLED = 'Claude Code isn’t installed here: no claude program found';
-const NOT_STARTED = 'Couldn’t start Claude Code';
+export const NOT_STARTED = 'Couldn’t start Claude Code';
 const SIGNED_OUT = 'Claude Code isn’t signed in. Run claude in a terminal to sign in.';
-const FAILED = 'Claude Code couldn’t finish the reply';
-const TIMED_OUT = 'No answer in time, so the reply was stopped';
-const STOPPED = 'The reply was stopped';
+const FAILED = 'Claude Code couldn’t finish';
+const TIMED_OUT = 'No answer in time, so Claude Code was stopped';
+const STOPPED = 'Claude Code was stopped';
 /** A result Claude Code ends with when it can't reach the API as the user: no sign-in, or one that expired. */
 const AUTH = /\/login|log ?in|sign ?in|api key|oauth|authenticat/i;
 
-/** One reply's run. */
+/** One turn's run. */
 export interface Run {
   claude: ClaudeCommand;
-  /** The session's id, already matched against a listed transcript. */
-  id: string;
-  /** The session's own project folder, where Claude Code looks it up. */
+  /** What goes after `claude.args`: replyArgs or startArgs, with an id already checked. */
+  args: string[];
+  /** The session's own project folder, where Claude Code looks it up or files a new one. */
   cwd: string;
   text: string;
   env: NodeJS.ProcessEnv;
@@ -98,16 +104,16 @@ export interface Run {
   timeoutMs: number;
   /** Stops it early (the app quitting). */
   signal?: AbortSignal;
-  /** Called with every step the reply has streamed so far, each time one arrives. */
+  /** Called with every step the answer has streamed so far, each time one arrives. */
   onSteps(items: ThreadItem[]): void;
 }
 
-/** Runs one reply to the end. Never rejects: every way it can fail ends in a short note. */
-export function runReply({ claude, id, cwd, text, env, marker, timeoutMs, signal, onSteps }: Run): Promise<RunEnd> {
+/** Runs one turn to the end. Never rejects: every way it can fail ends in a short note. */
+export function runClaude({ claude, args, cwd, text, env, marker, timeoutMs, signal, onSteps }: Run): Promise<RunEnd> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(claude.command, [...claude.args, ...replyArgs(id)], { cwd, env: childEnv(env, marker), shell: false, windowsHide: true, stdio: 'pipe', detached: process.platform !== 'win32' });
+      child = spawn(claude.command, [...claude.args, ...args], { cwd, env: childEnv(env, marker), shell: false, windowsHide: true, stdio: 'pipe', detached: process.platform !== 'win32' });
     } catch {
       return resolve(NOT_STARTED); // Node refuses to start a .cmd or .bat without a shell (EINVAL).
     }
@@ -159,14 +165,15 @@ export function runReply({ claude, id, cwd, text, env, marker, timeoutMs, signal
       signal?.removeEventListener('abort', onAbort);
       resolve(outcome);
     };
-    child.on('error', (error: NodeJS.ErrnoException) => end(error.code === 'ENOENT' ? NOT_INSTALLED : NOT_STARTED));
+    // A folder gone since it was checked fails the start as a missing program would.
+    child.on('error', (error: NodeJS.ErrnoException) => end(error.code !== 'ENOENT' ? NOT_STARTED : isFolder(cwd) ? NOT_INSTALLED : FOLDER_GONE));
     child.on('close', (code) => {
       take(pending);
       if (stoppedBy) return end(stoppedBy);
       const done = result as { error: boolean; text: string } | null;
       if (done?.error) return end(AUTH.test(done.text) ? SIGNED_OUT : (firstLine(stderr) ?? FAILED));
       if (done && code === 0) return end(null);
-      end(firstLine(stderr) ?? `Claude Code stopped before the reply was done (exit code ${code ?? 'none'})`);
+      end(firstLine(stderr) ?? `Claude Code stopped before it was done (exit code ${code ?? 'none'})`);
     });
     if (signal?.aborted) onAbort();
   });
