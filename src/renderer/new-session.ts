@@ -8,6 +8,29 @@ const NO_FOLDER = 'No folder chosen';
 const NOT_STARTED = 'Couldn’t start Claude Code';
 const CHOOSE_FAILED = 'Couldn’t open the folder dialog';
 
+/** The page elements the form draws in and listens to: the page's own by default, a test's stand-ins otherwise. */
+export interface NewSessionElements {
+  view: HTMLElement;
+  form: HTMLFormElement;
+  folderPath: HTMLElement;
+  choose: HTMLButtonElement;
+  box: HTMLTextAreaElement;
+  start: HTMLButtonElement;
+  note: HTMLElement;
+  noteText: HTMLElement;
+}
+
+const pageElements = (): NewSessionElements => ({
+  view: byId('new'),
+  form: byId('new-form') as HTMLFormElement,
+  folderPath: byId('folder-path'),
+  choose: byId('choose-folder') as HTMLButtonElement,
+  box: byId('first-message') as HTMLTextAreaElement,
+  start: byId('start') as HTMLButtonElement,
+  note: byId('new-note'),
+  noteText: byId('new-note-text'),
+});
+
 /**
  * The New session form (#64): a project folder, picked only in the system's folder dialog that main
  * runs (the page never names a path), and the first message, which is required. Start runs one
@@ -16,15 +39,12 @@ const CHOOSE_FAILED = 'Couldn’t open the folder dialog';
  * across Back and the Peek closing, until a start takes it. While open, the form holds the Peek open
  * (`hold`): the dialog takes the pointer and focus away from it.
  */
-export function createNewSession(peek: PeekApi, hold: (held: boolean) => void, onStarted: (id: string, text: string) => void) {
-  const view = byId('new');
-  const form = byId('new-form') as HTMLFormElement;
-  const folderPath = byId('folder-path');
-  const choose = byId('choose-folder') as HTMLButtonElement;
-  const box = byId('first-message') as HTMLTextAreaElement;
-  const start = byId('start') as HTMLButtonElement;
-  const note = byId('new-note');
-  const noteText = byId('new-note-text');
+export function createNewSession(
+  peek: PeekApi,
+  hold: (held: boolean) => void,
+  onStarted: (id: string, text: string) => void,
+  { view, form, folderPath, choose, box, start, note, noteText }: NewSessionElements = pageElements(),
+) {
   const hint = noteText.textContent ?? '';
   box.maxLength = MAX_REPLY_CHARS;
 
