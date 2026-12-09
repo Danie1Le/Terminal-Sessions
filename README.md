@@ -59,6 +59,10 @@ Why this chord: neither OS assigns it (Windows reserves Win+… and Alt+Space, m
 
 Change it from the tray: Settings… opens a small window; click the field and press the new chord (it needs Ctrl, Alt or Win/Cmd, and on Windows not Ctrl+Alt alone, which is AltGr). On Windows a letter or symbol key is saved as your layout labels it (AZERTY's A is A); on macOS by its position, as macOS reads shortcuts. It is used and saved (`hotkey` in `settings.json`) only if the OS gives it to the app; if another app holds it, the window says so and the old one stays. If the hotkey can't be had at start, the app runs without one and the tray menu and tooltip say `Hotkey off: … is in use by another app`.
 
+## Theme
+
+Settings… also has a Theme choice: Ink ledger (the default), Framed sheet or Terminal dark, each tile previewing its colours and type, the chosen one checked. A pick applies at once to the Peek, the Done card and Settings, with no restart, and is saved as `theme` in `settings.json`; a value there that isn't one of the three reads as Ink ledger. The Indicator's dots and the Status colours stay the same in every Theme. The fonts are bundled in `assets/fonts` (each family's own release files and licence, listed in `assets/fonts/SOURCES.md`), so nothing loads from the web.
+
 ## Run
 
 Requires Node 22.
@@ -114,12 +118,17 @@ The hotkey (#5), by hand:
 - Choose a chord another app holds (or run a second copy with `--user-data-dir=<temp folder>`): the window says it is in use and the old chord keeps working. Start the app while another app holds its chord: the tray menu and tooltip say `Hotkey off: …`.
 - macOS: check that closing the Peek gives focus back to the app you were in (not verified yet; Windows does this on its own).
 
+The Theme (#59), by hand:
+
+- Tray ▸ Settings… ▸ Terminal dark: the Peek, the Done card and Settings switch at once, and stay switched after a restart.
+- Windows: turn on a contrast theme (Settings ▸ Accessibility ▸ Contrast themes): the chosen Theme's tile still stands out, with a heavier edge and a check.
+
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
 - `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook forwarder (`hook-forwarder.ts`), channel (`hook-channel.ts`) and adapter (`hook-adapter.ts`), Open Claude's one fixed link (`claude-app.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
 - `src/providers/` the Provider seam (`provider.ts`) and the Claude Code Provider, which reads its transcript files.
 - `src/shared/` the IPC contract between the main process and the overlay's pages.
-- `src/renderer/` the Indicator page, the Peek's Session list, the Settings page, `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the three Themes' tokens for the Peek, the Done card and Settings; their fonts are bundled in `assets/fonts`, each with its OFL licence).
+- `src/renderer/` the Indicator page, the Peek's Session list, the Settings page, `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the three Themes' tokens for the Peek, the Done card and Settings; their fonts are bundled in `assets/fonts`, each with its upstream licence; `SOURCES.md` there says where each came from).
 - `test/smoke/` the one end-to-end test that launches the app.
 - `test/fixtures/` the pretend Claude: a fixture Claude config folder and a fake `claude` program.

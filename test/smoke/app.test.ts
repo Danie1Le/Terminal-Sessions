@@ -2396,8 +2396,10 @@ describe('Themes (#59)', () => {
     return shot;
   }
 
-  /** Picks `theme` in Settings as a user does, then waits for the Peek to draw in it. */
+  /** Picks `theme` in Settings as a user does (opening Settings if it isn't), then waits for the Peek to draw in it. */
   async function pick(theme: ThemeId) {
+    if (!settingsPage()) await openSettings(app);
+    await expect.poll(() => settingsPage()?.locator('input[name="theme"]').count(), { timeout: 5_000 }).toBe(3);
     await settingsPage().getByLabel(LOOK[theme].label).check();
     await expect.poll(() => themeOf(peekPage()), { timeout: 2_000 }).toBe(theme);
   }
@@ -2458,6 +2460,7 @@ describe('Themes (#59)', () => {
 
       // Its faces, loaded from the app's own files (the network log, last, shows where from).
       expect((await peekPage().evaluate(() => getComputedStyle(document.body).fontFamily)).replaceAll('"', '')).toMatch(new RegExp(`^${look.font},`));
+      expect((await settingsPage().evaluate(() => getComputedStyle(document.body).fontFamily)).replaceAll('"', '')).toMatch(new RegExp(`^${look.font},`));
       expect(await facesLoaded(peekPage(), [look.font, look.mono])).toEqual([1, 1]);
       expect(await facesLoaded(page, [look.font])).toEqual([1]);
 
@@ -2502,6 +2505,7 @@ describe('Themes (#59)', () => {
   );
 
   it('moves between Themes with the arrow keys, as in any radio group, applying each at once', async () => {
+    await pick('ink-ledger');
     const settings = settingsPage();
     await settings.getByRole('radio', { name: 'Ink ledger' }).focus();
     await settings.keyboard.press('ArrowRight');
@@ -2511,7 +2515,41 @@ describe('Themes (#59)', () => {
     expect(await settings.getByRole('radio', { name: 'Terminal dark' }).isChecked()).toBe(true);
   });
 
+  it('marks the chosen Theme with a check, and in forced colours with a system-colour edge too, never by a shadow alone', async () => {
+    await pick('framed-sheet');
+    const settings = settingsPage();
+    /** Each tile's top edge as drawn, and whether its check shows. */
+    const tiles = () =>
+      settings.locator('.theme').evaluateAll((tiles) =>
+        tiles.map((tile) => {
+          const edge = getComputedStyle(tile);
+          const check = getComputedStyle(tile, '::after');
+          return { edge: `${edge.borderTopStyle} ${edge.borderTopWidth} ${edge.borderTopColor}`, check: check.content !== 'none' && check.display !== 'none' };
+        }),
+      );
+
+    expect((await tiles()).map((tile) => tile.check)).toEqual([false, true, false]);
+
+    await settings.emulateMedia({ forcedColors: 'active' });
+    try {
+      expect(await settings.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+      const [ink, framed, terminal] = await tiles();
+      // Every tile still reads as a control; the chosen one's edge differs from the others'.
+      expect(ink!.edge).not.toMatch(/^none /);
+      expect(terminal!.edge).toBe(ink!.edge);
+      expect(framed!.edge).not.toBe(ink!.edge);
+      expect([ink!.check, framed!.check, terminal!.check]).toEqual([false, true, false]);
+      if (shotsDir) {
+        await settings.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+        await capture('Terminal-Sessions Settings', 'settings-forced-colors', { x: 3, y: 3 });
+      }
+    } finally {
+      await settings.emulateMedia({ forcedColors: null });
+    }
+  });
+
   it('takes a Theme only from the Settings page, and only a Theme id', async () => {
+    await pick('terminal-dark');
     expect(await invokeAs(app, 'peek.html', 'settings:choose-theme', 'ink-ledger')).toBe('refused');
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', 'Ink ledger')).toBe('refused');
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', { theme: 'ink-ledger' })).toBe('refused');
@@ -2520,6 +2558,7 @@ describe('Themes (#59)', () => {
   });
 
   it('starts in the saved Theme after a restart, and in Ink ledger when the saved value is not a Theme', async () => {
+    await pick('terminal-dark');
     await app.close();
     await launch();
     await expect.poll(() => peekPage()?.evaluate(() => document.documentElement.dataset.theme), { timeout: 5_000 }).toBe('terminal-dark');

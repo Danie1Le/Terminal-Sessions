@@ -171,6 +171,65 @@ kbd {
   box-shadow: inset 0 0 0 2px var(--ts-text);
 }
 
+/* And a check on its corner, in every mode, so the choice never rests on an edge or a colour alone:
+   a disc (::before) holding a tick drawn from two edges (::after), the same in every face. Screen
+   readers already hear "checked" from the radio. */
+.theme:has(:checked)::before,
+.theme:has(:checked)::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+
+.theme:has(:checked)::before {
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ts-text);
+}
+
+.theme:has(:checked)::after {
+  top: -2px;
+  right: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--ts-surface-opaque);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* Forced colours (Windows High Contrast) drop every box-shadow: each tile gets a real edge in the
+   system's text colour, the chosen one a heavier edge in its highlight colour (same outer size). The
+   previews keep their Theme's colours: they are pictures of it. */
+@media (forced-colors: active) {
+  .theme {
+    border: 1px solid CanvasText;
+    padding: 3px 3px 7px;
+  }
+
+  .theme:has(:checked) {
+    border: 3px solid Highlight;
+    padding: 1px 1px 5px;
+  }
+
+  /* The check in the same system colours (forced colours would otherwise blank the disc). */
+  .theme:has(:checked)::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .theme:has(:checked)::after {
+    forced-color-adjust: none;
+    border-color: HighlightText;
+  }
+
+  .preview {
+    forced-color-adjust: none;
+  }
+}
+
 /* The real radio stays for the keyboard and screen readers; the tile is what is seen. */
 .theme input {
   position: absolute;
