@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { listState, moveSelection, rowStatus, where } from './list-state';
+import { doneToRead, listState, moveSelection, rowStatus, where } from './list-state';
 
 describe('listState', () => {
   it('is null while the list is still loading, so the page shows no empty note yet', () => {
@@ -68,5 +68,26 @@ describe('rowStatus (#60)', () => {
 
   it('takes no Status from a session id that names an object property', () => {
     expect(rowStatus({ id: 'constructor', preview: null }, {})).toEqual({ status: 'idle', label: '', preview: null });
+  });
+});
+
+describe('doneToRead (#60)', () => {
+  it('reads the shown session once its reply is on screen with the Peek open', () => {
+    expect(doneToRead('a', true, true, { a: 'done' })).toBe('a');
+  });
+
+  it("reads the session the thread shows, never another row's Done", () => {
+    expect(doneToRead('a', true, true, { b: 'done' })).toBeNull();
+    expect(doneToRead('a', true, true, { a: 'working', b: 'done' })).toBeNull();
+  });
+
+  it('holds a Done whose reply is held back behind "New steps", whose Peek is closed, or with no thread shown', () => {
+    expect(doneToRead('a', false, true, { a: 'done' })).toBeNull();
+    expect(doneToRead('a', true, false, { a: 'done' })).toBeNull();
+    expect(doneToRead(null, true, true, { a: 'done' })).toBeNull();
+  });
+
+  it('takes no Done from a session id that names an object property', () => {
+    expect(doneToRead('constructor', true, true, {})).toBeNull();
   });
 });

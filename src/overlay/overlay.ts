@@ -68,9 +68,10 @@ export interface TranscriptStatus {
   name: string;
   /**
    * The newest turn has no reply ending it yet: the Agent is Working, or waits on an Approval,
-   * which the file can't tell apart.
+   * which the file can't tell apart. Null when the file can't say (its newest line is over the
+   * read cap): the session keeps the Status it had.
    */
-  replying: boolean;
+  replying: boolean | null;
   /** The first sentences of the newest reply. */
   preview?: string;
   /** When the session last did anything (its file's newest entry), in this overlay's clock time. */
@@ -210,7 +211,7 @@ export function createOverlay(clock: Clock): Overlay {
   function onTranscripts(sessions: TranscriptStatus[], now: number) {
     for (const { id, name, replying, preview, lastActivity } of sessions) {
       const known = statuses.get(id);
-      if (known?.from === 'hook') continue;
+      if (known?.from === 'hook' || replying === null) continue;
       if (replying) {
         if (lastActivity + CODE_SESSION_EXPIRY_MS > now) track(id, 'working', 'transcript', lastActivity);
       } else if (known?.status === 'working') {
@@ -356,7 +357,8 @@ export function createOverlay(clock: Clock): Overlay {
           break;
         case 'codeSessionEnded':
           // A card already up for it stays its ~5 s: the reply it announces is still there to read.
-          statuses.delete(event.id);
+          // A Done lasts until it is opened (#60), so /clear or exit doesn't drop an unread one.
+          if (statuses.get(event.id)?.status !== 'done') statuses.delete(event.id);
           break;
         case 'tick':
           for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);

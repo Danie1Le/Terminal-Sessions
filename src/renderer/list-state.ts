@@ -34,5 +34,14 @@ export function rowStatus(session: Pick<SessionSummary, 'id' | 'preview'>, statu
   return { status, label: STATUS_LABEL[status], preview: status === 'done' ? session.preview : null };
 }
 
+/**
+ * The session whose Done the open thread reads now (#60), or null. Only the session the thread
+ * shows (never the list's selection, which can move to another row), and only once the Peek is open
+ * and its newest reply is on screen: a reply held back behind "New steps" isn't read until it is shown.
+ */
+export function doneToRead(shownId: string | null, replyOnScreen: boolean, peekOpen: boolean, statuses: OverlayView['statuses']): string | null {
+  return shownId !== null && replyOnScreen && peekOpen && Object.hasOwn(statuses, shownId) && statuses[shownId] === 'done' ? shownId : null;
+}
+
 /** Where a session lives, as its row and its thread's header say it: "Claude Code · portfolio-site". */
 export const where = (session: Pick<SessionSummary, 'provider' | 'project'>) => [session.provider, session.project].filter(Boolean).join(' · ');

@@ -22,8 +22,10 @@ export interface SessionSummary {
   /**
    * Whether the session's newest turn has no reply ending it yet: the Agent is Working, or waits on
    * an Approval. The Status for sessions no hook reports (#60); the overlay decides how long it lasts.
+   * Null when the file can't say: its newest line is bigger than the end the reader takes, so the
+   * newest turn is out of sight. The overlay then keeps the Status it last had.
    */
-  replying: boolean;
+  replying: boolean | null;
   /** The first sentences of the Agent's newest reply, one line of transcript text, or null before its first. */
   preview: string | null;
   /** A short note when the session's data couldn't be read, so the row says so instead of failing. */

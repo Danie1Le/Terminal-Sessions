@@ -11,7 +11,7 @@ import { changeText, followsNewest, threadState, type Step } from './thread-stat
  * A live update is drawn only while the reader is at the newest step. Scrolled up, the view stays
  * still (text never moves under a reader) and a "New steps" button offers the jump back.
  */
-export function createThreadView(peek: PeekApi) {
+export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}) {
   const view = byId('thread');
   const scroller = byId('steps');
   const stepList = byId('items');
@@ -24,6 +24,8 @@ export function createThreadView(peek: PeekApi) {
   let reads = 0;
   /** The shown session's last activity when its thread was last read: a newer one means read it again. */
   let readActivity = 0;
+  /** Whether a read of the shown thread is still under way. */
+  let reading = false;
   /** The thread last drawn, as JSON: an update that changes nothing the reader sees is dropped. */
   let drawn = '';
   /** The newest thread, read while the reader was scrolled up; drawn when they get to the newest step. */
@@ -79,18 +81,33 @@ export function createThreadView(peek: PeekApi) {
     if (pending === null) return;
     draw(pending);
     scroller.focus({ preventScroll: true }); // The button just left; keep the arrow keys on the thread.
+    onCurrent();
+  }
+
+  /**
+   * Whether the newest reply is on screen: the shown thread is read as far as the session's last
+   * activity, nothing newer is held back behind "New steps", and no read is under way.
+   */
+  function current() {
+    return shown !== null && !reading && pending === null && shown.lastActivity === readActivity;
   }
 
   /** Reads the shown session's thread: drawn at once when `opening` or the reader is at the newest step, else held behind "New steps". */
   async function read(opening: boolean) {
     const ticket = ++reads;
     readActivity = shown!.lastActivity;
+    reading = true;
     const thread = await peek.thread(shown!.id).catch((): Thread => ({ items: [], earlier: false, problem: 'Couldn’t read this session' }));
     if (ticket !== reads) return;
-    if (JSON.stringify(thread) === drawn) return dropPending(); // Nothing the reader can see changed.
-    if (opening || followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight)) return draw(thread);
-    pending = thread;
-    newStepsSlot.append(newSteps);
+    reading = false;
+    if (JSON.stringify(thread) === drawn) dropPending(); // Nothing the reader can see changed.
+    else if (opening || followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight)) draw(thread);
+    else {
+      pending = thread;
+      newStepsSlot.append(newSteps);
+      return; // Held back: not on screen yet.
+    }
+    onCurrent();
   }
 
   /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps unless not to `focus`. */
@@ -108,6 +125,7 @@ export function createThreadView(peek: PeekApi) {
   function hide() {
     shown = null;
     reads++;
+    reading = false;
     dropPending();
     view.hidden = true;
   }
@@ -138,5 +156,8 @@ export function createThreadView(peek: PeekApi) {
     openNote.textContent = opened ? replyHint : 'Couldn’t open the Claude app. Is it installed?';
   });
 
-  return { show, hide, follow, isShown: () => shown !== null };
+  /** Gives the steps keyboard focus, so the arrow keys and Page Up scroll the thread. */
+  const focus = () => scroller.focus({ preventScroll: true });
+
+  return { show, hide, follow, focus, isShown: () => shown !== null,shownId: () => shown?.id ?? null, current };
 }

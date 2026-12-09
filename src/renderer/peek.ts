@@ -3,7 +3,7 @@ import type { SessionSummary } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
 import { byId, element } from './element';
-import { listState, moveSelection, rowStatus, where } from './list-state';
+import { doneToRead, listState, moveSelection, rowStatus, where } from './list-state';
 import { createThreadView } from './thread-view';
 
 declare global {
@@ -18,7 +18,7 @@ const list = byId('list');
 const rows = byId('sessions');
 const empty = byId('empty');
 const scope = byId('scope');
-const thread = createThreadView(window.peek);
+const thread = createThreadView(window.peek, () => readShown());
 /** How often the ages ("4 m") are redrawn while nothing else changes. */
 const AGE_REDRAW_MS = 60_000;
 
@@ -28,6 +28,10 @@ let statuses: OverlayView['statuses'] = {};
 /** The session the open Peek was opened on (OverlayView.peekSession), and whether its thread is still to show. */
 let peekSession: string | null = null;
 let openPending = false;
+/** Whether the Peek is open (any way), from the latest OverlayView. */
+let peekOpen = false;
+/** Whether the Peek has keyboard focus (the hotkey, or a click into it), from the latest OverlayView. */
+let peekFocused = false;
 /** The row the keyboard selection is on, kept across redraws and while a thread is open. */
 let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
@@ -135,8 +139,9 @@ function draw() {
   setText(scope, state.scope);
   // The selection stays on its session through a redraw; the first row if that session is gone.
   // Focus is never moved here: a row that has it keeps it. Only if its session is gone does the selection take it.
+  // While a thread is shown the selection stays where it is: it names the session being read, and Back picks a row.
   const buttons = rowButtons();
-  const selected = buttons.find((button) => button.dataset.id === selectedId) ?? buttons[0];
+  const selected = buttons.find((button) => button.dataset.id === selectedId) ?? (thread.isShown() ? undefined : buttons[0]);
   if (selected !== undefined) select(selected, hadFocus && !rows.contains(document.activeElement) && {});
 }
 
@@ -158,6 +163,7 @@ rows.addEventListener('keydown', (event) => {
 
 /** Shows `session`'s thread in place of the list, remembering where the list was. Opening it reads its Done (#60). */
 function openThread(session: SessionSummary, focus = true) {
+  openPending = false; // Any open ends a card's pending one: the user's own choice isn't pulled away later.
   selectedId = session.id;
   if (!list.hidden) listScroll = list.scrollTop;
   list.hidden = true;
@@ -173,22 +179,33 @@ function openThread(session: SessionSummary, focus = true) {
 function openPeekSession() {
   const session = openPending && sessions?.find(({ id }) => id === peekSession);
   if (!session) return;
-  openPending = false;
-  openThread(session, false); // Opened by the pointer, unfocused: no keyboard focus (or its ring) to move.
+  // A hotkey open has the Peek focused: the thread takes the keyboard (arrows, Page Up). A pointer open doesn't, so no ring.
+  openThread(session, peekFocused);
 }
 
-/** A reply that finishes while its thread is on screen is read there; one that finishes while the Peek is closed isn't (#60). */
-function readShown(peekOpen: boolean) {
-  if (peekOpen && thread.isShown() && selectedId !== null && statuses[selectedId] === 'done') void window.peek.read(selectedId);
+/**
+ * A reply that finishes while its thread is on screen is read there (#60). Not one that finishes
+ * while the Peek is closed, nor one held back behind "New steps": it counts once it is shown. The
+ * session read is the one the thread shows, whatever row the list has selected.
+ */
+function readShown() {
+  const id = doneToRead(thread.shownId(), thread.current(), peekOpen, statuses);
+  if (id !== null) void window.peek.read(id);
 }
 
 /** Back to the list, where it was: the same scroll position, and focus on the row that was opened. */
 function back() {
+  openPending = false;
   thread.hide();
   list.hidden = false;
   list.scrollTop = listScroll;
   const opened = rowButtons().find((button) => button.dataset.id === selectedId);
-  if (opened === undefined) return;
+  if (opened === undefined) {
+    // Its row is gone: the list's first row becomes the tab stop (draw leaves the selection alone while a thread shows).
+    const first = rowButtons()[0];
+    if (first !== undefined) select(first, false);
+    return;
+  }
   select(opened, { preventScroll: true });
   // The list was re-sorted while the thread was open, so the row may have moved out of the restored view.
   opened.scrollIntoView({ block: 'nearest' });
@@ -214,7 +231,12 @@ window.peek.onView((view) => {
     statuses = view.statuses;
     draw();
   }
-  readShown(view.peek !== 'closed');
+  peekOpen = view.peek !== 'closed';
+  const focused = view.peek === 'open-focused';
+  // Focus reaches a moment after the open: a card-opened thread, which took none, takes it now.
+  if (focused && !peekFocused && thread.isShown() && document.activeElement === document.body) thread.focus();
+  peekFocused = focused;
+  readShown();
   if (view.peekSession === peekSession) return;
   peekSession = view.peekSession;
   openPending = peekSession !== null;
