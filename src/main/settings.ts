@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
-import { MAX_PATH } from './folder-choice';
+import { MAX_PATH } from '../shared/folder';
 import { isObject } from '../shared/is-object';
 import { DEFAULT_THEME, isTheme, type Theme } from '../shared/themes';
 import type { Edge } from './placement';
