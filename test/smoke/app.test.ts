@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -2027,20 +2027,21 @@ const SHIFT = 0x10;
 const SPACE = 0x20;
 
 describe('Global hotkey (#5)', () => {
-  // The app under test takes the hotkey at start; another copy that got it first (npm start, a
-  // hands-on run) would get the real key presses instead. Say so at once, not as a timeout (#97).
-  beforeEach(async () => {
-    if (await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('CommandOrControl+Shift+Space'))) return;
+  /**
+   * Fails at once, naming the likely cause, when the app under test doesn't hold the hotkey: the
+   * real key presses would go to whoever does instead, and the tests time out (#97).
+   */
+  async function expectHotkeyHeld() {
     const key = process.platform === 'darwin' ? 'Cmd' : 'Ctrl';
-    throw new Error(`${key}+Shift+Space is held by another running copy (npm start or a hands-on run); close it and rerun`);
-  });
+    const held = await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('CommandOrControl+Shift+Space'));
+    expect(held, `${key}+Shift+Space is held by another running copy (npm start or a hands-on run) or another app; close it and rerun`).toBe(true);
+  }
 
-  it('holds the default hotkey, Ctrl+Shift+Space (Cmd+Shift+Space on macOS)', async () => {
-    expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('CommandOrControl+Shift+Space'))).toBe(true);
-  });
+  it('holds the default hotkey, Ctrl+Shift+Space (Cmd+Shift+Space on macOS)', () => expectHotkeyHeld());
 
   // Real key presses: Windows hands a registered hotkey to its owner only, so no other app sees them.
   it.runIf(process.platform === 'win32')('opens the Peek focused from another app, and closes it on a second press', async () => {
+    await expectHotkeyHeld();
     // A pointer left where the dots now are may have hover-opened the Peek: it closes once the pointer
     // leaves, a grace period later than moveCursorAway's sample (#97).
     await moveCursorAway();
@@ -2061,6 +2062,7 @@ describe('Global hotkey (#5)', () => {
   });
 
   it.runIf(process.platform === 'win32')('closes the Peek it opened on Esc', async () => {
+    await expectHotkeyHeld();
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(true);
 
@@ -2070,6 +2072,7 @@ describe('Global hotkey (#5)', () => {
   });
 
   it.runIf(process.platform === 'win32')("puts keyboard focus in the thread when the hotkey opens the Done card's session", async () => {
+    await expectHotkeyHeld();
     const DOTFILES = { id: '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33', title: 'Sync the PowerShell profile across machines' };
     await moveCursorAway();
     await runHook({ session_id: DOTFILES.id, hook_event_name: 'Stop', cwd: '/home/dan/dotfiles', last_assistant_message: 'Synced by hotkey.' });
