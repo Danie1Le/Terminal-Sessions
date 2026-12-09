@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -2051,6 +2051,14 @@ const SHIFT = 0x10;
 const SPACE = 0x20;
 
 describe('Global hotkey (#5)', () => {
+  // The app under test takes the hotkey at start; another copy that got it first (npm start, a
+  // hands-on run) would get the real key presses instead. Say so at once, not as a timeout (#97).
+  beforeEach(async () => {
+    if (await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('CommandOrControl+Shift+Space'))) return;
+    const key = process.platform === 'darwin' ? 'Cmd' : 'Ctrl';
+    throw new Error(`${key}+Shift+Space is held by another running copy (npm start or a hands-on run); close it and rerun`);
+  });
+
   it('holds the default hotkey, Ctrl+Shift+Space (Cmd+Shift+Space on macOS)', async () => {
     expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('CommandOrControl+Shift+Space'))).toBe(true);
   });
