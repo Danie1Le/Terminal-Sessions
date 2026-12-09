@@ -30,6 +30,11 @@ export interface SessionSummary {
   preview: string | null;
   /** A short note when the session's data couldn't be read, so the row says so instead of failing. */
   problem: string | null;
+  /**
+   * Whether the Provider can send this session a reply (Provider.send) once no process holds it.
+   * Whether one does is the hooks' to say (OverlayView.released); the Peek needs both (#62).
+   */
+  canReply: boolean;
 }
 
 /** How many lines a file edit added and removed, as a diff counts them. */
@@ -62,7 +67,10 @@ export interface Thread {
   problem: string | null;
 }
 
-/** Where the Peek gets one LLM tool's sessions from. Read-only: it never changes the tool's data. */
+/**
+ * Where the Peek gets one LLM tool's sessions from. Read-only: it never changes the tool's data
+ * itself; a reply is the tool's own run (`send`).
+ */
 export interface Provider {
   /** Every session on this computer, newest activity first. Never rejects: a bad session gets a `problem`. */
   list(): Promise<SessionSummary[]>;
@@ -73,4 +81,13 @@ export interface Provider {
   thread(id: string): Promise<Thread>;
   /** Calls `onChange` soon after it starts and whenever `list` may answer differently. Returns a stop function. */
   watch(onChange: () => void): () => void;
+  /**
+   * Sends `text` to session `id` (one `list` returned with `canReply`) as the user's next message,
+   * through the tool itself on the user's own account (#62). `onSteps` gets every step of the
+   * answer so far each time one arrives. Resolves when the tool is done: null when the reply went
+   * through, else a short note why not. Never rejects. One send per session at a time: a second
+   * while one runs is refused. Whether another process holds the session is the caller's to check.
+   * The tool runs with `marker` (if any) in its environment, for its hooks to pass on.
+   */
+  send(id: string, text: string, onSteps: (items: ThreadItem[]) => void, marker?: string): Promise<string | null>;
 }

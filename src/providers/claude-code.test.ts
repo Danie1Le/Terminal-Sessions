@@ -53,6 +53,7 @@ describe('Claude Code Provider: list', () => {
         replying: false,
         preview: 'Checked 14 claims against the two logs. Two needed a fix.',
         problem: null,
+        canReply: true,
       },
       {
         id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11',
@@ -64,6 +65,7 @@ describe('Claude Code Provider: list', () => {
         replying: false,
         preview: 'The contact form now lives at /contact with its own validation. All 38 tests pass.',
         problem: null,
+        canReply: false,
       },
       {
         // No title yet: the first thing the user typed, past meta and slash-command lines, on one
@@ -77,6 +79,7 @@ describe('Claude Code Provider: list', () => {
         replying: false,
         preview: 'Done: the profile now loads from the repo on both machines.',
         problem: null,
+        canReply: true,
       },
     ]);
   });
@@ -291,6 +294,45 @@ describe('Claude Code Provider: Status with a newest line over the read cap (#60
 
   it('still reads the newest turn when its newest line fits in the end the reader takes', async () => {
     expect(await sessionOf(prompt, entry({ type: 'api-request-blob', pad: 'p'.repeat(70_000) }), toolCall, bigResult(100 * 1024))).toMatchObject({ replying: true });
+  });
+});
+
+describe('Claude Code Provider: which sessions it can reply to (#62)', () => {
+  /** What the list says of a session whose lines carry these `entrypoint`s (undefined: none), in order. */
+  async function sessionWith(...entrypoints: (string | undefined)[]) {
+    const lines = entrypoints.map((entrypoint, i) => ({ type: 'user', message: { role: 'user', content: `Prompt ${i}` }, cwd: 'C:\\work\\x', ...(entrypoint && { entrypoint }) }));
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'host.jsonl'), lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+    return (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')!;
+  }
+
+  it.each([
+    ['an interactive terminal', ['cli']],
+    ['claude -p', ['sdk-cli']],
+    ['a terminal, then claude -p (a reply sent before)', ['cli', 'sdk-cli', 'sdk-cli']],
+    ['a terminal, past lines that say nothing (titles, older versions)', ['cli', undefined]],
+  ])('can reply to a session run in %s', async (_case, entrypoints) => {
+    expect(await sessionWith(...entrypoints)).toMatchObject({ canReply: true });
+  });
+
+  it.each([
+    ['the Claude desktop app', ['claude-desktop']],
+    ['the desktop app, then a terminal', ['claude-desktop', 'cli']],
+    ['a terminal, then the desktop app', ['cli', 'claude-desktop-3p']],
+    ['VS Code', ['claude-vscode']],
+    ['an app on the Agent SDK', ['sdk-ts']],
+    ['something that says nothing', [undefined, undefined]],
+  ])('cannot reply to a session run in %s: only the terminal is known safe', async (_case, entrypoints) => {
+    expect(await sessionWith(...entrypoints)).toMatchObject({ canReply: false });
+  });
+
+  it('cannot reply to a session whose file it cannot read', async () => {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'host.jsonl'), 'not json\n');
+    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false, problem: expect.any(String) });
+  });
+
+  it('cannot reply to a session whose file names no folder to run in', async () => {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'host.jsonl'), `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'Hi' }, entrypoint: 'cli' })}\n`);
+    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false });
   });
 });
 
