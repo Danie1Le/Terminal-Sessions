@@ -84,12 +84,16 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     onCurrent();
   }
 
+  const atNewest = () => followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight);
+
   /**
    * Whether the newest reply is on screen: the shown thread is read as far as the session's last
-   * activity, nothing newer is held back behind "New steps", and no read is under way.
+   * activity, nothing newer is held back behind "New steps", no read is under way, and the reader is
+   * at the newest step. A reader scrolled up has not reached the reply, which may yet be listed: a
+   * Done that arrives before its line (or after it) waits until they get there (#60).
    */
   function current() {
-    return shown !== null && !reading && pending === null && shown.lastActivity === readActivity;
+    return shown !== null && !reading && pending === null && shown.lastActivity === readActivity && atNewest();
   }
 
   /** Reads the shown session's thread: drawn at once when `opening` or the reader is at the newest step, else held behind "New steps". */
@@ -149,7 +153,9 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
   newSteps.addEventListener('click', resume);
   // Reaching the newest step by scrolling resumes following too.
   scroller.addEventListener('scroll', () => {
-    if (pending !== null && followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight)) resume();
+    if (!atNewest()) return;
+    if (pending !== null) resume();
+    else onCurrent(); // Scrolled down to a reply already drawn: its Done counts as read now.
   });
   byId('open-claude').addEventListener('click', async () => {
     const opened = await peek.openClaude();

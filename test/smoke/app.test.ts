@@ -1090,8 +1090,8 @@ describe('Status on the Peek (#60)', () => {
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
-  it('keeps a Done unread while its reply is held back behind "New steps", and reads it once the reply is shown', async () => {
-    const HELD = { id: 'held-reply-session', title: 'Held reply session' };
+  it.each([['the line is listed first', true], ['the hook arrives first', false]])('keeps a Done unread while its reply is held back behind "New steps" (%s), and reads it once the reply is shown', async (_order, lineFirst) => {
+    const HELD = { id: `held-reply-${lineFirst ? 'line' : 'hook'}`, title: `Held reply ${lineFirst ? 'line' : 'hook'} first` };
     const heldFile = join(statusFolder, `${HELD.id}.jsonl`);
     const heldLine = (entry: object) => transcriptLine(HELD.id, 'C:\\work\\status-app', entry);
     const replyLine = (text: string) => heldLine({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } });
@@ -1107,13 +1107,18 @@ describe('Status on the Peek (#60)', () => {
       await expect.poll(() => peekPage().locator('#items > li').count(), { timeout: 5_000 }).toBe(60);
       await peekPage().evaluate(() => (document.getElementById('steps')!.scrollTop = 0)); // Scrolled up: the newest step is held back.
 
-      appendFileSync(heldFile, replyLine('Held reply.'));
-      await expect.poll(() => newSteps.count(), { timeout: 5_000 }).toBe(1);
-      await runHook({ session_id: HELD.id, hook_event_name: 'Stop', cwd: 'C:\\work\\status-app', last_assistant_message: 'Held reply.' });
+      const line = async () => {
+        appendFileSync(heldFile, replyLine('Held reply.'));
+        await expect.poll(() => newSteps.count(), { timeout: 5_000 }).toBe(1);
+      };
+      const hook = () => runHook({ session_id: HELD.id, hook_event_name: 'Stop', cwd: 'C:\\work\\status-app', last_assistant_message: 'Held reply.' });
+      for (const step of lineFirst ? [line, hook] : [hook, line]) {
+        await step();
+        await peekPage().waitForTimeout(1_500); // Time enough for a wrong read to arrive.
+      }
 
       await expect.poll(heldStatus, { timeout: 3_000 }).toBe('done');
-      await peekPage().waitForTimeout(1_500); // Time enough for a wrong read to arrive.
-      expect(await heldStatus()).toBe('done'); // The reply isn't on screen: not read.
+      expect(await heldStatus()).toBe('done'); // The reply isn't on screen: not read, in either order.
 
       await newSteps.click();
 
