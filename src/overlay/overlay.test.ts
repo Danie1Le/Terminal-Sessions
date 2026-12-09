@@ -1083,6 +1083,17 @@ describe('Status', () => {
       expect(overlay.view().statuses).not.toHaveProperty('d0');
     });
 
+    it('lets a Done the list does not hold go first: it is forgotten after 30 minutes anyway', () => {
+      const { clock, overlay } = hiddenOverlay();
+      overlay.dispatch(transcripts(file(clock, 'listed', false)));
+      for (let i = 0; i < MAX_CODE_SESSIONS; i++) overlay.dispatch(status(`made-up-${i}`, 'done', 'Reply.'));
+
+      overlay.dispatch(status('new', 'working'));
+
+      expect(overlay.view().statuses).toMatchObject({ new: 'working' });
+      expect(overlay.view().statuses).not.toHaveProperty('made-up-0');
+    });
+
     it('counts a repeat event as recent, so the quiet session is the one evicted', () => {
       const { overlay } = hiddenOverlay();
       overlay.dispatch(status('s0', 'needs-approval'));
