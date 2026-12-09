@@ -1985,8 +1985,18 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
   const pendingSteps = () => peekPage().$$eval('#pending > li .text', (texts) => texts.map((text) => text.textContent));
   const lastSteps = (n: number) => peekPage().$$eval('#items > li .text', (texts, n) => texts.slice(-n).map((text) => text.textContent), n);
   /** Every call the fake claude took, oldest first. */
-  const calls = (): { args: string[]; cwd: string; stdin: string }[] =>
+  const calls = (): { args: string[]; cwd: string; stdin: string; replyMarker: string | null }[] =>
     existsSync(fakeClaudeLog) ? readFileSync(fakeClaudeLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  /**
+   * Runs `payload` as a hook of the reply call number `call` (from 1) took, once it has started: with
+   * the marker the app started it with, as the real claude's hooks inherit it.
+   */
+  const ownHook = async (call: number, payload: object) => {
+    await expect.poll(() => calls().length, { timeout: 5_000 }).toBeGreaterThanOrEqual(call);
+    const marker = calls()[call - 1].replyMarker;
+    expect(marker).toMatch(/^[0-9a-f]{16}$/);
+    return runHook(payload, userData, { TERMINAL_SESSIONS_REPLY: marker! });
+  };
   const setMode = (mode: object) => writeFileSync(fakeClaudeMode, JSON.stringify(mode));
   /** Our SessionStart hook, as install leaves it in the Claude Code settings: replies need it (#62). */
   const startHook = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: electronBinary, args: ['--terminal-sessions-hook', join(userData, 'hook-channel')], timeout: 5 }] }] } };
@@ -2074,7 +2084,7 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     // The session's file now holds them, so the streamed copy goes and the thread draws them once.
     await expect.poll(() => lastSteps(2), { timeout: 5_000 }).toEqual(['Run the tests again', 'All twelve tests pass now.']);
     await expect.poll(pendingSteps, { timeout: 3_000 }).toEqual([]);
-    expect(calls()).toEqual([{ args: ['-p', '--resume', REPLY.id, '--output-format', 'stream-json', '--verbose'], cwd: workdir, stdin: 'Run the tests again', claudeEnv: expect.any(Array) }]);
+    expect(calls()).toEqual([{ args: ['-p', '--resume', REPLY.id, '--output-format', 'stream-json', '--verbose'], cwd: workdir, stdin: 'Run the tests again', claudeEnv: expect.any(Array), replyMarker: expect.stringMatching(/^[0-9a-f]{16}$/) }]);
     const spawns = await app.evaluate(() => (globalThis as unknown as { claudeSpawns: { shell: unknown }[] }).claudeSpawns);
     expect(spawns.map(({ shell }) => shell)).toEqual([false]);
     // Its claude has exited: nothing holds the session, so the composer stays for the next reply.
@@ -2110,10 +2120,11 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     setMode({ mode: 'crash', delayMs: 1_500 });
     await peekPage().locator('#back').click();
     await openThread(REPLY.title);
+    const call = calls().length + 1;
     await peekPage().locator('#reply').press('Enter'); // The draft came back with the thread.
     await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
-    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
-    await runHook({ session_id: REPLY.id, hook_event_name: 'UserPromptSubmit' });
+    await ownHook(call, { session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+    await ownHook(call, { session_id: REPLY.id, hook_event_name: 'UserPromptSubmit' });
     await peekPage().locator('#back').click();
     await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 3_000 }).toBe('working');
 
@@ -2128,11 +2139,13 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     setMode({ reply: 'Fine.', delayMs: 1_500 });
     await openThread(REPLY.title);
     await peekPage().locator('#reply').fill('One more thing');
+    const call = calls().length + 1;
     await peekPage().locator('#reply').press('Enter');
     await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
 
-    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' }); // The reply's own claude, as the real one sends.
-    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' }); // A terminal opening it.
+    // A terminal opening it, then the reply's own claude starting, as the real one does: it is told by its marker, not by order.
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+    await ownHook(call, { session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
 
     await expect.poll(composerVisible, { timeout: 8_000 }).toBe(false);
     expect(await openFootVisible()).toBe(true);
