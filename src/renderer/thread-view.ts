@@ -172,5 +172,5 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     openNote.textContent = opened ? replyHint : 'Couldn’t open the Claude app. Is it installed?';
   });
 
-  return { show, hide, follow, focus, setReleased: composer.setReleased, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
+  return { show, hide, follow, focus, setReleased: composer.setReleased, started: composer.started, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
 }

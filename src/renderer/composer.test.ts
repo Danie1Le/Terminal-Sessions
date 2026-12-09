@@ -180,3 +180,29 @@ describe('the composer (#62)', () => {
     expect(elements.noteText.textContent).toBe('Sent with claude on your own account');
   });
 });
+
+describe("the composer for a new session's first turn (#64)", () => {
+  const starting = { id: 's', canReply: false } as SessionSummary;
+
+  it('shows the first message and its answer streaming, Working, then Done, as for a reply', () => {
+    const { elements, composer, reply } = setUp();
+    composer.started('s', 'Set up the project');
+    composer.show(starting);
+
+    expect(elements.form.hidden).toBe(false);
+    expect(elements.noteText.textContent).toBe('Working…');
+    expect(elements.pending.hidden).toBe(false);
+    reply({ state: 'done', problem: null });
+    expect(elements.noteText.textContent).toBe('Done');
+  });
+
+  it('takes an update main sent before the page knew the id', () => {
+    const { elements, composer, reply } = setUp();
+    reply({ state: 'done', problem: null }); // A fast first turn, over before the start was answered.
+
+    composer.started('s', 'hi');
+    composer.show(starting);
+
+    expect(elements.noteText.textContent).toBe('Done');
+  });
+});
