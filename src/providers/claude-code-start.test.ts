@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createClaudeCodeProvider, projectFolder, type ClaudeCodeOptions } from './claude-code';
+import { createClaudeCodeProvider, type ClaudeCodeOptions } from './claude-code';
 import type { ThreadItem } from './provider';
 
 // Watched, never replaced: each test sees exactly how the runner started `claude`.
@@ -31,8 +31,10 @@ const calls = (): { args: string[]; cwd: string; stdin: string; replyMarker: str
   existsSync(log()) ? readFileSync(log(), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
 const setMode = (mode: object) => writeFileSync(modeFile(), JSON.stringify(mode));
 const START_ARGS = ['-p', '--session-id', ID, '--output-format', 'stream-json', '--verbose'];
+/** Claude Code's project folder for `cwd`, as the fake names it: each character not a letter or digit made `-`. */
+const claudeFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 /** Where Claude Code writes the new session's transcript. */
-const ownFile = () => join(configDir, 'projects', projectFolder(folder), `${ID}.jsonl`);
+const ownFile = () => join(configDir, 'projects', claudeFolder(folder), `${ID}.jsonl`);
 /** A log that fails the test: nothing is to be deleted. */
 const unexpectedLog = (message: string) => expect.fail(`deleted when it should keep: ${message}`);
 
@@ -240,6 +242,21 @@ describe('Claude Code Provider: start fails with a short note (#64)', () => {
     expect(logged).toEqual([expect.stringContaining(ownFile())]);
   });
 
+  it('when claude is not signed in in a folder whose path is over 200 characters: finds the transcript by its id, wherever Claude Code put it', async () => {
+    const long = join(scratch, 'a'.repeat(Math.max(10, 210 - scratch.length)));
+    mkdirSync(long);
+    expect(long.length).toBeGreaterThan(200);
+    // Claude Code cuts a long project folder name at 200 characters and adds a hash of the path.
+    const cut = join(configDir, 'projects', `${claudeFolder(long).slice(0, 200)}-1x2y3z`, `${ID}.jsonl`);
+    const user = { type: 'user', sessionId: ID, cwd: long, message: { role: 'user', content: 'hi' } };
+
+    const { problem, claude } = await start('hi', { cwd: long, options: { ...writesThenSignsOut({ [cut]: [user] }), log: () => {} } });
+
+    expect(problem).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(existsSync(cut)).toBe(false);
+    expect((await claude.list()).some(({ id }) => id === ID)).toBe(false);
+  });
+
   it('when claude crashes after answering: the session it wrote, answer and all, stays listed', async () => {
     setMode({ mode: 'crash' });
     const { problem, claude } = await start('hi', { options: { log: unexpectedLog } });
@@ -266,17 +283,9 @@ describe('Claude Code Provider: start fails with a short note (#64)', () => {
 describe('Claude Code Provider: a failed start keeps any transcript it can’t be sure is its own empty one (#64)', () => {
   const user = (id = ID) => ({ type: 'user', sessionId: id, cwd: folder, message: { role: 'user', content: 'hi' } });
 
-  it('one under the id we made, but in another project folder', async () => {
-    const elsewhere = join(configDir, 'projects', 'C--somewhere-else', `${ID}.jsonl`);
-    const { problem } = await start('hi', { options: { ...writesThenSignsOut({ [elsewhere]: [user()] }), log: unexpectedLog } });
-
-    expect(problem).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
-    expect(existsSync(elsewhere)).toBe(true);
-  });
-
   it('one in the start’s project folder under another id', async () => {
     const OTHER = '0f1e2d3c-4b5a-4968-8776-655443322110';
-    const other = join(configDir, 'projects', projectFolder(folder), `${OTHER}.jsonl`);
+    const other = join(configDir, 'projects', claudeFolder(folder), `${OTHER}.jsonl`);
     await start('hi', { options: { ...writesThenSignsOut({ [other]: [user(OTHER)] }), log: unexpectedLog } });
 
     expect(existsSync(other)).toBe(true);

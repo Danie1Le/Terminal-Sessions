@@ -43,8 +43,9 @@ beforeEach(() => {
   writeFileSync(transcript(), readFileSync(transcript(), 'utf8').replaceAll('C:\\\\work\\\\terminal-sessions', project.replaceAll('\\', '\\\\')));
 });
 afterEach(() => {
-  rmSync(configDir, { recursive: true, force: true });
-  rmSync(scratch, { recursive: true, force: true });
+  // A stopped claude's tool can hold its folder a moment longer on Windows (EBUSY): retry.
+  rmSync(configDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   vi.mocked(spawn).mockClear();
 });
 
