@@ -140,8 +140,9 @@ export type OverlayEvent =
    */
   | { type: 'sessionStartHook'; installed: boolean }
   /**
-   * The app's own reply process for this session exited, however it ended (#62): the Working it
-   * left goes, and unless another process opened the session meanwhile (`held`), none holds it.
+   * The app's own reply process for this session, or a new session's (#64), exited, however it
+   * ended (#62): the Working it left goes, also from its file, and unless another process opened the
+   * session meanwhile (`held`), none holds it.
    */
   | { type: 'replyEnded'; id: string; held: boolean }
   | { type: 'tick' };
@@ -225,6 +226,11 @@ export function createOverlay(clock: Clock): Overlay {
   let startHeard = false;
   /** The sessions whose SessionStart was heard under the current hooks and no SessionEnd since: only their end releases them. */
   const opened = new Set<string>();
+  /**
+   * When the app's own run for each session last ended (replyEnded), at most MAX_CODE_SESSIONS: a
+   * turn its file shows unanswered from before then is one that run left (a crash, a kill), over now.
+   */
+  const runEnded = new Map<string, number>();
 
   function release(id: string) {
     released.delete(id); // Re-insert: the oldest released goes first.
@@ -277,11 +283,12 @@ export function createOverlay(clock: Clock): Overlay {
    */
   function onTranscripts(sessions: TranscriptStatus[], now: number) {
     for (const { id, name, replying, preview, lastActivity } of sessions) {
-      if (replying) released.delete(id); // Something no hook reports is running a turn in it.
+      const left = (runEnded.get(id) ?? -Infinity) >= lastActivity; // The turn an ended run of ours left.
+      if (replying && !left) released.delete(id); // Something no hook reports is running a turn in it.
       const known = statuses.get(id);
       if (known?.from === 'hook' || replying === null) continue;
       if (replying) {
-        if (lastActivity + CODE_SESSION_EXPIRY_MS > now) track(id, 'working', 'transcript', lastActivity);
+        if (!left && lastActivity + CODE_SESSION_EXPIRY_MS > now) track(id, 'working', 'transcript', lastActivity);
       } else if (known?.status === 'working') {
         track(id, 'done', 'transcript', now);
         announce(id, 'done', { name, preview }, now);
@@ -439,6 +446,9 @@ export function createOverlay(clock: Clock): Overlay {
         case 'replyEnded':
           // The app's own child: it has exited, whatever hooks it did or didn't send.
           forgetStatus(event.id);
+          runEnded.delete(event.id);
+          runEnded.set(event.id, now);
+          if (runEnded.size > MAX_CODE_SESSIONS) runEnded.delete(runEnded.keys().next().value!);
           // Held: the other process's start still stands, so its own end releases the session.
           if (event.held) break;
           opened.delete(event.id);
