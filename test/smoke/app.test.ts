@@ -2037,7 +2037,13 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     expect(await openFootVisible()).toBe(true);
   });
 
-  it('shows the composer once the session ends (SessionEnd), and Open Claude again once it is opened again (SessionStart)', async () => {
+  it('shows the composer once the session is heard to open and end (SessionStart, SessionEnd), and Open Claude again once it is opened again', async () => {
+    // An end with no start heard: whatever opened it, unheard, may still hold it.
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionEnd' });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(await composerVisible()).toBe(false);
+
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
     await runHook({ session_id: REPLY.id, hook_event_name: 'SessionEnd' });
     await expect.poll(composerVisible, { timeout: 3_000 }).toBe(true);
     expect(await openFootVisible()).toBe(false);
@@ -2099,12 +2105,14 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     expect(await peekPage().locator('#reply').inputValue()).toBe('Try once more');
     expect(await pendingSteps()).toEqual([]);
 
-    // A crash midway, after its prompt hook said Working, as the real claude's would.
+    // A crash midway, after its start and prompt hooks, as the real claude's would send them; a
+    // crash sends no SessionEnd, yet the app's own claude has exited, so it is released and Idle.
     setMode({ mode: 'crash', delayMs: 1_500 });
     await peekPage().locator('#back').click();
     await openThread(REPLY.title);
     await peekPage().locator('#reply').press('Enter'); // The draft came back with the thread.
     await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
     await runHook({ session_id: REPLY.id, hook_event_name: 'UserPromptSubmit' });
     await peekPage().locator('#back').click();
     await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 3_000 }).toBe('working');
@@ -2123,7 +2131,8 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     await peekPage().locator('#reply').press('Enter');
     await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
 
-    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' }); // The reply's own claude, as the real one sends.
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' }); // A terminal opening it.
 
     await expect.poll(composerVisible, { timeout: 8_000 }).toBe(false);
     expect(await openFootVisible()).toBe(true);
