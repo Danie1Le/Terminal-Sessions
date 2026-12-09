@@ -373,6 +373,7 @@ window.peek.onSessions((next) => {
   openPeekSession();
 });
 window.peek.onView((view) => {
+  thread.setReleased(view.released); // A composer only for a session no process holds (#62).
   if (JSON.stringify(view.statuses) !== JSON.stringify(statuses)) {
     statuses = view.statuses;
     draw();

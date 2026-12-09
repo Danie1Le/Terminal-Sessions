@@ -24,3 +24,10 @@
   background: var(--ts-status-done);
   box-shadow: inset 0 0 0 1px var(--ts-dot-edge);
 }
+
+/* A Working dot's pulse: the Indicator's and a running reply's in the Peek. */
+@keyframes ts-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
