@@ -1,7 +1,7 @@
 {
   "name": "terminal-sessions",
   "version": "0.1.0",
-  "description": "Always-available overlay for reading and replying to Claude Chats and Code sessions",
+  "description": "Always-available overlay for following and replying to this computer's Code sessions",
   "private": true,
   "main": "dist/main.js",
   "type": "commonjs",

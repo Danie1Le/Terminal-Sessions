@@ -69,7 +69,7 @@ npm start
 ```sh
 npm run typecheck   # TypeScript, no emit
 npm test            # unit tests (the Overlay state machine); runs in CI
-npm run test:smoke  # builds, launches the real app and checks the Indicator and Peek windows; needs a display; runs on the fixture Claude config folder (`test/fixtures/claude-config`) with a fake `claude` first on PATH, so no network and no tokens
+npm run test:smoke  # builds, launches the real app and checks the Indicator and Peek windows; needs a display; runs on the fixture Claude config folder (`test/fixtures/claude-config`) with a fake `claude` first on PATH, so no network and no tokens; it logs every request the run makes and checks none went to claude.ai or anthropic.com
 ```
 
 The main process polls the cursor position for hover; the smoke test feeds it a fake cursor, so it can't see OS-level pointer behaviour. Check these by hand after `npm start` (Windows 11 and macOS):
@@ -113,7 +113,7 @@ The hotkey (#5), by hand:
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
-- `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook forwarder (`hook-forwarder.ts`), channel (`hook-channel.ts`) and adapter (`hook-adapter.ts`), the old claude.ai view (`claude-view.ts`, `claude-preload.ts`, `draft.ts`; unused since #56, removed by #61), the claude.ai page rules (`claude-policy.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
+- `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook forwarder (`hook-forwarder.ts`), channel (`hook-channel.ts`) and adapter (`hook-adapter.ts`), Open Claude's one fixed link (`claude-app.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
 - `src/providers/` the Provider seam (`provider.ts`) and the Claude Code Provider, which reads its transcript files.
 - `src/shared/` the IPC contract between the main process and the overlay's pages.
 - `src/renderer/` the Indicator page, the Peek's Session list, the Settings page, `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the Peek's Theme tokens).
