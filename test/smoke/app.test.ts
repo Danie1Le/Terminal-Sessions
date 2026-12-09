@@ -132,6 +132,9 @@ function transcriptLine(sessionId: string, cwd: string, entry: object, timestamp
 /** The Peek's own page (peek.html). */
 const peekPage = () => app.windows().find((p) => p.url().endsWith('peek.html'))!;
 
+/** Which of the Peek's two views is showing: the list or a thread. */
+const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
+
 /**
  * Moves the app's cursor, as `screen.getCursorScreenPoint` reports it to the main process, to a
  * point relative to the primary display's work area. The real cursor is left alone and ignored.
@@ -563,7 +566,6 @@ describe('Thread view (#58)', SEQUENTIAL, () => {
       ),
     );
   const row = (title: string) => peekPage().locator('#sessions .row', { hasText: title });
-  const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
   /** Whether the thread is scrolled to its newest step. */
   const atNewest = () =>
     peekPage().evaluate(() => {
@@ -1056,7 +1058,12 @@ async function forgetStatuses(...ids: string[]) {
 
 // Sequential: the second test waits out the card the first one brought up.
 describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
-  afterAll(() => forgetStatuses('s1', 's2'), 30_000);
+  let found: Edge;
+  beforeAll(() => (found = currentEdge()));
+  afterAll(async () => {
+    await forgetStatuses('s1', 's2', 'side-left', 'side-right');
+    await useEdge(found);
+  }, 30_000);
 
   it('shows the Done card beside the Indicator with the Code session name and a preview of the reply', async () => {
     // A pointer resting on the dots would hold the Indicator up.
@@ -1076,14 +1083,6 @@ describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
     expect(await dotLook()).toEqual({ hollow: true, scaled: true });
     expect(await card().locator('.card-name').textContent()).toBe('overlay');
     expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass. More.');
-    // The card sits beside the dots on the screen's side (right of them on the left edge, left of
-    // them on the right edge), inside the click-through window, whichever edge earlier tests left.
-    const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
-    const width = await page.evaluate(() => window.innerWidth);
-    if (dots.x < width / 2) expect(box.x).toBeGreaterThan(dots.x + dots.width);
-    else expect(box.x + box.width).toBeLessThan(dots.x);
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
   });
 
   it('hides the card after about 5 s, and turns the dots blue when another Code session Needs approval', async () => {
@@ -1093,6 +1092,23 @@ describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
 
     await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
+  });
+
+  // The card sits beside the dots on the screen's side (right of them on the left edge, left of them
+  // on the right edge), inside the click-through window: on each edge, whichever the app was left on.
+  it.each(['left', 'right'] as const)('puts the Done card on the screen side of the dots on the %s edge', async (edge) => {
+    await moveCursorAway();
+    await useEdge(edge);
+    await runHook({ session_id: `side-${edge}`, hook_event_name: 'Stop', last_assistant_message: 'Placed.' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+
+    const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
+    const width = await page.evaluate(() => window.innerWidth);
+    if (edge === 'left') expect(box.x).toBeGreaterThan(dots.x + dots.width);
+    else expect(box.x + box.width).toBeLessThan(dots.x);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
   });
 
   it('when the app is not running, the forwarder passes nothing on and exits 0 at once', async () => {
@@ -1150,7 +1166,6 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
         }),
       ),
     );
-  const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
   /**
    * Clicks the Done card with the app's cursor away from it, so only the click can open the Peek
    * (no hover); the Peek then closes on its own, as the pointer isn't on it. Resolves once it was shown.
@@ -1243,7 +1258,7 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
     await stop('Finished while closed.');
     await expect.poll(spike, { timeout: 3_000 }).toBe('done');
     await peekPage().waitForTimeout(1_000);
-    expect(await spike()).toBe('done'); // Still: the thread behind the closed Peek wasn't read.
+    expect(await spike()).toBe('done'); // Still: nothing reads a Done while the Peek is closed.
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 6_000 }).toBe('hidden');
     await hoverIndicatorUntilPeekOpens();
 
@@ -1523,7 +1538,6 @@ describe('Tabs, the 48-hour rule and search (#57)', SEQUENTIAL, () => {
   const tabsState = () => peek().$$eval('[role="tab"]', (tabs) => tabs.map((tab) => `${tab.id}:${tab.getAttribute('aria-selected')}:${tab.tabIndex}`));
   const focused = () => peek().evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? document.activeElement?.id ?? null);
   const note = () => peek().locator('#hidden-note');
-  const showing = () => peek().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
   const statusesOf = () => peek().$$eval('#sessions > li:not(.group)', (items) => items.map((li) => li.dataset.status));
   const openTab = (name: string) => peek().locator('[role="tab"]', { hasText: name }).click();
   /** Gives the open Peek keyboard focus, as the hotkey does. */
@@ -1922,9 +1936,13 @@ describe('Tabs, the 48-hour rule and search (#57)', SEQUENTIAL, () => {
 });
 
 describe('Background behaviour (#10)', () => {
-  it('re-places the overlay on the chosen edge when the primary display changes', async () => {
+  let found: Edge;
+  beforeAll(() => (found = currentEdge()));
+  afterAll(() => useEdge(found));
+
+  it.each(['left', 'right'] as const)('re-places the overlay on the %s edge when the primary display changes', async (edge) => {
     // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the saved edge stays.
-    const edge = currentEdge();
+    await useEdge(edge);
     /** Where the Indicator window's outer side is: the work area's left on the left edge, its right on the right. */
     const side = ({ x, width }: Electron.Rectangle) => (edge === 'left' ? x : x + width);
     const moved = await app.evaluate(({ BrowserWindow, screen }, titles) => {
@@ -2056,7 +2074,7 @@ describe('Global hotkey (#5)', () => {
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
-    await expect.poll(() => peekPage().locator('#thread').isHidden()).toBe(true); // Closing went back to the list (#91 ruling).
+    await expect.poll(showing).toEqual({ list: true, thread: false }); // Closing went back to the list (#91 ruling).
   });
 });
 
@@ -2199,6 +2217,10 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     const consent = await freshWindow('consent.html');
 
     await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
+    // Its Status dots (the Done one too) carry no hairline: the page never drew one.
+    const edges = await consent.$$eval('.entry .status-dot', (dots) => dots.map((dot) => [(dot as HTMLElement).dataset.status, getComputedStyle(dot).boxShadow]));
+    expect(edges.map(([status]) => status)).toContain('done');
+    expect(edges.filter(([, shadow]) => shadow !== 'none')).toEqual([]);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
     expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
     // This executable as the forwarder, in exec form; from a checkout, Electron runs the built main.js.
@@ -2464,19 +2486,23 @@ describe('Themes (#59)', SEQUENTIAL, () => {
   const settingsPage = () => app.windows().find((p) => p.url().endsWith('settings.html'))!;
   const themeOf = (p: Page) => p.evaluate(() => document.documentElement.dataset.theme);
   const groundOf = (p: Page) => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  /** Each Status's dot as a page draws it, from a row-shaped probe dropped in and taken out again. */
-  const statusDots = (p: Page) =>
-    p.evaluate(() =>
-      Object.fromEntries(
-        ['working', 'needs-approval', 'done'].map((status) => {
-          const probe = document.createElement('div');
-          probe.innerHTML = `<span class="status"><span class="status-dot" data-status="${status}"></span></span>`;
-          document.body.append(probe);
-          const colour = getComputedStyle(probe.querySelector('.status-dot')!).backgroundColor;
-          probe.remove();
-          return [status, colour];
-        }),
-      ),
+  /** The hairline round a dot, as drawn (tokens.css --ts-dot-edge): Peek rows and the Done card; Settings previews on Done only; the consent screen none. */
+  const EDGE = 'rgba(0, 0, 0, 0.28) 0px 0px 0px 1px inset';
+  /** Each Status's dot, one style property of it, as a page draws it, from a row-shaped probe dropped in and taken out again. */
+  const statusDots = (p: Page, property: 'backgroundColor' | 'boxShadow' = 'backgroundColor') =>
+    p.evaluate(
+      (property) =>
+        Object.fromEntries(
+          ['working', 'needs-approval', 'done'].map((status) => {
+            const probe = document.createElement('div');
+            probe.innerHTML = `<span class="status"><span class="status-dot" data-status="${status}"></span></span>`;
+            document.body.append(probe);
+            const value = getComputedStyle(probe.querySelector('.status-dot')!)[property];
+            probe.remove();
+            return [status, value];
+          }),
+        ),
+      property,
     );
   /** Loads each face in a page; resolves with how many of the page's own @font-face files loaded for it. */
   const facesLoaded = (p: Page, families: string[]) =>
@@ -2577,6 +2603,10 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       // Orange, white and blue mean the same Status in every Theme; the dots' strip doesn't change.
       expect(await statusDots(peekPage())).toEqual(STATUS);
       expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).backgroundColor)).toBe(STATUS.done);
+      // Hairlines too (a refactor of the dot once moved them): every Peek row dot and the card's have one; Settings' previews only on Done.
+      expect(await statusDots(peekPage(), 'boxShadow')).toEqual({ working: EDGE, 'needs-approval': EDGE, done: EDGE });
+      expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).boxShadow)).toBe(EDGE);
+      expect(await settingsPage().$$eval('.sample .status-dot', (dots) => dots.map((dot) => getComputedStyle(dot).boxShadow))).toEqual(Array(3).fill(['none', 'none', EDGE]).flat());
       expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
       // The Indicator window stays see-through away from the strip and the card.
       expect((await capture(INDICATOR, null, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 })).alpha).toBe(0);
@@ -2604,8 +2634,12 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(list.pixel).toBe(look.ground);
       expect((await capture(PEEK, null, { x: width - 20, y: 60 })).pixel).toBe(look.surface);
       // The tabs with their counts, the 48-hour rule's note, and a search that finds the hidden session (spec #54).
-      expect(await peekPage().locator('[role="tab"] .count').allTextContents()).toEqual([expect.stringMatching(/^\d+$/), expect.stringMatching(/^\d+$/), expect.stringMatching(/^\d+$/)]);
-      await expect.poll(() => peekPage().locator('#hidden-note').textContent(), { timeout: 5_000 }).toMatch(/older sessions? (is|are) hidden here/);
+      // The three fixture sessions are the rows: the 48-hour rule hides the old one, and the note and counts say so.
+      const listed = () => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
+      expect(await listed()).toHaveLength(3);
+      expect(await listed()).not.toContain(OLD_TITLE);
+      expect(await peekPage().locator('[role="tab"] .count').allTextContents()).toEqual(['3', '2', '1']); // All, Needs you (the Approval and the Done), Working.
+      await expect.poll(() => peekPage().locator('#hidden-note').textContent(), { timeout: 5_000 }).toBe('1 older session is hidden here. Search finds it.');
       await peekPage().locator('#search').fill('old session in every');
       await expect.poll(() => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent))).toEqual([OLD_TITLE]);
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
@@ -2738,7 +2772,7 @@ describe('No request to claude.ai (#61)', () => {
     const requests = readFileSync(networkLog, 'utf8').split('\n').filter(Boolean);
     const fonts = requests.filter((url) => url.endsWith('.woff2')).map((url) => url.split('/').at(-2));
 
-    // Each Theme picked above drew in its own faces, from dist/assets/fonts.
+    // Every face the Themes declare loads from dist/assets/fonts (this describe's beforeAll loads each).
     expect(new Set(fonts)).toEqual(new Set(['geist', 'geist-mono', 'ibm-plex-sans', 'ibm-plex-mono', 'public-sans', 'jetbrains-mono']));
     expect(requests.filter((url) => url.endsWith('.woff2') || url.endsWith('.css')).every((url) => url.startsWith('file:'))).toBe(true);
     // No font, style or anything else came from anywhere but the app's own files: no host was even looked up.

@@ -90,8 +90,9 @@ type EmptyNote = 'no-sessions' | 'no-match' | 'empty-tab' | null;
  * clock so the 48-hour edge is tested by hand: `sessions` (newest first, kept so within each group)
  * sorted into the tab's groups, empty ones left out. A search keeps the sessions whose title or
  * project holds each of its words; on All it also finds the hidden ones, under Older. `counts` are
- * the rows each tab draws (not searching); `hidden` is how many
- * older sessions the 48-hour rule hides, said on All and only while not searching. Each `kept`
+ * each tab's sessions, each counted once in the group the open tab draws it in (not searching);
+ * `hidden` is how many older sessions the 48-hour rule hides, said on All and only while not
+ * searching. Each `kept`
  * session (opened from the list in this Peek: its id and the group its row was in then) stays in
  * that group, listed in its place, though reading it (or any change) would move or hide it, so
  * nothing goes from under the reader and Back finds its row (#57 ruling). Only while that group is
