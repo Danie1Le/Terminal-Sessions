@@ -31,6 +31,8 @@ await Promise.all([
     platform: 'browser',
     format: 'iife',
     target: 'chrome130',
+    // The Themes' fonts stay files in dist/assets/fonts, beside their licences (fonts.css).
+    external: ['*.woff2'],
   }),
 ]);
 await cp('src/renderer/indicator.html', 'dist/renderer/indicator.html');
