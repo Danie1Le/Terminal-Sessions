@@ -125,8 +125,16 @@ export type OverlayEvent =
   | { type: 'sessionRead'; id: string }
   /** The user clicked the Done card (#60). */
   | { type: 'cardClicked' }
-  /** A Code session ended (closed, cleared or switched away from): its Status no longer counts. */
+  /**
+   * A Code session ended (closed, cleared or switched away from): its Status no longer counts, and
+   * no process holds it until a later hook event says one does (#62).
+   */
   | { type: 'codeSessionEnded'; id: string }
+  /**
+   * Whether our SessionStart hook is in the Claude Code settings (#62). Without it a session opened
+   * again in a terminal goes unheard until its first prompt, so no session counts as released.
+   */
+  | { type: 'sessionStartHook'; installed: boolean }
   | { type: 'tick' };
 
 /** Statuses from least to most important: the Indicator shows the most important one (spec #1). */
@@ -153,6 +161,12 @@ export interface OverlayView {
    * to stay where it was, and while closed.
    */
   peekSession: string | null;
+  /**
+   * The Code sessions no process holds (#62, research 0003): their newest hook event was SessionEnd,
+   * and their file shows no turn under way since. Only these may be sent a reply from the Peek:
+   * resuming a session another process holds forks its transcript. Oldest released first.
+   */
+  released: string[];
 }
 
 /** A running Overlay state machine. */
@@ -192,6 +206,16 @@ export function createOverlay(clock: Clock): Overlay {
   let card: { shown: Card; until: number; id: string } | null = null;
   /** The session the open Peek was opened on (OverlayView.peekSession). */
   let peekSession: string | null = null;
+  /** The sessions whose newest hook event was SessionEnd, oldest first, at most MAX_CODE_SESSIONS (OverlayView.released). */
+  const released = new Set<string>();
+  /** Whether a session going held again would be heard (the SessionStart hook is installed). */
+  let startHeard = false;
+
+  function release(id: string) {
+    released.delete(id); // Re-insert: the oldest released goes first.
+    released.add(id);
+    if (released.size > MAX_CODE_SESSIONS) released.delete(released.values().next().value!);
+  }
 
   function rankStatuses() {
     let top = 0; // A loop, not Math.max(...spread), which throws on a huge map.
@@ -233,6 +257,7 @@ export function createOverlay(clock: Clock): Overlay {
    */
   function onTranscripts(sessions: TranscriptStatus[], now: number) {
     for (const { id, name, replying, preview, lastActivity } of sessions) {
+      if (replying) released.delete(id); // Something no hook reports is running a turn in it.
       const known = statuses.get(id);
       if (known?.from === 'hook' || replying === null) continue;
       if (replying) {
@@ -363,6 +388,7 @@ export function createOverlay(clock: Clock): Overlay {
           if (!pointerInHotZone) hideAt = now + AUTO_HIDE_MS;
           break;
         case 'status':
+          released.delete(event.id); // Any hook event but SessionEnd comes from a process holding it.
           track(event.id, event.status, 'hook', now);
           announce(event.id, event.status, { name: event.name, preview: event.preview }, now);
           break;
@@ -382,6 +408,10 @@ export function createOverlay(clock: Clock): Overlay {
           // A card already up for it stays its ~5 s: the reply it announces is still there to read.
           // A Done lasts until it is opened (#60), so /clear or exit doesn't drop an unread one.
           if (statuses.get(event.id)?.status !== 'done') statuses.delete(event.id);
+          release(event.id);
+          break;
+        case 'sessionStartHook':
+          startHeard = event.installed;
           break;
         case 'tick':
           for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);
@@ -402,6 +432,7 @@ export function createOverlay(clock: Clock): Overlay {
       // All false while closed: they are only set while open, and cleared on close.
       peekOpacity: pointerInPeek || peekFocused || summoned ? 'active' : 'idle',
       peekSession,
+      released: startHeard ? [...released] : [],
     }),
     nextWakeAt: () => {
       let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);

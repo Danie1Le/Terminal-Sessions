@@ -1570,3 +1570,88 @@ describe('Status from transcript files, for sessions no hook reports (#60)', () 
     expect(overlay.view().statuses).toEqual({ new: 'done' });
   });
 });
+
+describe('Which Code sessions no process holds (#62)', () => {
+  /** An overlay told that the SessionStart hook is in the Claude Code settings, so a session going held again is heard. */
+  function hooked() {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch({ type: 'sessionStartHook', installed: true });
+    return { clock, overlay };
+  }
+  const report = (id: string, status: Status): StatusEvent & { type: 'status' } => ({ type: 'status', id, name: id, status, preview: null });
+
+  it('releases a session whose newest hook event is SessionEnd', () => {
+    const { overlay } = hooked();
+    overlay.dispatch(report('a', 'working'));
+    overlay.dispatch(report('a', 'done'));
+
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+
+    expect(overlay.view().released).toEqual(['a']);
+  });
+
+  it('holds it again on any later hook event: a start, a prompt, a tool, an Approval, a reply', () => {
+    for (const status of ['idle', 'working', 'needs-approval', 'done'] as const) {
+      const { overlay } = hooked();
+      overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+
+      overlay.dispatch(report('a', status));
+
+      expect(overlay.view().released).toEqual([]);
+    }
+  });
+
+  it('releases nothing it has heard no hook event for, nor a session still running', () => {
+    const { overlay } = hooked();
+    overlay.dispatch(report('a', 'working'));
+    overlay.dispatch(report('b', 'done'));
+
+    expect(overlay.view().released).toEqual([]);
+  });
+
+  it('releases nothing while the SessionStart hook is not installed: a session opened again would go unheard', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+    expect(overlay.view().released).toEqual([]);
+
+    overlay.dispatch({ type: 'sessionStartHook', installed: true });
+    expect(overlay.view().released).toEqual(['a']);
+
+    overlay.dispatch({ type: 'sessionStartHook', installed: false });
+    expect(overlay.view().released).toEqual([]);
+  });
+
+  it('holds a released session again when its file shows a turn under way: something with no hooks is writing to it', () => {
+    const { clock, overlay } = hooked();
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'b' });
+    const file = (id: string, replying: boolean | null): TranscriptStatus => ({ id, name: id, replying, preview: null, lastActivity: clock.now() });
+
+    overlay.dispatch({ type: 'transcripts', sessions: [file('a', true), file('b', false)] });
+
+    expect(overlay.view().released).toEqual(['b']);
+    overlay.dispatch({ type: 'transcripts', sessions: [file('b', null)] });
+    expect(overlay.view().released).toEqual(['b']);
+  });
+
+  it(`keeps at most ${MAX_CODE_SESSIONS} released sessions, letting the one released longest ago go`, () => {
+    const { overlay } = hooked();
+    for (let i = 0; i <= MAX_CODE_SESSIONS; i++) overlay.dispatch({ type: 'codeSessionEnded', id: `s${i}` });
+
+    const { released } = overlay.view();
+    expect(released).toHaveLength(MAX_CODE_SESSIONS);
+    expect(released).not.toContain('s0');
+    expect(released).toContain(`s${MAX_CODE_SESSIONS}`);
+  });
+
+  it('keeps a session released through Peek opens and closes and the passing of time', () => {
+    const { clock, overlay } = hooked();
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+    overlay.dispatch({ type: 'hotkeyPressed' });
+    overlay.dispatch({ type: 'escPressed' });
+    clock.advance(CODE_SESSION_EXPIRY_MS * 2);
+    overlay.dispatch({ type: 'tick' });
+
+    expect(overlay.view().released).toEqual(['a']);
+  });
+});
