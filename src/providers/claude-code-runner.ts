@@ -25,11 +25,36 @@ export interface ClaudeCommand {
 export const replyArgs = (id: string) => ['-p', '--resume', id, '--output-format', 'stream-json', '--verbose'];
 
 /**
- * Variables a `claude` started from inside another Claude Code session inherits, which would change
- * what it does: mark it a child (transcript saving off), refuse to nest, or stamp its lines as run by
- * another host (the desktop app). The reply is the user's own, from a terminal-run session.
+ * The CLAUDE_CODE_* variables a user sets to configure Claude Code (code.claude.com/docs,
+ * "Environment variables"), which a reply keeps.
  */
-const INHERITED = new Set(['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_CHILD_SESSION']);
+const USER_SET = new Set([
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_SKIP_BEDROCK_AUTH',
+  'CLAUDE_CODE_SKIP_VERTEX_AUTH',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'CLAUDE_CODE_API_KEY_HELPER_TTL_MS',
+  'CLAUDE_CODE_CLIENT_CERT',
+  'CLAUDE_CODE_CLIENT_KEY',
+  'CLAUDE_CODE_CLIENT_KEY_PASSPHRASE',
+  'CLAUDE_CODE_GIT_BASH_PATH',
+  'CLAUDE_CODE_SHELL',
+  'CLAUDE_CODE_SHELL_PREFIX',
+  'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+]);
+
+/**
+ * Whether `name` is a variable that a Claude Code host sets for the processes it starts, which a
+ * `claude` started from the app would inherit if the app itself was started from inside a Code
+ * session (a terminal in the desktop app, say): the host's session id, its messaging socket and
+ * token, a child-session mark (transcript saving off), its entrypoint (the lines' host stamp). The
+ * reply is a fresh run of the user's own `claude`, as a new terminal would start it.
+ */
+const inherited = (name: string) =>
+  name === 'CLAUDECODE' || name === 'CLAUDE_PID' || name === 'CLAUDE_EFFORT' || name.startsWith('CLAUDE_AGENT_SDK_') || (name.startsWith('CLAUDE_CODE_') && !USER_SET.has(name));
 
 /** The longest stdout line kept while waiting for its end; Claude Code's lines are far shorter. */
 const LINE_MAX = 8 * 1024 * 1024;
@@ -127,9 +152,9 @@ export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onStep
   });
 }
 
-/** `env` without the variables INHERITED from a Claude Code session the app may have been started in. */
+/** `env` without the variables a Claude Code session the app may have been started in passes on (inherited). */
 function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !INHERITED.has(name.toUpperCase())));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !inherited(name.toUpperCase())));
 }
 
 /**

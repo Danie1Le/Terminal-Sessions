@@ -95,12 +95,12 @@ describe('Claude Code Provider: send (#62)', () => {
   /** This test process's own environment less any CLAUDE* variable (the agent running it may set some). */
   const withoutClaude = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^CLAUDE/i.test(name)));
 
-  it('gives claude none of the variables that would mark it a child of another Claude Code, or stamp its lines as another host', async () => {
+  it('gives claude none of the variables a Claude Code host passes its children (session, messaging, child mark, entrypoint), only the user settings', async () => {
     await send(TERMINAL, 'hi', {
-      env: { ...withoutClaude, CLAUDE_CONFIG_DIR: configDir, FAKE_CLAUDE_LOG: log(), CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_CODE_CHILD_SESSION: '1', CLAUDE_CODE_USE_BEDROCK: '1' },
+      env: { ...withoutClaude, CLAUDE_CONFIG_DIR: configDir, FAKE_CLAUDE_LOG: log(), CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_CODE_CHILD_SESSION: '1', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_SESSION_ID: 'host', CLAUDE_CODE_MESSAGING_TOKEN: 'secret', CLAUDE_PID: '42', CLAUDE_AGENT_SDK_VERSION: '1', CLAUDE_CODE_GIT_BASH_PATH: 'C:\\Git\\bin\\bash.exe' },
     });
 
-    expect(calls()[0].claudeEnv.sort()).toEqual(['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR']);
+    expect(calls()[0].claudeEnv.sort()).toEqual(['CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR']);
   });
 
   it.each([

@@ -11,10 +11,10 @@
 //       apart, and appends the prompt and the reply to the session's transcript, but only under
 //       CLAUDE_CONFIG_DIR: never a real ~/.claude
 //   { "mode": "signed-out" }  ends with an error result asking to log in, exit code 1
-//   { "mode": "crash" }       streams a start, then dies with exit code 3 and no result
+//   { "mode": "crash", "delayMs": 0 }  streams a start, then dies after `delayMs` with exit code 3 and no result
 //   { "mode": "exit" }        writes to stderr only and exits with code 2
 //   { "mode": "hang" }        streams a start, then never ends
-const { appendFileSync, existsSync, readFileSync, readdirSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, readdirSync, writeSync } = require('node:fs');
 const { join } = require('node:path');
 
 const args = process.argv.slice(2);
@@ -35,7 +35,8 @@ if (process.env.FAKE_CLAUDE_LOG) {
 const modeFile = process.env.FAKE_CLAUDE_MODE_FILE;
 const { mode = 'reply', reply = 'OK', delayMs = 0 } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
 const id = args[args.indexOf('--resume') + 1];
-const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+// Written at once, line by line, as Claude Code streams: process.stdout may hold a pipe's writes back.
+const out = (line) => writeSync(1, `${JSON.stringify(line)}\n`);
 const assistant = (text) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, parent_tool_use_id: null, session_id: id });
 const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -62,7 +63,10 @@ async function run() {
     out({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login', session_id: id });
     process.exit(1);
   }
-  if (mode === 'crash') process.exit(3);
+  if (mode === 'crash') {
+    await later(delayMs);
+    process.exit(3);
+  }
   if (mode === 'hang') return setInterval(() => {}, 60_000);
   const half = Math.ceil(reply.length / 2);
   out(assistant(reply.slice(0, half)));
