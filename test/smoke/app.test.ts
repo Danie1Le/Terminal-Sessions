@@ -2331,6 +2331,45 @@ describe('Claude Code hooks consent (#7)', () => {
   });
 });
 
+describe('Theme tokens (#59)', () => {
+  /** Ink ledger as mockup C draws it: the Peek's frame, its face, and the Done card's ink. */
+  const INK = { ground: 'rgb(236, 239, 243)', card: 'rgb(10, 10, 10)' };
+  /** The fixed Status colours (tokens.css): the same in every Theme. */
+  const STATUS = { working: 'rgb(255, 159, 10)', 'needs-approval': 'rgb(10, 132, 255)', done: 'rgb(245, 245, 247)' };
+  const groundOf = (p: Page) => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  /** Each Status's dot as the Peek draws it, from a row-shaped probe dropped in and taken out again. */
+  const statusDots = (p: Page) =>
+    p.evaluate(() =>
+      Object.fromEntries(
+        ['working', 'needs-approval', 'done'].map((status) => {
+          const probe = document.createElement('div');
+          probe.dataset.status = status;
+          probe.innerHTML = '<span class="status"><span class="dot"></span></span>';
+          document.body.append(probe);
+          const colour = getComputedStyle(probe.querySelector('.dot')!).backgroundColor;
+          probe.remove();
+          return [status, colour];
+        }),
+      ),
+    );
+
+  it('draws the Peek and the Done card in Ink ledger, with the fixed Status colours', async () => {
+    expect(await groundOf(peekPage())).toBe(INK.ground);
+    expect(await peekPage().evaluate(() => getComputedStyle(document.body).fontFamily)).toMatch(/^Geist,/);
+    expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(INK.card);
+    expect(await page.$eval('#card', (card) => getComputedStyle(card).fontFamily)).toMatch(/^Geist,/);
+    expect(await statusDots(peekPage())).toEqual(STATUS);
+    expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
+  });
+
+  it('keeps Ink ledger when the OS asks for a dark colour scheme', async () => {
+    await peekPage().emulateMedia({ colorScheme: 'dark' });
+    expect(await peekPage().evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true);
+    expect(await groundOf(peekPage())).toBe(INK.ground);
+    await peekPage().emulateMedia({ colorScheme: null });
+  });
+});
+
 // Last, so it covers the whole run above, in this copy and every one launchCopy starts: the Peek
 // opened by hover, hotkey and Done card, threads opened, Settings and the consent window shown.
 describe('No request to claude.ai (#61)', () => {

@@ -1,4 +1,28 @@
 @import './local-page.css';
+@import './themes.css';
+
+/* Settings draws in the Theme (#59): the app-window tokens local-page.css and the rules below use
+   take the Theme's colours. (The consent window keeps tokens.css's dark ones.) */
+:root {
+  color-scheme: var(--ts-theme-scheme);
+  --ts-surface-opaque: var(--ts-theme-surface);
+  --ts-text: var(--ts-theme-text);
+  --ts-text-secondary: var(--ts-theme-muted);
+  --ts-field: var(--ts-theme-raised);
+  --ts-field-hover: var(--ts-theme-border);
+  --ts-keycap: var(--ts-theme-border);
+  --ts-ring: var(--ts-theme-control-border);
+  --ts-focus: var(--ts-theme-accent);
+}
+
+html,
+body {
+  font-family: var(--ts-theme-font);
+}
+
+code {
+  font-family: var(--ts-theme-mono);
+}
 
 /* The Settings window: each setting a heading, help and its control, saving itself as it changes. */
 section + section {

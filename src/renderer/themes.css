@@ -1,18 +1,23 @@
 @import './fonts.css';
 
 /*
- * Peek Themes (spec #54): every Theme shares one layout, the Framed-sheet layout of mockup A
- * (peek.css), and sets only these tokens, its colours and type. Ink ledger (mockup C) is the default
- * and, for now, the only Theme; the Themes ticket (#59) adds the Framed sheet and Terminal dark
- * Themes as blocks that override these; every Theme's faces are bundled (fonts.css). Status colours are not Theme
- * tokens: they live in tokens.css, the same in every Theme.
+ * Themes (spec #54, #59): one set of colours and type each, over the one Framed-sheet layout of
+ * mockup A (peek.css). The Peek, the Done card (indicator.css) and Settings draw with these tokens.
+ * `<html data-theme>` picks a Theme (shared/themes.ts); with none, Ink ledger. A block on any
+ * element re-themes its subtree.
+ * Status colours are not Theme tokens: they live in tokens.css, the same in every Theme.
+ * Every block sets every token; themes.test.ts checks that, and each text and control pair's
+ * WCAG AA contrast, from this file.
  */
-:root {
-  color-scheme: light;
+
+/* Ink ledger (mockup C), the default: ink on paper, one blue for what needs you. */
+:root,
+[data-theme='ink-ledger'] {
+  --ts-theme-scheme: light;
   /* The frame around the sheet, and the sheet the list sits on. */
   --ts-theme-ground: #eceff3;
   --ts-theme-surface: #ffffff;
-  /* Provider marks and other quiet fills on the sheet. */
+  /* Provider marks, tool steps and other quiet fills on the sheet. */
   --ts-theme-raised: #f3f4f6;
   --ts-theme-border: #e3e5e8;
   /* Hairlines between rows. */
@@ -20,28 +25,117 @@
   /* Under the pointer: a row, the back button. */
   --ts-theme-hover: #f6f7f8;
   --ts-theme-text: #0a0a0a;
-  /* Secondary text: 6.4:1 on the sheet, 5.6:1 on the ground. */
   --ts-theme-muted: #5c5f63;
-  /* The one hue: the brand mark, the keyboard focus ring and a session that Needs approval (6.1:1 on the sheet). */
+  /* The Theme's one hue: the brand mark, the open tab's rule and the keyboard focus ring. */
   --ts-theme-accent: #1d5fbf;
+  /* Needs approval in words, a blue that reads on the sheet; the dot keeps the fixed Status blue (#60 ruling). */
+  --ts-theme-approval: #1d5fbf;
+  /* The Provider mark of a session that Needs approval: Ink ledger fills it with its one hue. */
+  --ts-theme-approval-mark: #1d5fbf;
+  --ts-theme-on-approval-mark: #ffffff;
   /* The one filled button on a sheet (Open Claude, later Send): ink on paper. */
   --ts-theme-primary: #0a0a0a;
   --ts-theme-primary-hover: #2b2b2b;
   --ts-theme-on-primary: #ffffff;
-  --ts-theme-control-radius: 6px;
-  /* A field's edge (search): 3.2:1 on the sheet, so the box shows where to type. */
+  /* A field's edge (search, the hotkey), dark enough to show where to type. */
   --ts-theme-control-border: #8c9196;
-  /* Ink ledger's own faces, bundled (fonts.css). */
+  /* The Done card beside the dots: ink. */
+  --ts-theme-card: #0a0a0a;
+  --ts-theme-card-text: #ffffff;
+  --ts-theme-card-border: #262626;
+  --ts-theme-card-action: #ffffff;
+  --ts-theme-card-shadow: 0 10px 30px rgb(10 10 10 / 0.22);
+  --ts-theme-card-radius: 10px;
+  --ts-theme-control-radius: 6px;
+  --ts-theme-button-radius: 6px;
+  --ts-theme-mark-radius: 50%;
+  /* Type: the face, its monospace for paths and Provider marks, and the face for ages and counts. */
   --ts-theme-font: 'Geist', var(--ts-font);
   --ts-theme-mono: 'Geist Mono', var(--ts-font-mono);
-  /* Ink ledger draws Provider marks as circles. */
-  --ts-theme-mark-radius: 50%;
+  --ts-theme-figures: var(--ts-theme-font);
+  --ts-theme-size: 14px;
+  --ts-theme-leading: 20px;
 }
 
+/* Framed sheet (mockup A): a blue-grey frame holding a white sheet, teal for the one hue. */
+[data-theme='framed-sheet'] {
+  --ts-theme-scheme: light;
+  --ts-theme-ground: #eef2f5;
+  --ts-theme-surface: #ffffff;
+  --ts-theme-raised: #f4f6f8;
+  --ts-theme-border: #dfe4e8;
+  --ts-theme-rule: #eef0f2;
+  --ts-theme-hover: #f6f8fa;
+  --ts-theme-text: #131416;
+  --ts-theme-muted: #55595d;
+  --ts-theme-accent: #1b6c80;
+  /* Teal is this Theme's hue, so Needs approval keeps a blue of its own. */
+  --ts-theme-approval: #2563c9;
+  --ts-theme-approval-mark: #f4f6f8;
+  --ts-theme-on-approval-mark: #55595d;
+  --ts-theme-primary: #131416;
+  --ts-theme-primary-hover: #2c2e31;
+  --ts-theme-on-primary: #ffffff;
+  --ts-theme-control-border: #8a9096;
+  --ts-theme-card: #ffffff;
+  --ts-theme-card-text: #131416;
+  --ts-theme-card-border: #dfe4e8;
+  --ts-theme-card-action: #1b6c80;
+  --ts-theme-card-shadow: 0 8px 24px rgb(19 20 22 / 0.1);
+  --ts-theme-card-radius: 12px;
+  --ts-theme-control-radius: 6px;
+  --ts-theme-button-radius: 6px;
+  --ts-theme-mark-radius: 7px;
+  --ts-theme-font: 'IBM Plex Sans', var(--ts-font);
+  --ts-theme-mono: 'IBM Plex Mono', var(--ts-font-mono);
+  --ts-theme-figures: var(--ts-theme-font);
+  --ts-theme-size: 14px;
+  --ts-theme-leading: 20px;
+}
+
+/* Terminal dark (mockup B): dense and dark, every figure in monospace, white as the one selection
+   mark (blue already means Needs approval). */
+[data-theme='terminal-dark'] {
+  --ts-theme-scheme: dark;
+  --ts-theme-ground: #0e0e10;
+  --ts-theme-surface: #131217;
+  --ts-theme-raised: #1d1c21;
+  --ts-theme-border: #2a292f;
+  --ts-theme-rule: #1f1e23;
+  --ts-theme-hover: #1a191e;
+  --ts-theme-text: #f4f4f5;
+  --ts-theme-muted: #9a9ca2;
+  --ts-theme-accent: #ffffff;
+  --ts-theme-approval: #4f8ff0;
+  --ts-theme-approval-mark: #1d1c21;
+  --ts-theme-on-approval-mark: #9a9ca2;
+  --ts-theme-primary: #ffffff;
+  --ts-theme-primary-hover: #e4e4e7;
+  --ts-theme-on-primary: #0e0e10;
+  --ts-theme-control-border: #6b6b72;
+  --ts-theme-card: #131217;
+  --ts-theme-card-text: #f4f4f5;
+  --ts-theme-card-border: #2a292f;
+  --ts-theme-card-action: #f4f4f5;
+  --ts-theme-card-shadow: 0 12px 28px rgb(0 0 0 / 0.35);
+  --ts-theme-card-radius: 6px;
+  --ts-theme-control-radius: 4px;
+  --ts-theme-button-radius: 999px;
+  --ts-theme-mark-radius: 4px;
+  --ts-theme-font: 'Public Sans', var(--ts-font);
+  --ts-theme-mono: 'JetBrains Mono', var(--ts-font-mono);
+  --ts-theme-figures: var(--ts-theme-mono);
+  --ts-theme-size: 13px;
+  --ts-theme-leading: 19px;
+}
+
+/* Increased contrast (Windows and macOS accessibility setting), in every Theme: hairlines take the
+   field edge's strength, and quiet text is drawn as full text. */
 @media (prefers-contrast: more) {
-  :root {
-    --ts-theme-border: #8a8f95;
-    --ts-theme-rule: #c4c8cc;
-    --ts-theme-muted: #3a3d40;
+  :root,
+  [data-theme] {
+    --ts-theme-border: var(--ts-theme-control-border);
+    --ts-theme-rule: var(--ts-theme-control-border);
+    --ts-theme-muted: var(--ts-theme-text);
   }
 }

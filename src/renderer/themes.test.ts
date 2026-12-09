@@ -1,0 +1,103 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { THEMES } from '../shared/themes';
+
+// Every Theme's text and controls meet WCAG 2.2 AA (#59): 4.5:1 for text (1.4.3), 3:1 for the
+// edges of controls and the keyboard focus ring (1.4.11). The ratios are computed from themes.css
+// itself, so a token changed there is checked here; the pairs say which token is drawn on which.
+const css = readFileSync(join(import.meta.dirname, 'themes.css'), 'utf8');
+
+/** Each Theme's `--ts-theme-*` tokens, from its `[data-theme='…']` block. */
+function themeTokens(): Map<string, Record<string, string>> {
+  const themes = new Map<string, Record<string, string>>();
+  for (const [, selectors, body] of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    const id = /\[data-theme='([a-z-]+)'\]/.exec(selectors!)?.[1];
+    if (!id) continue;
+    const tokens = Object.fromEntries([...body!.matchAll(/--ts-theme-([a-z-]+):\s*([^;]+);/g)].map(([, name, value]) => [name!, value!.trim()]));
+    themes.set(id, tokens);
+  }
+  return themes;
+}
+
+/** Relative luminance of a `#rrggbb` colour (WCAG 2.2 definition). */
+function luminance(hex: string): number {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!match) throw new Error(`not an opaque #rrggbb colour: ${hex}`);
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(match[1]!.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+/** WCAG contrast ratio of two `#rrggbb` colours, 1 to 21. */
+function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light! + 0.05) / (dark! + 0.05);
+}
+
+const TEXT = 4.5;
+const CONTROL = 3;
+
+/** [foreground token, background token, minimum ratio, where it is drawn]. */
+const PAIRS: [string, string, number, string][] = [
+  ['text', 'surface', TEXT, 'titles, messages and Status words on the sheet; Settings'],
+  ['text', 'ground', TEXT, 'the brand name on the frame'],
+  ['muted', 'surface', TEXT, 'ages, counts, places, placeholders and help on the sheet'],
+  ['muted', 'ground', TEXT, 'the scope on the frame'],
+  ['text', 'raised', TEXT, 'a tool step’s name; the hotkey field'],
+  ['muted', 'raised', TEXT, 'the hidden note, tool steps, Provider marks'],
+  ['text', 'hover', TEXT, 'a row under the pointer'],
+  ['muted', 'hover', TEXT, 'a row’s ages and places under the pointer'],
+  ['approval', 'surface', TEXT, 'Needs approval in words'],
+  ['approval', 'hover', TEXT, 'Needs approval in words under the pointer'],
+  ['on-approval-mark', 'approval-mark', TEXT, 'the Provider mark of a session that Needs approval'],
+  ['on-primary', 'primary', TEXT, 'the filled button'],
+  ['on-primary', 'primary-hover', TEXT, 'the filled button under the pointer'],
+  ['text', 'border', TEXT, 'keycaps in Settings'],
+  ['card-text', 'card', TEXT, 'the Done card’s name and reply'],
+  ['card-action', 'card', TEXT, 'the Done card’s Open'],
+  ['control-border', 'surface', CONTROL, 'the edge of the search box and the hotkey field'],
+  ['text', 'surface', CONTROL, 'the Settings switch, on'],
+  ['accent', 'surface', CONTROL, 'the focus ring and the open tab’s rule on the sheet'],
+  ['accent', 'ground', CONTROL, 'the focus ring on the frame'],
+  ['accent', 'hover', CONTROL, 'the focus ring on a row under the pointer'],
+  ['accent', 'raised', CONTROL, 'the focus ring on the hotkey field'],
+];
+
+const themes = themeTokens();
+
+describe('Themes (#59)', () => {
+  it('has one token block for every Theme, and none for anything else', () => {
+    expect([...themes.keys()].sort()).toEqual([...THEMES].sort());
+  });
+
+  it('sets the same tokens in every Theme, so no Theme falls back to another’s colours', () => {
+    const [first, ...rest] = [...themes.values()].map((tokens) => Object.keys(tokens).sort());
+    for (const names of rest) expect(names).toEqual(first);
+  });
+
+  describe.each([...themes])('%s', (_id, tokens) => {
+    it.each(PAIRS)('%s on %s meets %s:1 (%s)', (fg, bg, minimum) => {
+      expect(tokens[fg], `--ts-theme-${fg}`).toBeDefined();
+      expect(tokens[bg], `--ts-theme-${bg}`).toBeDefined();
+      expect(contrast(tokens[fg]!, tokens[bg]!)).toBeGreaterThanOrEqual(minimum);
+    });
+  });
+});
+
+describe('the contrast arithmetic', () => {
+  it('matches known WCAG ratios', () => {
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5);
+    expect(contrast('#ffffff', '#ffffff')).toBe(1);
+    // #767676 on white is the classic lightest grey that passes 4.5:1; #777777 fails.
+    expect(contrast('#767676', '#ffffff')).toBeCloseTo(4.54, 2);
+    expect(contrast('#777777', '#ffffff')).toBeLessThan(4.5);
+  });
+
+  it('refuses a colour it cannot read, rather than passing it', () => {
+    expect(() => contrast('rgb(0 0 0)', '#ffffff')).toThrow();
+    expect(() => contrast('#fff', '#ffffff')).toThrow();
+  });
+});
