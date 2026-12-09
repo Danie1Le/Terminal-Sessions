@@ -37,7 +37,7 @@ export function eventFromHook(hook: unknown): HookEvent | null {
   if (!isSessionId(hook.session_id)) return null;
   const id = hook.session_id;
 
-  const report = (status: Status, preview: string | null = null): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, preview });
+  const report = (status: Status, preview: string | null = null, opened = false): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, preview, ...(opened && { opened }) });
 
   switch (hook.hook_event_name) {
     case 'UserPromptSubmit':
@@ -55,7 +55,8 @@ export function eventFromHook(hook: unknown): HookEvent | null {
       return hook.notification_type === APPROVAL_NOTIFICATION ? report('needs-approval') : null;
     case 'SessionStart':
       // Discovery. A compaction restarts the Code session mid-turn, so it says nothing about Status.
-      return hook.source === 'compact' ? null : report('idle');
+      // It also says a process opened the session (#62): the Peek replies only to one none holds.
+      return hook.source === 'compact' ? null : report('idle', null, true);
     case 'SessionEnd':
       // Every reason (exit, /clear, /resume, logout) means this session_id is done reporting.
       return { type: 'codeSessionEnded', id };

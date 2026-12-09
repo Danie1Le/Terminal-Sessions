@@ -99,10 +99,10 @@ describe('hook adapter', () => {
     expect(eventFromHook({ ...common, hook_event_name: 'Notification', message: 'hi', notification_type })).toBeNull();
   });
 
-  it.each(['startup', 'resume', 'clear', 'fork'])('discovers a Code session on SessionStart (%s) as Idle', (source) => {
+  it.each(['startup', 'resume', 'clear', 'fork'])('discovers a Code session on SessionStart (%s) as Idle, opened by a process (#62)', (source) => {
     const payload = { ...common, hook_event_name: 'SessionStart', source, model: 'claude-opus-5' };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'idle', preview: null });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'idle', preview: null, opened: true });
   });
 
   it('ignores SessionStart after a compaction, which happens mid-turn and changes nothing', () => {
