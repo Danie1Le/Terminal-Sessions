@@ -2349,8 +2349,8 @@ describe('New session from the Peek (#64)', SEQUENTIAL, () => {
     expect(calls()[0].args).toHaveLength(6);
   });
 
-  it('says why when claude is not signed in, keeps the message, and leaves no row', async () => {
-    setMode({ mode: 'signed-out' });
+  it('says why when claude is not signed in, keeps the message, and deletes the prompt-only transcript it wrote: no row', async () => {
+    setMode({ mode: 'signed-out' }); // Writes the prompt, as the real claude does, then fails.
     rmSync(fakeClaudeLog, { force: true });
     await openForm();
     await pick(spaced);
@@ -2362,6 +2362,9 @@ describe('New session from the Peek (#64)', SEQUENTIAL, () => {
     expect(await view().isVisible()).toBe(true);
     expect(await box().inputValue()).toBe('Never listed');
     expect(calls()).toHaveLength(1);
+    const projectDir = join(projects, spaced.replace(/[^a-zA-Z0-9]/g, '-'));
+    expect(existsSync(projectDir)).toBe(true); // The fake wrote there...
+    expect(existsSync(join(projectDir, `${calls()[0].args[2]}.jsonl`))).toBe(false); // ...and the app deleted it.
     await pressInPeek('Escape');
     expect(await row('Never listed').count()).toBe(0);
   });
