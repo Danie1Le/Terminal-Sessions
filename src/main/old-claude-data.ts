@@ -9,11 +9,17 @@ export type OldClaudeDataOutcome = 'removed' | 'link removed' | 'absent' | 'not 
  * cookies and storage: a sign-in nothing uses any more, left on disk. Only that exact path; every
  * other partition stays. A link there is removed as a link and never followed, and anything that
  * isn't a folder is left alone. Logs a deletion or a failure in one line and never rejects, so the
- * app always starts (#61 ruling).
+ * app always starts (#61 ruling). If `Partitions` itself is a link, nothing is touched: a path
+ * through it would lead outside userData.
  */
 export async function removeOldClaudeData(userData: string, log: Pick<Console, 'info' | 'warn'> = console): Promise<OldClaudeDataOutcome> {
-  const folder = path.join(userData, 'Partitions', 'claude');
+  const partitions = path.join(userData, 'Partitions');
+  const folder = path.join(partitions, 'claude');
   try {
+    if ((await lstat(partitions).catch(() => null))?.isSymbolicLink()) {
+      log.info(`Left the old claude.ai sign-in data alone: ${partitions} is a link.`);
+      return 'not a folder';
+    }
     const stats = await lstat(folder).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return null;
       throw error;

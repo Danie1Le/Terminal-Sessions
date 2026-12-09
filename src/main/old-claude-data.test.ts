@@ -62,6 +62,29 @@ describe('removing the old claude.ai sign-in data (#61)', () => {
     expect(log.info).toHaveBeenCalledOnce();
   });
 
+  it('does nothing but log one line when Partitions is itself a link, so nothing outside userData is touched', async () => {
+    mkdirSync(join(outside, 'claude'));
+    writeFileSync(join(outside, 'claude', 'keep.txt'), 'keep');
+    symlinkSync(outside, partitions(), 'junction'); // A dir symlink off Windows.
+
+    expect(await removeOldClaudeData(userData, log)).toBe('not a folder');
+
+    expect(readFileSync(join(outside, 'claude', 'keep.txt'), 'utf8')).toBe('keep');
+    expect(log.info).toHaveBeenCalledOnce();
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('removes a link nested inside the folder as a link, never what it points to', async () => {
+    writeFileSync(join(outside, 'keep.txt'), 'keep');
+    mkdirSync(join(claude(), 'Network'), { recursive: true });
+    symlinkSync(outside, join(claude(), 'Network', 'inner'), 'junction');
+
+    expect(await removeOldClaudeData(userData, log)).toBe('removed');
+
+    expect(existsSync(claude())).toBe(false);
+    expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('keep');
+  });
+
   it('does nothing, and logs nothing, when there is no such folder', async () => {
     expect(await removeOldClaudeData(userData, log)).toBe('absent');
 
