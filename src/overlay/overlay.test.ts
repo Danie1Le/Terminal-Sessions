@@ -1699,6 +1699,8 @@ describe('Which Code sessions no process holds (#62)', () => {
 
     expect(overlay.view().released).toEqual([]);
     expect(overlay.view().statuses).toEqual({});
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' }); // That other process ends: its start was heard.
+    expect(overlay.view().released).toEqual(['a']);
   });
 
   it('keeps an unread Done when the reply process ends', () => {
