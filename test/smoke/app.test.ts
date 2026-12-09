@@ -656,12 +656,20 @@ describe('Thread view (#58)', () => {
   });
 
   it('answers only the Peek page, and only with a session id', async () => {
+    // Its own recording stand-in for the OS, so this test needs no other one to have run.
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as { opened?: string[] }).opened = opened;
+      shell.openExternal = async (url: string) => {
+        opened.push(url);
+      };
+    });
     expect(await invokeAs(app, 'peek.html', 'peek:thread', '../C--work-terminal-sessions/2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22')).toBe('refused');
     expect(await invokeAs(app, 'peek.html', 'peek:thread', { id: 'x' })).toBe('refused');
     expect(await invokeAs(app, 'indicator.html', 'peek:thread', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22')).toBe('refused');
     expect(await invokeAs(app, 'indicator.html', 'peek:open-claude', undefined)).toBe('refused');
     expect(await invokeAs(app, 'peek.html', 'peek:open-claude', 'https://example.com')).toBe('refused');
-    expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual(['claude://code/new']);
+    expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([]);
   });
 
   it('never ran the `claude` program', async () => {
