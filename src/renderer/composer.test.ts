@@ -41,7 +41,14 @@ function setUp() {
     elements.box.value = text;
     elements.box.fire('input');
   };
-  return { elements, peek, composer, type, reply: (update: Omit<ReplyUpdate, 'id' | 'items'>) => reply({ id: 's', items: [], ...update }) };
+  return {
+    elements,
+    peek,
+    composer,
+    type,
+    reply: (update: Omit<ReplyUpdate, 'id' | 'items'>) => reply({ id: 's', items: [], ...update }),
+    replyFor: (id: string, update: Omit<ReplyUpdate, 'id' | 'items'>) => reply({ id, items: [], ...update }),
+  };
 }
 
 const session = { id: 's', canReply: true } as SessionSummary;
@@ -178,5 +185,55 @@ describe('the composer (#62)', () => {
     composer.setReleased(['s']);
     composer.show(session);
     expect(elements.noteText.textContent).toBe('Sent with claude on your own account');
+  });
+});
+
+describe("the composer for a new session's first turn (#64)", () => {
+  const starting = { id: 's', canReply: false } as SessionSummary;
+
+  it('shows the first message and its answer streaming, Working, then Done, as for a reply', () => {
+    const { elements, composer, reply } = setUp();
+    composer.started('s', 'Set up the project');
+    composer.show(starting);
+
+    expect(elements.form.hidden).toBe(false);
+    expect(elements.noteText.textContent).toBe('Working…');
+    expect(elements.pending.hidden).toBe(false);
+    reply({ state: 'done', problem: null });
+    expect(elements.noteText.textContent).toBe('Done');
+  });
+
+  it('takes an update main sent before the page knew the id', () => {
+    const { elements, composer, reply } = setUp();
+    reply({ state: 'done', problem: null }); // A fast first turn, over before the start was answered.
+
+    composer.started('s', 'hi');
+    composer.show(starting);
+
+    expect(elements.noteText.textContent).toBe('Done');
+  });
+
+  it('puts the first message back with the reason when the early update is a failure (a fast not-signed-in start)', () => {
+    const { elements, composer, reply } = setUp();
+    reply({ state: 'failed', problem: 'Claude Code isn’t signed in. Run claude in a terminal to sign in.' });
+
+    composer.started('s', 'Set up the project');
+    composer.show(starting);
+
+    expect(elements.noteText.textContent).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(elements.box.value).toBe('Set up the project');
+  });
+
+  it('keeps the newest 8 early updates only: an older one is dropped, and its start shows Working', () => {
+    const { elements, composer, replyFor } = setUp();
+    for (let n = 0; n <= 8; n++) replyFor(`e${n}`, { state: 'done', problem: null });
+
+    composer.started('e0', 'first');
+    composer.show({ id: 'e0', canReply: false } as SessionSummary);
+    expect(elements.noteText.textContent).toBe('Working…');
+
+    composer.started('e1', 'second');
+    composer.show({ id: 'e1', canReply: false } as SessionSummary);
+    expect(elements.noteText.textContent).toBe('Done');
   });
 });
