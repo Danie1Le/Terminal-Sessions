@@ -107,6 +107,9 @@ function transcriptLine(sessionId: string, cwd: string, entry: object, timestamp
 /** The Peek's own page (peek.html). */
 const peekPage = () => app.windows().find((p) => p.url().endsWith('peek.html'))!;
 
+/** Which of the Peek's two views is showing: the list or a thread. */
+const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
+
 /**
  * Moves the app's cursor, as `screen.getCursorScreenPoint` reports it to the main process, to a
  * point relative to the primary display's work area. The real cursor is left alone and ignored.
@@ -514,7 +517,6 @@ describe('Thread view (#58)', () => {
       ),
     );
   const row = (title: string) => peekPage().locator('#sessions .row', { hasText: title });
-  const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
   /** Whether the thread is scrolled to its newest step. */
   const atNewest = () =>
     peekPage().evaluate(() => {
@@ -1082,7 +1084,6 @@ describe('Status and the Done card on the Peek (#60)', () => {
         }),
       ),
     );
-  const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
   /**
    * Clicks the Done card with the app's cursor away from it, so only the click can open the Peek
    * (no hover); the Peek then closes on its own, as the pointer isn't on it. Resolves once it was shown.
@@ -1172,7 +1173,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     await stop('Finished while closed.');
     await expect.poll(spike, { timeout: 3_000 }).toBe('done');
     await peekPage().waitForTimeout(1_000);
-    expect(await spike()).toBe('done'); // Still: the thread behind the closed Peek wasn't read.
+    expect(await spike()).toBe('done'); // Still: nothing reads a Done while the Peek is closed.
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 6_000 }).toBe('hidden');
     await hoverIndicatorUntilPeekOpens('left');
 
@@ -1436,7 +1437,6 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
   const tabsState = () => peek().$$eval('[role="tab"]', (tabs) => tabs.map((tab) => `${tab.id}:${tab.getAttribute('aria-selected')}:${tab.tabIndex}`));
   const focused = () => peek().evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? document.activeElement?.id ?? null);
   const note = () => peek().locator('#hidden-note');
-  const showing = () => peek().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
   const statusesOf = () => peek().$$eval('#sessions > li:not(.group)', (items) => items.map((li) => li.dataset.status));
   const openTab = (name: string) => peek().locator('[role="tab"]', { hasText: name }).click();
   /** Gives the open Peek keyboard focus, as the hotkey does. */
@@ -1965,7 +1965,7 @@ describe('Global hotkey (#5)', () => {
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
-    await expect.poll(() => peekPage().locator('#thread').isHidden()).toBe(true); // Closing went back to the list (#91 ruling).
+    await expect.poll(showing).toEqual({ list: true, thread: false }); // Closing went back to the list (#91 ruling).
   });
 });
 
