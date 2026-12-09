@@ -2116,6 +2116,21 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     expect(await peekPage().locator('#reply').inputValue()).toBe('Try once more');
   });
 
+  it('leaves the session held when a terminal opens it while a reply runs: Open Claude, once the reply is done', async () => {
+    setMode({ reply: 'Fine.', delayMs: 1_500 });
+    await openThread(REPLY.title);
+    await peekPage().locator('#reply').fill('One more thing');
+    await peekPage().locator('#reply').press('Enter');
+    await expect.poll(replyNote, { timeout: 3_000 }).toBe('Working…');
+
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionStart', source: 'resume' });
+
+    await expect.poll(composerVisible, { timeout: 8_000 }).toBe(false);
+    expect(await openFootVisible()).toBe(true);
+    await runHook({ session_id: REPLY.id, hook_event_name: 'SessionEnd' }); // That terminal closes.
+    await expect.poll(composerVisible, { timeout: 3_000 }).toBe(true);
+  });
+
   it('keeps a half-typed reply: it holds the Peek open, survives Back and the Peek closing, and comes back with the thread', async () => {
     await openThread(REPLY.title);
     await peekPage().locator('#reply').fill('Half a thought');
@@ -2497,7 +2512,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
     expect(await toggle.getAttribute('aria-checked')).toBe('true');
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(JSON.parse(readFileSync(claudeFile, 'utf8')).hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say done' }] });
     expect(savedChoice()).toBe(true);
 
@@ -2538,7 +2553,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await answer(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(savedChoice()).toBe(true);
     await fresh.close();
 
@@ -2637,7 +2652,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
-    expect(ourHandlers()).toHaveLength(6);
+    expect(ourHandlers()).toHaveLength(7);
     expect(savedChoice()).toBe(true); // A real answer, given after the removal.
   });
 
