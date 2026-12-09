@@ -2033,8 +2033,10 @@ describe('Global hotkey (#5)', () => {
 
   // Real key presses: Windows hands a registered hotkey to its owner only, so no other app sees them.
   it.runIf(process.platform === 'win32')('opens the Peek focused from another app, and closes it on a second press', async () => {
+    // A pointer left where the dots now are may have hover-opened the Peek: it closes once the pointer
+    // leaves, a grace period later than moveCursorAway's sample (#97).
     await moveCursorAway();
-    expect(await peekVisible()).toBe(false);
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(() => windowState(PEEK), { timeout: 3_000 }).toEqual({ visible: true, focused: true });
