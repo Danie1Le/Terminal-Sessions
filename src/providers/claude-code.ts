@@ -4,14 +4,16 @@
  * one JSON entry per line. Sessions started in the Claude desktop app, a terminal or VS Code all
  * write there.
  *
- * Read-only: files are only ever opened for reading, never written, renamed or deleted. Defensive:
+ * Read-only: files are only ever opened for reading, never written or renamed, and deleted only in
+ * one case (#64 ruling): the transcript a failed new session of ours left with no answer in it
+ * (dropFailedStart). Defensive:
  * transcripts can be hundreds of MB, are appended to while read, and change shape between Claude
  * Code versions, so the list reads only both ends of a file (HEAD_BYTES, TAIL_BYTES) and a thread
  * only its end (THREAD_BYTES), lines that don't parse (the half-written last one) and entry types it
  * doesn't know are skipped (claude-code-entries.ts), and a file that can't be read lists with a
  * note instead of failing the list.
  */
-import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
@@ -63,7 +65,12 @@ export interface ClaudeCodeOptions {
   timeoutMs: number;
   /** Stops every run still going (the app quitting). */
   signal?: AbortSignal;
+  /** Where the deletion of a failed start's transcript is told (dropFailedStart): the console by default. */
+  log(message: string): void;
 }
+
+/** Claude Code's folder for a project in `cwd`, under `projects`: the path, each character not a letter or digit made `-`. */
+export const projectFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 
 /**
  * Claude Code's config folder: CLAUDE_CONFIG_DIR if set, else ~/.claude, as Claude Code reads it.
@@ -79,7 +86,7 @@ interface Seen extends TranscriptFile, Summarized {}
 /** The Claude Code Provider over the config folder `configDir` (claudeConfigDir), sending replies as `options` say. */
 export function createClaudeCodeProvider(configDir: string, options: Partial<ClaudeCodeOptions> = {}): Provider {
   const env = options.env ?? process.env;
-  const { timeoutMs = REPLY_TIMEOUT_MS, signal } = options;
+  const { timeoutMs = REPLY_TIMEOUT_MS, signal, log = console.info } = options;
   const claude =
     options.claude ??
     (() => {
@@ -179,8 +186,9 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   /**
    * A new session `id` in `folder` (#64 ruling): one headless turn, after which no process holds it
    * and `send` continues it. Listed as Working from the moment claude starts until the run ends;
-   * from then on only its transcript lists it, so a start that wrote none leaves no row. The checks
-   * come first, so a refused start is never listed.
+   * from then on only its transcript lists it, so a start that wrote none leaves no row, nor one
+   * that failed with only its prompt written (dropFailedStart). The checks come first, so a refused
+   * start is never listed.
    */
   async function start(id: string, folder: string, text: string, onSteps: Parameters<Provider['start']>[3], marker?: string): Promise<string | null> {
     if (text.trim() === '') return NOTHING_TO_SEND;
@@ -191,9 +199,33 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     if (command === null) return NOT_INSTALLED;
     starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false });
     try {
-      return await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
+      const spawned = Date.now();
+      const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
+      if (problem !== null) await dropFailedStart(id, folder, spawned);
+      return problem;
     } finally {
       starting.delete(id);
+    }
+  }
+
+  /**
+   * Deletes the transcript a failed start left, as Claude Code writes the prompt even when it then
+   * fails (signed out, #64 real check), so nothing half-made stays listed. Only when all three hold
+   * (#64 ruling): it is this start's own file, named by the id we made, in the folder Claude Code
+   * keeps for `folder`; it holds no assistant message; and it was made and last written during this
+   * run, not before `spawned`. Anything else, or any doubt (an error), keeps the file, and its row.
+   */
+  async function dropFailedStart(id: string, folder: string, spawned: number) {
+    const file = join(projects, projectFolder(folder), `${id}.jsonl`);
+    try {
+      const info = await stat(file);
+      const made = info.birthtimeMs > 0 ? info.birthtimeMs : info.mtimeMs; // Some file systems keep no birth time.
+      if (!info.isFile() || made < spawned || info.mtimeMs < spawned) return;
+      if (parse((await readFile(file, 'utf8')).split('\n')).some((entry) => entry.type === 'assistant')) return;
+      await unlink(file);
+      log(`Deleted ${file}: a new session that failed left it with no answer (#64)`);
+    } catch {
+      // None written, or it couldn't be read or deleted: keep it.
     }
   }
 
