@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createClaudeCodeProvider, type ClaudeCodeOptions } from './claude-code';
+import { createClaudeCodeProvider, projectFolder, type ClaudeCodeOptions } from './claude-code';
 import type { ThreadItem } from './provider';
 
 // Watched, never replaced: each test sees exactly how the runner started `claude`.
@@ -31,6 +31,26 @@ const calls = (): { args: string[]; cwd: string; stdin: string; replyMarker: str
   existsSync(log()) ? readFileSync(log(), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
 const setMode = (mode: object) => writeFileSync(modeFile(), JSON.stringify(mode));
 const START_ARGS = ['-p', '--session-id', ID, '--output-format', 'stream-json', '--verbose'];
+/** Where Claude Code writes the new session's transcript. */
+const ownFile = () => join(configDir, 'projects', projectFolder(folder), `${ID}.jsonl`);
+/** A log that fails the test: nothing is to be deleted. */
+const unexpectedLog = (message: string) => expect.fail(`deleted when it should keep: ${message}`);
+
+/** Options for a stand-in claude that appends `files` (path to entries) and then fails as signed out. */
+function writesThenSignsOut(files: Record<string, object[]>): Partial<ClaudeCodeOptions> {
+  const script = join(scratch, 'writes-then-signs-out.cjs');
+  writeFileSync(
+    script,
+    `const fs = require('node:fs'), path = require('node:path');
+for (const [file, entries] of Object.entries(${JSON.stringify(files)})) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, entries.map((entry) => JSON.stringify(entry) + '\\n').join(''));
+}
+process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' }) + '\\n');
+process.exit(1);`,
+  );
+  return { claude: () => ({ command: process.execPath, args: [script] }) };
+}
 
 beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), 'ts-start-config-'));
@@ -209,19 +229,23 @@ describe('Claude Code Provider: start refuses, without starting claude (#64)', (
 });
 
 describe('Claude Code Provider: start fails with a short note (#64)', () => {
-  it('when claude is not signed in, leaving no row', async () => {
+  it('when claude is not signed in, deleting the prompt-only transcript it wrote and leaving no row', async () => {
     setMode({ mode: 'signed-out' });
-    const { problem, claude } = await start('hi');
+    const logged: string[] = [];
+    const { problem, claude } = await start('hi', { options: { log: (message) => logged.push(message) } });
 
     expect(problem).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(existsSync(ownFile())).toBe(false);
     expect((await claude.list()).some(({ id }) => id === ID)).toBe(false);
+    expect(logged).toEqual([expect.stringContaining(ownFile())]);
   });
 
-  it('when claude crashes midway: the session it wrote stays listed', async () => {
+  it('when claude crashes after answering: the session it wrote, answer and all, stays listed', async () => {
     setMode({ mode: 'crash' });
-    const { problem, claude } = await start('hi');
+    const { problem, claude } = await start('hi', { options: { log: unexpectedLog } });
 
-    expect(problem).toBe('Claude Code stopped before the reply was done (exit code 3)');
+    expect(problem).toBe('Claude Code stopped before it was done (exit code 3)');
+    expect(existsSync(ownFile())).toBe(true);
     expect((await claude.list()).find(({ id }) => id === ID)).toMatchObject({ title: 'hi', replying: true });
   });
 
@@ -236,5 +260,52 @@ describe('Claude Code Provider: start fails with a short note (#64)', () => {
     });
 
     expect(problem).toBe('This folder isn’t there any more');
+  });
+});
+
+describe('Claude Code Provider: a failed start keeps any transcript it can’t be sure is its own empty one (#64)', () => {
+  const user = (id = ID) => ({ type: 'user', sessionId: id, cwd: folder, message: { role: 'user', content: 'hi' } });
+
+  it('one under the id we made, but in another project folder', async () => {
+    const elsewhere = join(configDir, 'projects', 'C--somewhere-else', `${ID}.jsonl`);
+    const { problem } = await start('hi', { options: { ...writesThenSignsOut({ [elsewhere]: [user()] }), log: unexpectedLog } });
+
+    expect(problem).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(existsSync(elsewhere)).toBe(true);
+  });
+
+  it('one in the start’s project folder under another id', async () => {
+    const OTHER = '0f1e2d3c-4b5a-4968-8776-655443322110';
+    const other = join(configDir, 'projects', projectFolder(folder), `${OTHER}.jsonl`);
+    await start('hi', { options: { ...writesThenSignsOut({ [other]: [user(OTHER)] }), log: unexpectedLog } });
+
+    expect(existsSync(other)).toBe(true);
+  });
+
+  it('its own, holding an assistant message', async () => {
+    const answered = [user(), { type: 'assistant', sessionId: ID, message: { role: 'assistant', content: [{ type: 'text', text: 'Hi' }] } }];
+    const { claude } = await start('hi', { options: { ...writesThenSignsOut({ [ownFile()]: answered }), log: unexpectedLog } });
+
+    expect(existsSync(ownFile())).toBe(true);
+    expect((await claude.list()).some(({ id }) => id === ID)).toBe(true);
+  });
+
+  it('its own, but there before claude started', async () => {
+    setMode({ mode: 'error' }); // Fails, writing nothing.
+    const { claude } = await start('hi', {
+      options: {
+        claude: () => {
+          mkdirSync(dirname(ownFile()), { recursive: true });
+          writeFileSync(ownFile(), `${JSON.stringify(user())}\n`);
+          const hourAgo = new Date(Date.now() - 3_600_000);
+          utimesSync(ownFile(), hourAgo, hourAgo);
+          return { command: process.execPath, args: [FAKE] };
+        },
+        log: unexpectedLog,
+      },
+    });
+
+    expect(existsSync(ownFile())).toBe(true);
+    expect((await claude.list()).some(({ id }) => id === ID)).toBe(true);
   });
 });

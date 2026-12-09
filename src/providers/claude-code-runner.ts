@@ -82,9 +82,9 @@ type RunEnd = string | null;
 export const NOT_INSTALLED = 'Claude Code isn’t installed here: no claude program found';
 export const NOT_STARTED = 'Couldn’t start Claude Code';
 const SIGNED_OUT = 'Claude Code isn’t signed in. Run claude in a terminal to sign in.';
-const FAILED = 'Claude Code couldn’t finish the reply';
-const TIMED_OUT = 'No answer in time, so the reply was stopped';
-const STOPPED = 'The reply was stopped';
+const FAILED = 'Claude Code couldn’t finish';
+const TIMED_OUT = 'No answer in time, so Claude Code was stopped';
+const STOPPED = 'Claude Code was stopped';
 export const FOLDER_GONE = 'This folder isn’t there any more';
 /** A result Claude Code ends with when it can't reach the API as the user: no sign-in, or one that expired. */
 const AUTH = /\/login|log ?in|sign ?in|api key|oauth|authenticat/i;
@@ -173,7 +173,7 @@ export function runClaude({ claude, args, cwd, text, env, marker, timeoutMs, sig
       const done = result as { error: boolean; text: string } | null;
       if (done?.error) return end(AUTH.test(done.text) ? SIGNED_OUT : (firstLine(stderr) ?? FAILED));
       if (done && code === 0) return end(null);
-      end(firstLine(stderr) ?? `Claude Code stopped before the reply was done (exit code ${code ?? 'none'})`);
+      end(firstLine(stderr) ?? `Claude Code stopped before it was done (exit code ${code ?? 'none'})`);
     });
     if (signal?.aborted) onAbort();
   });
