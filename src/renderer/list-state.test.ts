@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { listState, moveSelection, where } from './list-state';
+import { listState, moveSelection, rowStatus, where } from './list-state';
 
 describe('listState', () => {
   it('is null while the list is still loading, so the page shows no empty note yet', () => {
@@ -40,5 +40,33 @@ describe('moveSelection', () => {
     expect(moveSelection('Enter', 1, 3)).toBeNull();
     expect(moveSelection('a', 1, 3)).toBeNull();
     expect(moveSelection('ArrowDown', 0, 0)).toBeNull();
+  });
+});
+
+describe('rowStatus (#60)', () => {
+  const session = { id: 'a', preview: 'All 38 tests pass.' };
+
+  it.each([
+    ['working', 'Working'],
+    ['needs-approval', 'Needs approval'],
+  ] as const)('labels a %s session %j, in words as well as colour, with no preview', (status, label) => {
+    expect(rowStatus(session, { a: status })).toEqual({ status, label, preview: null });
+  });
+
+  it('labels a Done session Done and previews its reply, so it can be read from the list', () => {
+    expect(rowStatus(session, { a: 'done' })).toEqual({ status: 'done', label: 'Done', preview: 'All 38 tests pass.' });
+  });
+
+  it("says nothing of an Idle session: one with no Status, or another session's", () => {
+    expect(rowStatus(session, {})).toEqual({ status: 'idle', label: '', preview: null });
+    expect(rowStatus(session, { b: 'done' })).toEqual({ status: 'idle', label: '', preview: null });
+  });
+
+  it('labels a Done session with no reply to preview without one', () => {
+    expect(rowStatus({ id: 'a', preview: null }, { a: 'done' })).toEqual({ status: 'done', label: 'Done', preview: null });
+  });
+
+  it('takes no Status from a session id that names an object property', () => {
+    expect(rowStatus({ id: 'constructor', preview: null }, {})).toEqual({ status: 'idle', label: '', preview: null });
   });
 });

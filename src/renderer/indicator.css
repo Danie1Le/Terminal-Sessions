@@ -93,6 +93,18 @@ body {
   animation-delay: calc(4 * var(--ts-duration-fast));
 }
 
+/* Under reduced motion nothing loops: Working is a still mark, every other dot dimmed, which no
+   other Status shows, so orange is still not told from blue by colour alone. */
+@media (prefers-reduced-motion: reduce) {
+  #indicator[data-state='visible'][data-status='working'] .dot {
+    animation: none;
+  }
+
+  [data-status='working'] .dot:nth-child(even) {
+    opacity: 0.45;
+  }
+}
+
 [data-status='done'] .dot {
   color: var(--ts-status-done);
 }

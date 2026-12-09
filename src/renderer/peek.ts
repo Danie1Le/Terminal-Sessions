@@ -1,8 +1,9 @@
+import type { OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
 import { byId, element } from './element';
-import { listState, moveSelection, where } from './list-state';
+import { listState, moveSelection, rowStatus, where } from './list-state';
 import { createThreadView } from './thread-view';
 
 declare global {
@@ -22,6 +23,8 @@ const thread = createThreadView(window.peek);
 const AGE_REDRAW_MS = 60_000;
 
 let sessions: SessionSummary[] | null = null;
+/** Each session's Status that isn't Idle, from the latest OverlayView (#60). */
+let statuses: OverlayView['statuses'] = {};
 /** The row the keyboard selection is on, kept across redraws and while a thread is open. */
 let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
@@ -37,7 +40,10 @@ function setText(node: Element, text: string) {
   if (node.textContent !== text) node.textContent = text;
 }
 
-/** One new row, empty: mark, title and age, then the Provider and project or a note. Opens its thread. */
+/**
+ * One new row, empty: mark, title and age; a Done reply's preview; then its Status, in words beside a
+ * coloured dot, and the Provider and project or a note. Opens its thread.
+ */
 function createRow(id: string) {
   const button = element('button', 'row');
   button.type = 'button';
@@ -47,8 +53,14 @@ function createRow(id: string) {
   badge.setAttribute('aria-hidden', 'true');
   const line1 = element('span', 'line1');
   line1.append(element('span', 'title'), element('time', 'age'));
+  const dot = element('span', 'dot');
+  dot.setAttribute('aria-hidden', 'true');
+  const status = element('span', 'status');
+  status.append(dot, element('span', 'status-label'));
+  const meta = element('span', 'meta');
+  meta.append(status, element('span', ''));
   const body = element('span', 'body');
-  body.append(line1, element('span', ''));
+  body.append(line1, element('span', 'preview'), meta);
   button.append(badge, body);
   button.addEventListener('click', () => openThread(latest.get(id)!));
   const item = element('li', '');
@@ -67,7 +79,15 @@ function patchRow(item: HTMLLIElement, session: SessionSummary, now: number) {
   setText(when, age(session.lastActivity, now));
   when.dateTime = new Date(session.lastActivity).toISOString();
   when.title = new Date(session.lastActivity).toLocaleString();
-  const line2 = q<HTMLElement>('.body > span:last-child');
+  const { status, label, preview } = rowStatus(session, statuses);
+  if (item.dataset.status !== status) item.dataset.status = status;
+  const previewLine = q<HTMLElement>('.preview');
+  previewLine.hidden = preview === null;
+  setText(previewLine, preview ?? '');
+  const statusMark = q<HTMLElement>('.status');
+  statusMark.hidden = status === 'idle';
+  setText(q('.status-label'), label);
+  const line2 = q<HTMLElement>('.meta > span:last-child');
   line2.className = session.problem ? 'note' : 'where';
   setText(line2, session.problem ?? where(session));
 }
@@ -133,12 +153,18 @@ rows.addEventListener('keydown', (event) => {
   select(buttons[to], {});
 });
 
-/** Shows `session`'s thread in place of the list, remembering where the list was. */
+/** Shows `session`'s thread in place of the list, remembering where the list was. Opening it reads its Done (#60). */
 function openThread(session: SessionSummary) {
   selectedId = session.id;
-  listScroll = list.scrollTop;
+  if (!list.hidden) listScroll = list.scrollTop;
   list.hidden = true;
   thread.show(session);
+  void window.peek.read(session.id);
+}
+
+/** A reply that finishes while its thread is on screen is read there; one that finishes while the Peek is closed isn't (#60). */
+function readShown(peekOpen: boolean) {
+  if (peekOpen && thread.isShown() && selectedId !== null && statuses[selectedId] === 'done') void window.peek.read(selectedId);
 }
 
 /** Back to the list, where it was: the same scroll position, and focus on the row that was opened. */
@@ -166,5 +192,12 @@ window.peek.onSessions((next) => {
   sessions = next;
   draw();
   thread.follow(next);
+});
+window.peek.onView((view) => {
+  if (JSON.stringify(view.statuses) !== JSON.stringify(statuses)) {
+    statuses = view.statuses;
+    draw();
+  }
+  readShown(view.peek !== 'closed');
 });
 setInterval(draw, AGE_REDRAW_MS);

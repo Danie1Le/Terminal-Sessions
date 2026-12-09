@@ -1,3 +1,4 @@
+import type { OverlayView, Status } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 
 /**
@@ -19,6 +20,18 @@ export function moveSelection(key: string, index: number, count: number): number
   if (count === 0) return null;
   const to = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: count - 1 }[key];
   return to === undefined ? null : Math.min(Math.max(to, 0), count - 1);
+}
+
+/** Each Status as a row says it in words, so it never rests on colour alone; Idle says nothing. */
+const STATUS_LABEL: Record<Status, string> = { idle: '', working: 'Working', 'needs-approval': 'Needs approval', done: 'Done' };
+
+/**
+ * What a session's row says of its Status (#60): the Status from `statuses` (OverlayView.statuses;
+ * Idle when it isn't there), its label, and for a Done row the reply's preview, so it reads from the list.
+ */
+export function rowStatus(session: Pick<SessionSummary, 'id' | 'preview'>, statuses: OverlayView['statuses']) {
+  const status: Status = Object.hasOwn(statuses, session.id) ? statuses[session.id] : 'idle';
+  return { status, label: STATUS_LABEL[status], preview: status === 'done' ? session.preview : null };
 }
 
 /** Where a session lives, as its row and its thread's header say it: "Claude Code · portfolio-site". */
