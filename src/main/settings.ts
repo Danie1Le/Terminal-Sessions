@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
 import { isObject } from '../shared/is-object';
+import { DEFAULT_THEME, isTheme, type Theme } from '../shared/themes';
 import type { Edge } from './placement';
 
 /** A fresh install's edge: a hard screen edge on most setups, where a second monitor sits to the left (#18). */
@@ -36,6 +37,8 @@ export interface Settings {
    * until the first-run consent screen gets an answer, then changed from Settings.
    */
   claudeHooks: boolean | null;
+  /** The Theme the Peek, the Done card and Settings draw in, chosen in Settings (#59). */
+  theme: Theme;
 }
 
 /**
@@ -58,12 +61,13 @@ function readSaved(file: string): Record<string, unknown> | null {
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
   // Keys an earlier version saved and nothing reads now (#8's `lastPage`, #6's `hookPort`) are
   // left in the file, unread, until a write carries them along with any other unknown key (#61).
-  const { edge, launchAtLogin, hotkey, claudeHooks } = readSaved(file) ?? {};
+  const { edge, launchAtLogin, hotkey, claudeHooks, theme } = readSaved(file) ?? {};
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     launchAtLogin: launchAtLogin !== false,
     hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
+    theme: isTheme(theme) ? theme : DEFAULT_THEME,
   };
 }
 

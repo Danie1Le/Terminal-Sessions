@@ -57,5 +57,5 @@ The Peek's list of Code sessions from every Provider, one row per Code session.
 _Avoid_: inbox, feed, history
 
 **Theme**:
-One set of colours and type for the Peek; every Theme shares the same layout, and Status colours mean the same in each.
+One set of colours and type for the Peek, the Done card and Settings, chosen in Settings: Ink ledger (the default), Framed sheet or Terminal dark. Every Theme shares the same layout, and Status colours mean the same in each.
 _Avoid_: skin, style, mode

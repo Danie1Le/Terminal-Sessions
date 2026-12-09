@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { BrowserWindow, app, screen } from 'electron';
+import { themeArgs, type Theme } from '../shared/themes';
 import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import { fitWindow } from './placement';
 
@@ -13,6 +14,8 @@ export interface LocalWindowSpec {
   /** Wanted size; shrunk to fit a smaller display (fitWindow). */
   width: number;
   height: number;
+  /** For a themed page (Settings): the Theme it starts in each time it opens (#59). */
+  theme?: () => Theme;
 }
 
 /**
@@ -43,6 +46,7 @@ export function createLocalWindow(spec: LocalWindowSpec, onClosed: (quitting: bo
       title: spec.title,
       webPreferences: {
         preload: path.join(__dirname, spec.preload),
+        ...(spec.theme && { additionalArguments: themeArgs(spec.theme()) }),
         ...SANDBOXED,
       },
     });
@@ -65,5 +69,10 @@ export function createLocalWindow(spec: LocalWindowSpec, onClosed: (quitting: bo
   /** Whether `contents` is this window's page, the only page allowed on its IPC channels. */
   const isPage = isPageOf(() => win);
 
-  return { open, close, isPage };
+  /** Sends to the page while the window is open; nothing when it is closed. */
+  function send(channel: string, ...args: unknown[]) {
+    if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+  }
+
+  return { open, close, isPage, send };
 }

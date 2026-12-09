@@ -6,6 +6,7 @@ import { createOverlay, type OverlayEvent, type TranscriptStatus } from '../over
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
 import type { SessionSummary } from '../providers/provider';
 import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
+import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
 import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
@@ -62,11 +63,22 @@ else app.whenReady().then(() => {
   const settingsFile = appSettingsFile();
   const settings = readSettings(settingsFile);
   syncLoginItem(settings.launchAtLogin, app);
+  // The Theme the Peek, the Done card and Settings draw in (#59): each window starts in it, and a
+  // pick in Settings goes to each of them at once (not the consent window), and is saved.
+  let theme = settings.theme;
   // Closing Settings mid-recording gives the hotkey back its chord.
   const settingsWindow = createLocalWindow(
-    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 400 },
+    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 400, theme: () => theme },
     () => endRecording(),
   );
+  handleFrom(IPC.chooseTheme, settingsWindow.isPage, isTheme, (chosen) => {
+    theme = chosen;
+    // Created below; a pick can only come once Settings is open, after they are.
+    indicator.webContents.send(IPC.theme, chosen);
+    peek.webContents.send(IPC.theme, chosen);
+    settingsWindow.send(IPC.theme, chosen);
+    writeSettings(settingsFile, { theme: chosen });
+  });
   tray = createTray(settings, {
     onEdgeChosen: moveToEdge,
     onLaunchAtLoginChosen: (launchAtLogin) => {
@@ -78,11 +90,11 @@ else app.whenReady().then(() => {
 
   /** Where the windows are and the pointer is hit-tested: one placement, so they never disagree. */
   let layout = placement(settings.edge, screen.getPrimaryDisplay().workArea);
-  const indicator = createIndicatorWindow(layout);
+  const indicator = createIndicatorWindow(layout, theme);
   // Monotonic, so a system clock change can't stretch or skip the auto-hide.
   const clock = performance;
   const overlay = createOverlay(clock);
-  const peek = createPeekWindow(layout, dispatch);
+  const peek = createPeekWindow(layout, dispatch, theme);
   let wakeTimer: NodeJS.Timeout | undefined;
   let hookChannel: HookChannel | undefined;
   // The windows are destroyed while the app quits; nothing may draw into or measure them after.

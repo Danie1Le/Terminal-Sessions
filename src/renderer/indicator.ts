@@ -1,4 +1,5 @@
 import type { IndicatorApi } from '../shared/ipc';
+import { drawTheme } from './theme';
 
 declare global {
   interface Window {
@@ -12,6 +13,8 @@ const indicator = document.getElementById('indicator')!;
 const card = document.getElementById('card')!;
 const cardName = card.querySelector('.card-name')!;
 const cardLine = card.querySelector('.card-line')!;
+// The Done card draws in the Theme; the dots' strip and Status colours are the same in every Theme (#59).
+window.indicator.onTheme(drawTheme);
 
 // Clicking the card opens its session in the Peek at once (#60); hovering it does after a moment.
 card.addEventListener('click', () => {
