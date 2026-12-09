@@ -1703,6 +1703,69 @@ describe('Which Code sessions no process holds (#62)', () => {
     expect(overlay.view().released).toEqual(['a']);
   });
 
+  it('reads a turn the ended process left unanswered in its file (a crash, #64) as over: not Working, and released', () => {
+    const { clock, overlay } = hooked();
+    overlay.dispatch(transcripts(file(clock, 'a', true)));
+    expect(overlay.view().statuses).toEqual({ a: 'working' });
+    clock.advance(1_000);
+
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+    clock.advance(1_000);
+    overlay.dispatch(transcripts(file(clock, 'a', true, 2_000)));
+
+    expect(overlay.view().statuses).toEqual({});
+    expect(overlay.view().released).toEqual(['a']);
+  });
+
+  it('reads a turn stamped the very moment the process ended as over too', () => {
+    const { clock, overlay } = hooked();
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+
+    overlay.dispatch(transcripts(file(clock, 'a', true)));
+
+    expect(overlay.view().statuses).toEqual({});
+    expect(overlay.view().released).toEqual(['a']);
+  });
+
+  it('reads it as over while the Peek is open on the list, too', () => {
+    const { clock, overlay } = openPeek();
+    overlay.dispatch({ type: 'sessionStartHook', installed: true });
+    overlay.dispatch(transcripts(file(clock, 'a', true)));
+    clock.advance(1_000);
+
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+    clock.advance(1_000);
+    overlay.dispatch(transcripts(file(clock, 'a', true, 2_000)));
+
+    expect(overlay.view().statuses).toEqual({});
+    expect(overlay.view().released).toEqual(['a']);
+    expect(overlay.view().peek).not.toBe('closed');
+  });
+
+  it(`remembers the ends of the newest ${MAX_CODE_SESSIONS} runs only: an older one's unanswered turn reads as Working again`, () => {
+    const { clock, overlay } = hooked();
+    const ids = Array.from({ length: MAX_CODE_SESSIONS + 1 }, (_, n) => `s${n}`);
+    for (const id of ids) {
+      overlay.dispatch({ type: 'replyEnded', id, held: false });
+      clock.advance(1);
+    }
+
+    overlay.dispatch(transcripts(...ids.map((id) => file(clock, id, true, 10_000))));
+
+    expect(overlay.view().statuses).toEqual({ s0: 'working' });
+  });
+
+  it('reads a turn written after the process ended as Working again: some other process runs it', () => {
+    const { clock, overlay } = hooked();
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+    clock.advance(1_000);
+
+    overlay.dispatch(transcripts(file(clock, 'a', true)));
+
+    expect(overlay.view().statuses).toEqual({ a: 'working' });
+    expect(overlay.view().released).toEqual([]);
+  });
+
   it('keeps an unread Done when the reply process ends', () => {
     const { overlay } = hooked();
     overlay.dispatch(opened('a'));
