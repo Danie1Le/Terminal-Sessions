@@ -3,7 +3,8 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createClaudeCodeProvider, findClaude, type ClaudeCodeOptions } from './claude-code';
+import { createClaudeCodeProvider, type ClaudeCodeOptions } from './claude-code';
+import { findClaude, installFolders } from './claude-code-runner';
 import type { ThreadItem } from './provider';
 
 // Watched, never replaced: each test sees exactly how the runner started `claude`.
@@ -168,6 +169,25 @@ describe('Claude Code Provider: send refuses (#62)', () => {
     expect((await send(TERMINAL, 'hi')).problem).toBe('This session’s folder isn’t there any more');
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  it('a session whose id is no UUID, such as one that reads as an option, without starting claude', async () => {
+    const dashed = join(configDir, 'projects', 'C--work-terminal-sessions', '-p.jsonl');
+    writeFileSync(dashed, readFileSync(transcript(), 'utf8').replaceAll(TERMINAL, '-p'));
+
+    expect((await send('-p', 'hi')).problem).toBe('Replies from here go only to sessions run in a terminal');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('a large session the desktop app ran somewhere in its middle, beyond the ends the list reads, without starting claude', async () => {
+    const lines = readFileSync(transcript(), 'utf8').trimEnd().split('\n');
+    const desktop = lines[0].replace(/"entrypoint":"[^"]*"/, '"entrypoint":"claude-desktop"');
+    const filler = Array.from({ length: 4000 }, () => lines[1]).join('\n');
+    writeFileSync(transcript(), [lines[0], filler, desktop, filler, ...lines.slice(1)].join('\n') + '\n');
+    expect(readFileSync(transcript()).length).toBeGreaterThan(600_000); // Past the 64 KB + 256 KB the list reads.
+
+    expect((await send(TERMINAL, 'hi')).problem).toBe('Replies from here go only to sessions run in a terminal');
+    expect(spawn).not.toHaveBeenCalled();
+  });
 });
 
 describe('Claude Code Provider: send fails with a short note (#62)', () => {
@@ -273,6 +293,23 @@ describe('findClaude (#62)', () => {
     }
     return dir;
   }
+
+  it('looks in the install folders after PATH: an app started from the Dock or Finder gets a PATH without them', () => {
+    const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const installed = folder(name);
+    const onPath = folder(name);
+    const launchd = process.platform === 'win32' ? 'C:\\Windows\\System32' : '/usr/bin:/bin:/usr/sbin:/sbin';
+
+    expect(findClaude({ PATH: launchd }, process.platform, [installed])).toBe(join(installed, name));
+    expect(findClaude({ PATH: onPath }, process.platform, [installed])).toBe(join(onPath, name)); // PATH first, as a shell.
+    expect(findClaude({ PATH: launchd }, process.platform, ['relative/bin'])).toBeNull();
+  });
+
+  it("names Claude Code's install folders: its native installer's and its local install's, and Homebrew's and /usr/local's off Windows", () => {
+    expect(installFolders('darwin', '/Users/me')).toEqual(['/Users/me/.local/bin', '/Users/me/.claude/local', '/opt/homebrew/bin', '/usr/local/bin']);
+    expect(installFolders('linux', '/home/me')).toEqual(['/home/me/.local/bin', '/home/me/.claude/local', '/opt/homebrew/bin', '/usr/local/bin']);
+    expect(installFolders('win32', 'C:\\Users\\me')).toEqual(['C:\\Users\\me\\.local\\bin', 'C:\\Users\\me\\.claude\\local']);
+  });
 
   it('takes the first claude on PATH, as a shell would', () => {
     const empty = folder();
