@@ -134,22 +134,19 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     view.hidden = true;
   }
 
-  /** Reads the shown thread again if its session has moved on since it was last read, unless the Peek is closed. */
-  function catchUp() {
-    if (shown !== null && !document.hidden && shown.lastActivity !== readActivity) void read(false);
-  }
-
-  /** Keeps the shown thread current from the latest Session list: a new title in the header, new steps read in. */
+  /**
+   * Keeps the shown thread current from the latest Session list: a new title in the header, new
+   * steps read in if its session has moved on since it was last read. Closing the Peek hides the
+   * thread (peek.ts), so nothing is read while it is closed (#91 ruling).
+   */
   function follow(sessions: SessionSummary[]) {
     const fresh = shown && sessions.find((session) => session.id === shown!.id);
     if (!fresh) return;
     shown = fresh;
     drawHead(fresh);
-    catchUp();
+    if (fresh.lastActivity !== readActivity) void read(false);
   }
 
-  // A working session changes every second: while the Peek is closed it isn't read, only on reopening.
-  document.addEventListener('visibilitychange', catchUp);
   newSteps.addEventListener('click', resume);
   // Reaching the newest step by scrolling resumes following too.
   scroller.addEventListener('scroll', () => {

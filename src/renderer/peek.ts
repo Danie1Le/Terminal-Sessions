@@ -374,12 +374,14 @@ window.peek.onView((view) => {
     draw();
   }
   if (peekOpen && view.peek === 'closed') {
-    // The opened rows and the search are held only while the Peek stays open: a hover-opened Peek shows the normal list.
+    // The thread, the opened rows and the search are held only while the Peek stays open: a
+    // hover-opened Peek shows the normal list (#91 ruling). A hidden thread is never read.
+    if (thread.isShown()) back();
     kept.clear();
     if (search.value !== '') clearSearch();
     draw();
     // A closed list puts focus back on its top, so the next open's first Tab reaches the open tab.
-    if (!thread.isShown()) list.focus({ preventScroll: true });
+    list.focus({ preventScroll: true });
   }
   peekOpen = view.peek !== 'closed';
   const focused = view.peek === 'open-focused';
