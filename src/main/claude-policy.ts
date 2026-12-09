@@ -34,16 +34,12 @@ export function claudeNavigation(url: string): 'allow' | 'external' | 'block' {
   return isClaudeOrigin(parsed) || isGoogleSignIn(url) ? 'allow' : 'external';
 }
 
-/** claude.ai's Code session list (#8), the page of a Code session that has no page of its own (hook-adapter.ts). */
-export const CODE_SESSIONS_PAGE = 'https://claude.ai/code';
-
 /**
  * A Code session's Remote Control id (CLAUDE_CODE_BRIDGE_SESSION_ID, docs: env-vars), the last part
  * of its page `/code/<id>`: `session_` and then 1-120 letters, digits, `_` or `-`, 128 characters at
- * most like any other id below. The one rule for hook-adapter.ts (a header value is untrusted) and
- * for claudePage.
+ * most like any other id below. The rule claudePage checks it by.
  */
-export const CODE_SESSION_ID = /^session_[A-Za-z0-9_-]{1,120}$/;
+const CODE_SESSION_ID = /^session_[A-Za-z0-9_-]{1,120}$/;
 
 /**
  * claude.ai pages the Peek may open on and remember across restarts (#8): its home, new Chat,

@@ -6,8 +6,6 @@
  * time by hand (spec #1, "Overlay state machine").
  */
 
-import { CODE_SESSIONS_PAGE } from '../main/claude-policy';
-
 /** Source of the current time in milliseconds. Injected so tests can drive time by hand. */
 export interface Clock {
   now(): number;
@@ -30,8 +28,10 @@ export const PEEK_CLOSE_GRACE_MS = 250;
 export const CARD_MS = 5_000;
 
 /**
- * How long a Code session's Status lasts with no hook event for it. Closing its terminal fires no
- * SessionEnd, so without this a waiting Approval would stay blue until restart (#6 ruling).
+ * How long a Code session's Status lasts with no hook event for it, or with no write to its
+ * transcript file. Closing its terminal fires no SessionEnd, so without this a waiting Approval would
+ * stay blue until restart (#6 ruling). Done is the exception: the reply stays there to read, so a
+ * Done lasts until its session is opened (#60).
  */
 export const CODE_SESSION_EXPIRY_MS = 30 * 60_000;
 
@@ -41,22 +41,40 @@ export const CODE_SESSION_EXPIRY_MS = 30 * 60_000;
  */
 export const MAX_CODE_SESSIONS = 64;
 
-/** Where a Chat or Code session stands right now (GLOSSARY: Status). */
+/** Where a Code session stands right now (GLOSSARY: Status). */
 export type Status = 'idle' | 'working' | 'done' | 'needs-approval';
 
-/** A Chat or Code session reporting its Status (spec #1, "Status model"). */
+/** A Code session's Status, as one of its Claude Code hooks reports it (spec #1, "Status model"; #65). */
 export interface StatusEvent {
-  /** Stable id of the Chat or Code session, e.g. a Claude Code `session_id`. */
+  /** The Code session's `session_id`, which also names its transcript file. */
   id: string;
   /** What the user calls it, shown on the Done card. */
   name: string;
   status: Status;
-  /** The first line of a Done reply, when it is cheaply available. */
-  firstLine?: string;
-  /** Claude Code hooks (this computer's Code sessions) or the embedded claude.ai page. */
-  source: 'hook' | 'page';
-  /** The claude.ai page that shows it, where the Peek opens for it (#8); none if no page is known. */
-  page?: string;
+  /** The first sentences of a Done reply, when the hook carries them. */
+  preview?: string;
+}
+
+/** Where a session's tracked Status came from: its hooks win over its file while they're heard. */
+type StatusSource = 'hook' | 'transcript';
+
+/**
+ * What a Code session's transcript file says about its Status (#60): the fallback for sessions no
+ * hook reports, such as ones started before the hooks were added, or with them off.
+ */
+export interface TranscriptStatus {
+  id: string;
+  /** What the user calls it, shown on the Done card. */
+  name: string;
+  /**
+   * The newest turn has no reply ending it yet: the Agent is Working, or waits on an Approval,
+   * which the file can't tell apart.
+   */
+  replying: boolean;
+  /** The first sentences of the newest reply. */
+  preview?: string;
+  /** When the session last did anything (its file's newest entry), in this overlay's clock time. */
+  lastActivity: number;
 }
 
 /**
@@ -79,8 +97,14 @@ export type OverlayEvent =
   | { type: 'hotkeyPressed' }
   /** The user moved the Indicator to the other screen edge from the tray (#18). */
   | { type: 'edgeChanged' }
-  /** A Chat or Code session reported its Status (#6: from Claude Code hooks). */
+  /** A Code session's hook reported its Status (#6, #65). */
   | ({ type: 'status' } & StatusEvent)
+  /** The Session list was read again: what each session's transcript file says (#60). */
+  | { type: 'transcripts'; sessions: TranscriptStatus[] }
+  /** The user opened a session in the Peek, which reads its Done (#60). */
+  | { type: 'sessionRead'; id: string }
+  /** The user clicked the Done card (#60). */
+  | { type: 'cardClicked' }
   /** A Code session ended (closed, cleared or switched away from): its Status no longer counts. */
   | { type: 'codeSessionEnded'; id: string }
   | { type: 'tick' };
@@ -88,14 +112,16 @@ export type OverlayEvent =
 /** Statuses from least to most important: the Indicator shows the most important one (spec #1). */
 const PRIORITY: readonly Status[] = ['idle', 'working', 'done', 'needs-approval'];
 
-/** The Done card: which Chat or Code session finished, and how its reply starts. */
-export type Card = Pick<StatusEvent, 'name' | 'firstLine'>;
+/** The Done card: which Code session finished, and how its reply starts. */
+export type Card = Pick<StatusEvent, 'name' | 'preview'>;
 
 /** What the overlay shows right now. The window shell renders exactly this. */
 export interface OverlayView {
   indicator: 'hidden' | 'visible';
-  /** The most important Status across Chats and Code sessions; colors the Indicator. */
+  /** The most important Status across Code sessions; colors the Indicator. */
   status: Status;
+  /** Each Code session's Status that isn't Idle, by id, for its row in the Session list (#60). */
+  statuses: Record<string, Exclude<Status, 'idle'>>;
   /** Shown beside the Indicator for CARD_MS when a reply is Done. */
   card: Card | null;
   /** The Peek only takes keyboard focus once the user clicks into it (#4). */
@@ -103,11 +129,10 @@ export interface OverlayView {
   /** Fully opaque while hovered or typed in, slightly see-through otherwise (#4). */
   peekOpacity: 'idle' | 'active';
   /**
-   * The page the open Peek was opened on, for the Chat or Code session with something new (#8), or
-   * null to stay on the page the user last viewed. Null while closed. Unused since the Peek shows
-   * the Session list (#56); it goes with the claude.ai pages in #61.
+   * The Code session the open Peek was opened on from its Done card (#60), whose thread it shows; null
+   * to stay where it was, and while closed.
    */
-  peekPage: string | null;
+  peekSession: string | null;
 }
 
 /** A running Overlay state machine. */
@@ -126,8 +151,8 @@ export function createOverlay(clock: Clock): Overlay {
   let pointerInPeek = false;
   let peekOpen = false;
   let peekFocused = false;
-  // Whether an unsent draft holds the Peek open. Outlives a closed Peek (hiding it keeps claude.ai's
-  // text box, and the draft), but Esc releases it until the draft next changes (#4: "until send or Esc").
+  // Whether an unsent draft holds the Peek open. Outlives a closed Peek (hiding it keeps the text
+  // box, and the draft), but Esc releases it until the draft next changes (#4: "until send or Esc").
   let draftHolds = false;
   // Whether the hotkey summoned the open Peek: it holds the Peek, which the pointer may never have
   // touched, until the user clicks away, presses it again or Esc (#5). Also true while the OS has
@@ -135,13 +160,18 @@ export function createOverlay(clock: Clock): Overlay {
   let summoned = false;
   let openAt: number | null = null;
   let closeAt: number | null = null;
-  /** Each Chat or Code session's latest Status, by id, when it expires (Code sessions only), and the most important. */
-  const statuses = new Map<string, { status: Status; expiresAt: number | null; page?: string }>();
+  /**
+   * Each Code session's latest Status by id, oldest heard of first: who reported it, and when it
+   * expires (null for Done). Then the most important of them.
+   */
+  const statuses = new Map<string, { status: Status; from: StatusSource; expiresAt: number | null }>();
+  /** The sessions the latest list held (#60), null before the first. */
+  let listed: Set<string> | null = null;
   let topStatus: Status = 'idle';
   /** The Done card on screen, and when it goes. */
   let card: { shown: Card; until: number; id: string } | null = null;
-  /** The page the open Peek was opened on (OverlayView.peekPage). */
-  let peekPage: string | null = null;
+  /** The session the open Peek was opened on (OverlayView.peekSession). */
+  let peekSession: string | null = null;
 
   function rankStatuses() {
     let top = 0; // A loop, not Math.max(...spread), which throws on a huge map.
@@ -149,37 +179,69 @@ export function createOverlay(clock: Clock): Overlay {
     topStatus = PRIORITY[top];
   }
 
-  /** Drops the Code session heard from least recently once more than MAX_CODE_SESSIONS are tracked. */
-  function evictOldestCodeSession() {
-    let count = 0;
-    let oldest: string | null = null;
-    for (const [id, { expiresAt }] of statuses) {
-      if (expiresAt === null) continue; // Chats don't expire and aren't capped.
-      count++;
-      oldest ??= id;
-    }
-    if (count > MAX_CODE_SESSIONS && oldest !== null) statuses.delete(oldest);
+  /**
+   * Records Code session `id`'s Status, last true at `heardAt`, as the newest heard of. Past
+   * MAX_CODE_SESSIONS, the one heard from least recently goes.
+   */
+  function track(id: string, status: Status, from: StatusSource, heardAt: number) {
+    statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
+    statuses.set(id, { status, from, expiresAt: doneLasts(id, status) ? null : heardAt + CODE_SESSION_EXPIRY_MS });
+    if (statuses.size > MAX_CODE_SESSIONS) statuses.delete(statuses.keys().next().value!);
   }
 
   /**
    * Done brings the Indicator back with a card; Needs approval brings it back for the usual time.
    * Working never shows it on its own (spec #1): it only colors the dots when they are shown.
-   *
-   * Nothing reads a Done (#56): the Session list shows no Status yet, so opening the Peek clears
-   * nothing and a Done that arrives while it is open stays, until the session's next event or its
-   * expiry. #60 makes opening a session read it.
    */
-  function onStatus({ id, name, status, firstLine, source, page }: StatusEvent, now: number) {
-    statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
-    statuses.set(id, { status, expiresAt: source === 'hook' ? now + CODE_SESSION_EXPIRY_MS : null, page });
-    if (source === 'hook') evictOldestCodeSession();
-    rankStatuses();
+  function announce(id: string, status: Status, shown: Card, now: number) {
     if (status === 'done' && !peekOpen) {
       // An open Peek is where the user reads replies already; a card would sit over it.
-      card = { shown: { name, firstLine }, until: now + CARD_MS, id };
+      card = { shown, until: now + CARD_MS, id };
     } else if (status === 'needs-approval' && !pointerInHotZone) {
       hideAt = Math.max(hideAt ?? 0, now + AUTO_HIDE_MS);
     }
+  }
+
+  /**
+   * A transcript file speaks for its session only while no hook does: hooks know more (Needs
+   * approval) and sooner. A mid-turn file is Working until CODE_SESSION_EXPIRY_MS after its newest
+   * entry. A turn that ends after the app saw it Working is Done; one that ended before is old news.
+   */
+  function onTranscripts(sessions: TranscriptStatus[], now: number) {
+    for (const { id, name, replying, preview, lastActivity } of sessions) {
+      const known = statuses.get(id);
+      if (known?.from === 'hook') continue;
+      if (replying) {
+        if (lastActivity + CODE_SESSION_EXPIRY_MS > now) track(id, 'working', 'transcript', lastActivity);
+      } else if (known?.status === 'working') {
+        track(id, 'done', 'transcript', now);
+        announce(id, 'done', { name, preview }, now);
+      }
+    }
+    listed = new Set(sessions.map(({ id }) => id));
+    for (const [id, known] of statuses) {
+      if (known.status === 'done') known.expiresAt = doneLasts(id, 'done') ? null : (known.expiresAt ?? now + CODE_SESSION_EXPIRY_MS);
+    }
+  }
+
+  /**
+   * A Done lasts until its session is opened, so only while the list holds that session (before the
+   * first list, any may be in it); one it doesn't (another config folder, a file gone) is forgotten
+   * like a silent session.
+   */
+  function doneLasts(id: string, status: Status) {
+    return status === 'done' && (listed === null || listed.has(id));
+  }
+
+  /**
+   * Opening a session reads its Done (#60). It stays tracked, as Idle, for the usual time, so a file
+   * still catching up with the hooks that reported it can't bring the Done back.
+   */
+  function onRead(id: string, now: number) {
+    const known = statuses.get(id);
+    if (known?.status !== 'done') return;
+    known.status = 'idle';
+    known.expiresAt = now + CODE_SESSION_EXPIRY_MS;
   }
 
   /**
@@ -193,34 +255,10 @@ export function createOverlay(clock: Clock): Overlay {
     else closeAt ??= clock.now() + PEEK_CLOSE_GRACE_MS;
   }
 
-  /** The Chat or Code session with a page that reported `status` most recently, if any. */
-  function newestWithPage(status: Status): string | undefined {
-    let found: string | undefined;
-    for (const [id, entry] of statuses) if (entry.status === status && entry.page) found = id;
-    return found;
-  }
-
-  /**
-   * The session to open the Peek for: the carded one while it is still tracked (not ended, evicted
-   * or expired), else the newest Needs approval, then the newest Done, that has a page.
-   */
-  function targetSession(): string | undefined {
-    return card && statuses.has(card.id) ? card.id : newestWithPage('needs-approval') ?? newestWithPage('done');
-  }
-
-  /**
-   * The page to open the Peek on for Chat or Code session `id`, or null to stay on the page last
-   * viewed. A session with no page of its own is on the Code session list.
-   */
-  function pageFor(id: string | undefined): string | null {
-    const entry = id === undefined ? undefined : statuses.get(id);
-    return entry ? entry.page || CODE_SESSIONS_PAGE : null;
-  }
-
   function openPeek() {
     openAt = null;
     // Opening elsewhere would throw away an unsent draft (#4), so a held Peek reopens where it was.
-    if (!peekOpen && !draftHolds) peekPage = pageFor(targetSession());
+    if (!peekOpen && !draftHolds) peekSession = card?.id ?? null;
     peekOpen = true;
     card = null; // The user went for it; the Peek now covers where it was.
   }
@@ -231,7 +269,7 @@ export function createOverlay(clock: Clock): Overlay {
     peekFocused = false;
     summoned = false;
     closeAt = null;
-    peekPage = null;
+    peekSession = null;
     // The Indicator stayed up for the open Peek; it now hides on the usual schedule.
     if (!pointerInHotZone) hideAt = clock.now() + AUTO_HIDE_MS;
   }
@@ -301,32 +339,44 @@ export function createOverlay(clock: Clock): Overlay {
           if (!pointerInHotZone) hideAt = now + AUTO_HIDE_MS;
           break;
         case 'status':
-          onStatus(event, now);
+          track(event.id, event.status, 'hook', now);
+          announce(event.id, event.status, { name: event.name, preview: event.preview }, now);
+          break;
+        case 'transcripts':
+          onTranscripts(event.sessions, now);
+          break;
+        case 'sessionRead':
+          onRead(event.id, now);
+          break;
+        case 'cardClicked':
+          // The Peek opens at once on the card's session: a click is no stray pass.
+          if (!card || peekOpen) break;
+          openPeek();
+          holdOrRelease();
           break;
         case 'codeSessionEnded':
           // A card already up for it stays its ~5 s: the reply it announces is still there to read.
           statuses.delete(event.id);
-          rankStatuses();
           break;
         case 'tick':
-          // Expiry first, so a session that expires now can't be the Peek's target.
           for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);
-          rankStatuses();
           if (hideAt !== null && now >= hideAt) hideAt = null;
           if (card && now >= card.until) card = null;
           if (openAt !== null && now >= openAt) openPeek();
           if (closeAt !== null && now >= closeAt) closePeek();
           break;
       }
+      rankStatuses();
     },
     view: () => ({
       indicator: pointerInHotZone || hideAt !== null || peekOpen || card !== null ? 'visible' : 'hidden',
       status: topStatus,
+      statuses: Object.fromEntries([...statuses].flatMap(([id, { status }]) => (status === 'idle' ? [] : [[id, status] as const]))),
       card: card?.shown ?? null,
       peek: !peekOpen ? 'closed' : peekFocused ? 'open-focused' : 'open-unfocused',
       // All false while closed: they are only set while open, and cleared on close.
       peekOpacity: pointerInPeek || peekFocused || summoned ? 'active' : 'idle',
-      peekPage,
+      peekSession,
     }),
     nextWakeAt: () => {
       let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);

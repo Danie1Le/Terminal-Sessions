@@ -22,7 +22,7 @@ window.indicator.onView((view) => {
   // On hide, the old text stays so the card fades out as it was. textContent: hook text is never markup.
   if (view.card) {
     cardName.textContent = view.card.name;
-    cardLine.textContent = view.card.firstLine ?? '';
+    cardLine.textContent = view.card.preview ?? '';
   }
   if (cardChanged) reportRect(); // The card comes and goes by opacity, which no observer sees.
 });

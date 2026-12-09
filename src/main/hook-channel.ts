@@ -48,10 +48,9 @@ export interface HookChannel {
   close(): void;
 }
 
-/** What a sealed message carries: the trimmed hook payload, and the Remote Control id if the forwarder had one (#8). */
+/** What a sealed message carries: the hook payload, trimmed to what Status needs (hook-forwarder.ts). */
 export interface HookMessage {
   hook: Record<string, unknown>;
-  codeSessionPageId?: string;
 }
 
 /**
@@ -83,9 +82,7 @@ export function unseal(key: Buffer, text: string): HookMessage | null {
     const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, IV_BYTES)).setAAD(EVENT_PURPOSE);
     decipher.setAuthTag(bytes.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
     const message: unknown = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8'));
-    if (!isObject(message) || !isObject(message.hook)) return null;
-    const { hook, codeSessionPageId } = message;
-    return { hook, ...(typeof codeSessionPageId === 'string' && { codeSessionPageId }) };
+    return isObject(message) && isObject(message.hook) ? { hook: message.hook } : null;
   } catch {
     return null;
   }
@@ -134,7 +131,7 @@ export async function startHookChannel(dir: string, onEvent: (event: HookEvent) 
     socket.on('end', () => {
       socket.end();
       const message = unseal(key, Buffer.concat(chunks).toString('utf8'));
-      const event = message && eventFromHook(message.hook, message.codeSessionPageId);
+      const event = message && eventFromHook(message.hook);
       if (event) onEvent(event);
     });
     // A forwarder that hangs up mid-message: nothing to do, and the channel keeps running.

@@ -38,7 +38,7 @@ describe('the hook channel', () => {
 
     await send(seal(readKey(dir)!, stop));
 
-    await expect.poll(() => reported).toMatchObject([{ id: 'abc', status: 'done', firstLine: 'Done.' }]);
+    await expect.poll(() => reported).toMatchObject([{ id: 'abc', status: 'done', preview: 'Done.' }]);
   });
 
   it('drops anything not sealed with that key, and keeps serving', async () => {
@@ -135,9 +135,10 @@ describe('the hook channel', () => {
   it('unseals only messages that hold a hook object', () => {
     const key = randomBytes(32);
 
-    expect(unseal(key, seal(key, { hook: { a: '1' }, codeSessionPageId: 'session_x' }))).toEqual({ hook: { a: '1' }, codeSessionPageId: 'session_x' });
+    expect(unseal(key, seal(key, { hook: { a: '1' } }))).toEqual({ hook: { a: '1' } });
     expect(unseal(key, seal(key, { hook: null } as never))).toBeNull();
-    expect(unseal(key, seal(key, { hook: { a: '1' }, codeSessionPageId: 7 } as never))).toEqual({ hook: { a: '1' } });
+    // A field beside the hook, which no forwarder sends, is left behind.
+    expect(unseal(key, seal(key, { hook: { a: '1' }, extra: 'x' } as never))).toEqual({ hook: { a: '1' } });
     expect(unseal(key, 'short')).toBeNull();
   });
 });

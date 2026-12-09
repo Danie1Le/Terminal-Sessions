@@ -31,7 +31,7 @@
           <li>
             Claude Code hands each hook the event’s full details: your prompt, each tool’s input and output, and the reply. Terminal-Sessions
             keeps only the Code session’s id, the kind of event and how a session started, the kind of notification, the reply’s first
-            line, the Code session’s title and its folder’s name (not its path) and, while Remote Control is on, its Remote Control id.
+            sentences, 240 characters at most, the Code session’s title and its folder’s name (not its path).
             It sends those to this app over a channel only your account can send on, sealed with a key kept where only your account can
             read it, so another account sees nothing readable, and drops the rest.
           </li>
