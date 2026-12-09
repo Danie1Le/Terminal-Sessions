@@ -122,12 +122,6 @@ body {
   color: var(--ts-status-needs-approval);
 }
 
-@keyframes ts-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-
 /*
  * The Done card (#6, #60; mockup C): beside the Indicator, toward the screen centre, vertically
  * centred with it. It reads out which Code session finished and how its reply starts, and is part of

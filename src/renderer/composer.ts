@@ -3,11 +3,30 @@ import { MAX_REPLY_CHARS, type PeekApi, type ReplyUpdate } from '../shared/ipc';
 import { byId } from './element';
 import { composerShown, sentShown } from './thread-state';
 
+/** The page elements the composer draws in (peek.html). */
+export interface ComposerElements {
+  form: HTMLFormElement;
+  box: HTMLTextAreaElement;
+  send: HTMLButtonElement;
+  note: HTMLElement;
+  noteText: HTMLElement;
+  openFoot: HTMLElement;
+  pending: HTMLElement;
+}
+
+const pageElements = (): ComposerElements => ({
+  form: byId('composer') as HTMLFormElement,
+  box: byId('reply') as HTMLTextAreaElement,
+  send: byId('send') as HTMLButtonElement,
+  note: byId('reply-note'),
+  noteText: byId('reply-text'),
+  openFoot: byId('open-foot'),
+  pending: byId('pending'),
+});
+
 /** A reply sent from here, as last heard, with its text and whether the steps streamed for it still show. */
 type Sent = ReplyUpdate & { text: string; streaming: boolean };
 
-/** What the composer's note says when nothing is under way. */
-const HINT = 'Sent with claude on your own account';
 /** What it says while a reply runs, and once it is done. */
 const WORKING = 'Working…';
 const DONE = 'Done';
@@ -27,15 +46,14 @@ const NOT_SENT = 'Couldn’t send this reply';
  * `render` draws thread steps as the thread view does; `atNewest`/`toNewest` keep a reader at the
  * newest step there as the answer streams in.
  */
-export function createComposer(peek: PeekApi, view: { render(items: ThreadItem[]): HTMLElement[]; atNewest(): boolean; toNewest(): void }) {
-  const form = byId('composer') as HTMLFormElement;
-  const box = byId('reply') as HTMLTextAreaElement;
-  const send = byId('send') as HTMLButtonElement;
-  const note = byId('reply-note');
-  const noteText = byId('reply-text');
-  const openFoot = byId('open-foot');
-  const pending = byId('pending');
+export function createComposer(
+  peek: PeekApi,
+  view: { render(items: ThreadItem[]): HTMLElement[]; atNewest(): boolean; toNewest(): void },
+  { form, box, send, note, noteText, openFoot, pending }: ComposerElements = pageElements(),
+) {
   box.maxLength = MAX_REPLY_CHARS;
+  /** What the note says when nothing is under way: the page's own text. */
+  const hint = noteText.textContent ?? '';
 
   /** The session shown, or null while the thread is hidden. */
   let shown: SessionSummary | null = null;
@@ -63,11 +81,12 @@ export function createComposer(peek: PeekApi, view: { render(items: ThreadItem[]
     form.hidden = !composerShown(shown, released, reply);
     openFoot.hidden = !form.hidden;
     const working = reply?.state === 'working';
-    send.disabled = working || box.value.trim() === '';
+    // A failure stays in view on a held session, but only a released one can be sent to.
+    send.disabled = working || box.value.trim() === '' || !(shown.canReply && released.includes(shown.id));
     const status = working ? 'working' : reply?.state === 'done' ? 'done' : null;
     note.dataset.status = status ?? (reply?.state === 'failed' ? 'problem' : '');
     note.querySelector<HTMLElement>('.status-dot')!.dataset.status = status ?? 'idle';
-    noteText.textContent = working ? WORKING : reply?.state === 'done' ? DONE : (reply?.problem ?? HINT);
+    noteText.textContent = working ? WORKING : reply?.state === 'done' ? DONE : (reply?.problem ?? hint);
     hold();
   }
 
@@ -129,7 +148,9 @@ export function createComposer(peek: PeekApi, view: { render(items: ThreadItem[]
       drawFoot();
       drawPending();
     },
+    /** Leaves the thread: a failure it showed is done with (its reply stays as the draft). */
     hide() {
+      if (shown && sent.get(shown.id)?.state === 'failed') sent.delete(shown.id);
       shown = null;
       pending.replaceChildren();
       hold();

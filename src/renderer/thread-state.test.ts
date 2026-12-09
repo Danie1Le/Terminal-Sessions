@@ -80,7 +80,11 @@ describe('composerShown (#62)', () => {
   it('keeps the composer while its own reply runs, as that reply holds the session', () => {
     expect(composerShown(session, [], working)).toBe(true);
     expect(composerShown(session, [], { ...working, state: 'done' })).toBe(false);
-    expect(composerShown(session, [], { ...working, state: 'failed' })).toBe(false);
+  });
+
+  it('keeps it after its reply failed, held or not, so the note says why and the reply is there to send again', () => {
+    expect(composerShown(session, [], { ...working, state: 'failed', problem: 'No answer in time, so the reply was stopped' })).toBe(true);
+    expect(composerShown({ id: 's', canReply: false }, [], { ...working, state: 'failed' })).toBe(true);
   });
 });
 

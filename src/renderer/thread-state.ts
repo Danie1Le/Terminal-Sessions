@@ -39,7 +39,7 @@ export const followsNewest = (scrollHeight: number, scrollTop: number, clientHei
  * from here runs, which holds the session itself.
  */
 export function composerShown(session: Pick<SessionSummary, 'id' | 'canReply'>, released: readonly string[], reply: ReplyUpdate | null): boolean {
-  return reply?.state === 'working' || (session.canReply && released.includes(session.id));
+  return reply?.state === 'working' || reply?.state === 'failed' || (session.canReply && released.includes(session.id));
 }
 
 /**
