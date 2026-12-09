@@ -27,6 +27,8 @@
   --ts-theme-primary-hover: #2b2b2b;
   --ts-theme-on-primary: #ffffff;
   --ts-theme-control-radius: 6px;
+  /* A field's edge (search): 3.2:1 on the sheet, so the box shows where to type. */
+  --ts-theme-control-border: #8c9196;
   /* The OS's own faces until #59 bundles Ink ledger's. */
   --ts-theme-font: var(--ts-font);
   --ts-theme-mono: var(--ts-font-mono);

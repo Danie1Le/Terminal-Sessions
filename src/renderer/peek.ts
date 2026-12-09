@@ -4,7 +4,7 @@ import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
 import { byId, element } from './element';
 import { doneToRead, moveSelection, rowStatus, where } from './list-state';
-import { countsSaid, hiddenNote, listing, tabAfter, type Group, type Kept, type Tab } from './listing';
+import { countsSaid, hiddenNote, listing, MAX_QUERY, tabAfter, type Group, type Kept, type Tab } from './listing';
 import { createThreadView } from './thread-view';
 
 declare global {
@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-// The Session list (#56) with its tabs and groups (#57), and a session's thread in its place
+// The Session list (#56) with its tabs, groups and search (#57), and a session's thread in its place
 // (#58, thread-view.ts). Everything drawn comes from transcript files, so it goes in as text only, never markup.
 const list = byId('list');
 const scroller = byId('list-scroll');
@@ -22,6 +22,7 @@ const empty = byId('empty');
 const nothing = byId('nothing');
 const hiddenLine = byId('hidden-note');
 const countsLine = byId('counts-said');
+const search = byId('search') as HTMLInputElement;
 const tablist = document.querySelector<HTMLElement>('[role="tablist"]')!;
 const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
 const thread = createThreadView(window.peek, () => readShown());
@@ -35,7 +36,12 @@ const EMPTY_TAB: Record<Tab, string> = {
   'needs-you': 'Nothing needs you right now',
   working: 'Nothing is working right now',
 };
+/** The search shortcut: Ctrl+F, Cmd+F on macOS, as in any app's find. */
+const MAC = navigator.platform.startsWith('Mac');
 list.tabIndex = -1; // Focus rests here between opens, never by Tab.
+search.maxLength = MAX_QUERY;
+search.title = `Search all sessions (${MAC ? '⌘F' : 'Ctrl+F'})`;
+search.setAttribute('aria-keyshortcuts', MAC ? 'Meta+F' : 'Control+F');
 
 let sessions: SessionSummary[] | null = null;
 /** The open tab. */
@@ -164,7 +170,7 @@ function draw() {
   if (sessions === null) return; // Nothing heard yet: no empty note for a list still loading.
   const hadFocus = rows.contains(document.activeElement);
   const now = Date.now();
-  const view = listing(sessions, statuses, now, tab, '', kept);
+  const view = listing(sessions, statuses, now, tab, search.value, kept);
   // Headings only on All: the other tabs are one group each, named by the tab.
   const headed = tab === 'all';
   const items: HTMLLIElement[] = [];
@@ -187,7 +193,7 @@ function draw() {
   for (const button of tabs) setText(button.querySelector('.count')!, String(view.counts[button.dataset.tab as Tab]));
   empty.hidden = view.empty !== 'no-sessions';
   nothing.hidden = view.empty === null || view.empty === 'no-sessions';
-  setText(nothing, EMPTY_TAB[tab]);
+  setText(nothing, view.empty === 'no-match' ? 'No sessions match your search' : EMPTY_TAB[tab]);
   const note = hiddenNote(view.hidden);
   hiddenLine.hidden = note === null;
   setText(hiddenLine, note ?? '');
@@ -300,12 +306,48 @@ tablist.addEventListener('keydown', (event) => {
   draw();
 });
 
+/** Whether the search box held a query at its last input. */
+let searching = false;
+// Search filters as it is typed, from the sessions already in memory: no file is read again. A new
+// search starts on All, where older sessions are found too; a tab then narrows it (HIG: broad scope first).
+search.addEventListener('input', () => {
+  const was = searching;
+  searching = search.value.trim() !== '';
+  if (searching && !was) openTab('all', false);
+  scroller.scrollTop = 0;
+  draw();
+});
+search.addEventListener('keydown', (event) => {
+  // Down to the first result, from where the arrow keys move as in the list; Enter opens it at once
+  // (not the Enter that ends an IME composition).
+  const first = rowButtons()[0];
+  if (first === undefined || event.isComposing || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return;
+  event.preventDefault();
+  if (event.key === 'Enter') first.click();
+  else select(first, {});
+});
+
+/** Empties the search box, showing the whole tab again. */
+function clearSearch() {
+  search.value = '';
+  search.dispatchEvent(new Event('input'));
+}
+
 byId('back').addEventListener('click', back);
 document.addEventListener('keydown', (event) => {
+  if (event.key.toLowerCase() === 'f' && (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
+    // Find: from a thread too, back to the list's search box.
+    event.preventDefault();
+    if (thread.isShown()) back();
+    search.focus();
+    search.select();
+    return;
+  }
   if (event.key !== 'Escape') return;
-  // Esc steps back one level: from a thread to the list, from the list out of the Peek.
+  // Esc steps back one level: from a thread to the list, from a search to the whole list, from the list out of the Peek.
   event.preventDefault();
   if (thread.isShown()) back();
+  else if (search.value !== '') clearSearch();
   else window.peek.escape();
 });
 
