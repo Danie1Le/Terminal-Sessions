@@ -16,9 +16,10 @@
 import { open, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
-import { FOLDER_GONE, findClaude, installFolders, isFolder, NOT_INSTALLED, NOT_STARTED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
+import { findClaude, installFolders, isFolder, NOT_INSTALLED, NOT_STARTED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import type { Provider, SessionSummary, Thread } from './provider';
 
 
@@ -69,8 +70,6 @@ export interface ClaudeCodeOptions {
   log(message: string): void;
 }
 
-/** Claude Code's folder for a project in `cwd`, under `projects`: the path, each character not a letter or digit made `-`. */
-export const projectFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 
 /**
  * Claude Code's config folder: CLAUDE_CONFIG_DIR if set, else ~/.claude, as Claude Code reads it.
@@ -201,7 +200,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     try {
       const spawned = Date.now();
       const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
-      if (problem !== null) await dropFailedStart(id, folder, spawned);
+      if (problem !== null) await dropFailedStart(id, spawned);
       return problem;
     } finally {
       starting.delete(id);
@@ -211,12 +210,14 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   /**
    * Deletes the transcript a failed start left, as Claude Code writes the prompt even when it then
    * fails (signed out, #64 real check), so nothing half-made stays listed. Only when all three hold
-   * (#64 ruling): it is this start's own file, named by the id we made, in the folder Claude Code
-   * keeps for `folder`; it holds no assistant message; and it was made and last written during this
-   * run, not before `spawned`. Anything else, or any doubt (an error), keeps the file, and its row.
+   * (#64 rulings): it is this start's own file, named by the id we made, found as the list finds
+   * files (Claude Code names the project folder its own way: a long path is cut and hashed); it holds
+   * no assistant message; and it was made and last written during this run, not before `spawned`.
+   * Anything else, or any doubt (an error), keeps the file, and its row.
    */
-  async function dropFailedStart(id: string, folder: string, spawned: number) {
-    const file = join(projects, projectFolder(folder), `${id}.jsonl`);
+  async function dropFailedStart(id: string, spawned: number) {
+    const file = (await transcriptFiles(projects)).find((found) => basename(found.file, '.jsonl') === id)?.file;
+    if (file === undefined) return;
     try {
       const info = await stat(file);
       const made = info.birthtimeMs > 0 ? info.birthtimeMs : info.mtimeMs; // Some file systems keep no birth time.
