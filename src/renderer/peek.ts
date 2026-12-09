@@ -2,9 +2,11 @@ import type { OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
+import { createDraftHold } from './draft-hold';
 import { byId, element } from './element';
 import { doneToRead, moveSelection, rowStatus, where } from './list-state';
 import { countsSaid, hiddenNote, listing, MAX_QUERY, tabAfter, type Group, type Tab } from './listing';
+import { createNewSession } from './new-session';
 import { isMac } from './platform';
 import { drawTheme } from './theme';
 import { createThreadView } from './thread-view';
@@ -27,7 +29,10 @@ const countsLine = byId('counts-said');
 const search = byId('search') as HTMLInputElement;
 const tablist = document.querySelector<HTMLElement>('[role="tablist"]')!;
 const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-const thread = createThreadView(window.peek, () => readShown());
+/** The page's one draft hold: the composer's unsent text, or the New session form while open (#62, #64). */
+const holdDraft = createDraftHold(window.peek.draft);
+const thread = createThreadView({ ...window.peek, draft: (held) => holdDraft('composer', held) }, () => readShown());
+const newSession = createNewSession(window.peek, (held) => holdDraft('new', held), started);
 /** How often the ages ("4 m") and the 48-hour rule are redrawn while nothing else changes. */
 const AGE_REDRAW_MS = 60_000;
 /** Each group's heading on All. */
@@ -60,6 +65,10 @@ let peekFocused = false;
 let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
 let listScroll = 0;
+/** The session started from here whose first turn runs (#64), and its first message: its thread opens once listed; a failure that left no session brings the form back. */
+let starting: { id: string; text: string; opened: boolean } | null = null;
+/** A start that failed while the user was elsewhere: the form shows why, with its message, when next opened. */
+let failedStart: { problem: string | null; text: string } | null = null;
 /** Each session opened from the list in this Peek, with the group its row was in: held there until the Peek closes or the tab changes (#57 ruling). */
 const kept = new Map<string, Group>();
 
@@ -240,6 +249,7 @@ rows.addEventListener('keydown', (event) => {
 /** Shows `session`'s thread in place of the list, remembering where the list was. Opening it reads its Done (#60). */
 function openThread(session: SessionSummary, focus = true) {
   openPending = false; // Any open ends a card's pending one: the user's own choice isn't pulled away later.
+  newSession.hide();
   selectedId = session.id;
   // Its row stays where it is, read or not, so Back finds it and nothing goes from under the reader.
   const group = rowItems.get(session.id)?.dataset.group as Group | undefined;
@@ -271,6 +281,52 @@ function readShown() {
   const id = doneToRead(thread.shownId(), thread.current(), peekOpen, statuses);
   if (id !== null) void window.peek.read(id);
 }
+
+/** Opens the New session form in place of the list or a thread (#64). */
+function openNewSession() {
+  if (thread.isShown()) back();
+  listScroll = scroller.scrollTop;
+  list.hidden = true;
+  void newSession.show(failedStart?.problem, failedStart?.text);
+  failedStart = null;
+}
+
+/** From the New session form back to the list, where it was. */
+function closeNewSession() {
+  newSession.hide();
+  list.hidden = false;
+  scroller.scrollTop = listScroll;
+  byId('new-session').focus();
+}
+
+/** A session started from the form (#64): its first turn shows in its thread, once the list holds it. */
+function started(id: string, text: string) {
+  starting = { id, text, opened: false };
+  thread.started(id, text);
+  openStarted();
+}
+
+/** Opens the started session's thread the first time the list holds it; never again once the user has left it. */
+function openStarted() {
+  const session = starting && !starting.opened && sessions?.find(({ id }) => id === starting!.id);
+  if (!session) return;
+  starting!.opened = true;
+  openThread(session);
+}
+
+// How the started session's first turn ends (#64): one that failed and left no session to list
+// brings the form back in place of its thread, saying why, with its message; if the user has moved
+// on, it waits for the next New session.
+window.peek.onReply(({ id, state, problem }) => {
+  if (starting?.id !== id || state === 'working') return;
+  const { text } = starting;
+  starting = null;
+  if (state !== 'failed' || sessions?.some((session) => session.id === id)) return;
+  failedStart = { problem, text };
+  if (thread.shownId() !== id) return;
+  thread.hide();
+  openNewSession();
+});
 
 /** Back to the list, where it was: the same scroll position, and focus on the row that was opened. */
 function back() {
@@ -349,11 +405,14 @@ function clearSearch() {
 }
 
 byId('back').addEventListener('click', back);
+byId('new-session').addEventListener('click', openNewSession);
+byId('new-back').addEventListener('click', closeNewSession);
 document.addEventListener('keydown', (event) => {
   if (event.key.toLowerCase() === 'f' && (isMac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
     // Find: from a thread too, back to the list's search box.
     event.preventDefault();
     if (thread.isShown()) back();
+    if (newSession.isShown()) closeNewSession();
     search.focus();
     search.select();
     return;
@@ -362,6 +421,7 @@ document.addEventListener('keydown', (event) => {
   // Esc steps back one level: from a thread to the list, from a search to the whole list, from the list out of the Peek.
   event.preventDefault();
   if (thread.isShown()) back();
+  else if (newSession.isShown()) closeNewSession();
   else if (searching) clearSearch();
   else window.peek.escape();
 });
@@ -371,6 +431,7 @@ window.peek.onSessions((next) => {
   draw();
   thread.follow(next);
   openPeekSession();
+  openStarted();
 });
 window.peek.onView((view) => {
   thread.setReleased(view.released); // A composer only for a session no process holds (#62).
@@ -382,6 +443,7 @@ window.peek.onView((view) => {
     // The thread, the opened rows and the search are held only while the Peek stays open: a
     // hover-opened Peek shows the normal list (#91 ruling). A hidden thread is never read.
     if (thread.isShown()) back();
+    if (newSession.isShown()) closeNewSession(); // Its message stays for the next open.
     kept.clear();
     if (search.value !== '') clearSearch();
     draw();
