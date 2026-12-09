@@ -87,6 +87,7 @@ export interface Provider {
    * answer so far each time one arrives. Resolves when the tool is done: null when the reply went
    * through, else a short note why not. Never rejects. One send per session at a time: a second
    * while one runs is refused. Whether another process holds the session is the caller's to check.
+   * The tool runs with `marker` (if any) in its environment, for its hooks to pass on.
    */
-  send(id: string, text: string, onSteps: (items: ThreadItem[]) => void): Promise<string | null>;
+  send(id: string, text: string, onSteps: (items: ThreadItem[]) => void, marker?: string): Promise<string | null>;
 }

@@ -32,7 +32,7 @@ const stdin = args.includes('-p') ? read() : '';
 
 if (process.env.FAKE_CLAUDE_LOG) {
   const claudeEnv = Object.keys(process.env).filter((name) => /^CLAUDE/i.test(name));
-  appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ args, cwd: process.cwd(), stdin, claudeEnv })}\n`);
+  appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ args, cwd: process.cwd(), stdin, claudeEnv, replyMarker: process.env.TERMINAL_SESSIONS_REPLY ?? null })}\n`);
 }
 
 const modeFile = process.env.FAKE_CLAUDE_MODE_FILE;
