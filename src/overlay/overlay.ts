@@ -36,8 +36,11 @@ export const CARD_MS = 5_000;
 export const CODE_SESSION_EXPIRY_MS = 30 * 60_000;
 
 /**
- * How many Code sessions are tracked at once. A new one past this evicts the one heard from least
- * recently, so a local program posting endless distinct ids can't grow the map without bound.
+ * How many Code sessions are tracked at once. Past this, the one heard from least recently that
+ * would expire anyway goes: anything but a Done the list holds, which lasts until it is read (#91
+ * ruling, amended). Only when all are such Dones does the oldest of them go. So a local program
+ * posting endless distinct ids can't grow the map without bound, nor shield its own made-up Dones
+ * (one for a session the list doesn't hold can go first). A new arrival can be the one that goes.
  */
 export const MAX_CODE_SESSIONS = 64;
 
@@ -185,12 +188,16 @@ export function createOverlay(clock: Clock): Overlay {
 
   /**
    * Records Code session `id`'s Status, last true at `heardAt`, as the newest heard of. Past
-   * MAX_CODE_SESSIONS, the one heard from least recently goes.
+   * MAX_CODE_SESSIONS, the one heard from least recently goes, passing over Dones the list holds
+   * unless every entry is one.
    */
   function track(id: string, status: Status, from: StatusSource, heardAt: number) {
     statuses.delete(id); // Re-insert so the map stays ordered by last event, oldest first.
     statuses.set(id, { status, from, expiresAt: doneLasts(id, status) ? null : heardAt + CODE_SESSION_EXPIRY_MS });
-    if (statuses.size > MAX_CODE_SESSIONS) statuses.delete(statuses.keys().next().value!);
+    if (statuses.size <= MAX_CODE_SESSIONS) return;
+    // The oldest entry that would expire anyway; the oldest of all only when every one is a lasting Done.
+    const expiring = [...statuses].find(([, known]) => known.expiresAt !== null)?.[0];
+    statuses.delete(expiring ?? statuses.keys().next().value!);
   }
 
   /**

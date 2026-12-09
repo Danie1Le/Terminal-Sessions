@@ -1054,6 +1054,46 @@ describe('Status', () => {
       expect(overlay.view().status).toBe('idle');
     });
 
+    it('evicts the oldest entry that is not an unread Done, however old the Dones are (#91 ruling)', () => {
+      const { clock, overlay } = hiddenOverlay();
+      overlay.dispatch(status('done-0', 'done', 'Oldest reply.'));
+      overlay.dispatch(status('done-1', 'done', 'Next reply.'));
+      for (let i = 2; i < MAX_CODE_SESSIONS; i++) {
+        clock.advance(1);
+        overlay.dispatch(status(`s${i}`, 'working'));
+      }
+
+      overlay.dispatch(status('new', 'working')); // The 65th: s2, the oldest Working, goes.
+
+      expect(overlay.view().statuses).toMatchObject({ 'done-0': 'done', 'done-1': 'done', new: 'working' });
+      expect(overlay.view().statuses).not.toHaveProperty('s2');
+      expect(Object.keys(overlay.view().statuses)).toHaveLength(MAX_CODE_SESSIONS);
+    });
+
+    it('keeps every unread Done when all are Done: the newest arrival goes instead, unless it is a Done too', () => {
+      const { overlay } = hiddenOverlay();
+      for (let i = 0; i < MAX_CODE_SESSIONS; i++) overlay.dispatch(status(`d${i}`, 'done', 'Reply.'));
+
+      overlay.dispatch(status('new', 'working'));
+      expect(overlay.view().statuses).not.toHaveProperty('new');
+      expect(Object.keys(overlay.view().statuses)).toHaveLength(MAX_CODE_SESSIONS);
+
+      overlay.dispatch(status('newer', 'done', 'Reply.')); // Only Dones can go: the oldest of them does.
+      expect(overlay.view().statuses).toMatchObject({ newer: 'done' });
+      expect(overlay.view().statuses).not.toHaveProperty('d0');
+    });
+
+    it('lets a Done the list does not hold go first: it is forgotten after 30 minutes anyway', () => {
+      const { clock, overlay } = hiddenOverlay();
+      overlay.dispatch(transcripts(file(clock, 'listed', false)));
+      for (let i = 0; i < MAX_CODE_SESSIONS; i++) overlay.dispatch(status(`made-up-${i}`, 'done', 'Reply.'));
+
+      overlay.dispatch(status('new', 'working'));
+
+      expect(overlay.view().statuses).toMatchObject({ new: 'working' });
+      expect(overlay.view().statuses).not.toHaveProperty('made-up-0');
+    });
+
     it('counts a repeat event as recent, so the quiet session is the one evicted', () => {
       const { overlay } = hiddenOverlay();
       overlay.dispatch(status('s0', 'needs-approval'));

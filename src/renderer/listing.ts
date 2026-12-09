@@ -90,27 +90,28 @@ type EmptyNote = 'no-sessions' | 'no-match' | 'empty-tab' | null;
  * clock so the 48-hour edge is tested by hand: `sessions` (newest first, kept so within each group)
  * sorted into the tab's groups, empty ones left out. A search keeps the sessions whose title or
  * project holds each of its words; on All it also finds the hidden ones, under Older. `counts` are
- * each tab's listed sessions, whichever tab is open and whatever the search; `hidden` is how many
- * older sessions the 48-hour rule hides, said on All and only while not searching. Each `kept`
+ * each tab's sessions, each counted once in the group the open tab draws it in (not searching);
+ * `hidden` is how many older sessions the 48-hour rule hides, said on All and only while not
+ * searching. Each `kept`
  * session (opened from the list in this Peek: its id and the group its row was in then) stays in
  * that group, listed in its place, though reading it (or any change) would move or hide it, so
  * nothing goes from under the reader and Back finds its row (#57 ruling). Only while that group is
- * drawn: otherwise it is in its real group, so the rows, the counts and `hidden` always agree. Only
- * its row stays: the counts move at once.
+ * drawn: otherwise it is in its real group. Either way it is counted once, where the open tab draws
+ * it, so each heading, tab count and `hidden` says the rows on screen, until the Peek closes (#91
+ * ruling). Kept rows belong to the open tab: switching tabs lets them go (peek.ts), as closing does.
  */
 export function listing<T extends Listed>(sessions: readonly T[], statuses: OverlayView['statuses'], now: number, tab: Tab, query: string, kept: ReadonlyMap<string, Group> = new Map()) {
-  const grouped: Record<Group, T[]> = { 'needs-you': [], working: [], recent: [], older: [] };
-  const shown: Record<Group, T[]> = { 'needs-you': [], working: [], recent: [], older: [] };
   const words = queryWords(query);
   const searching = words.length > 0;
   const shownGroups = searching && tab === 'all' ? [...TAB_GROUPS.all, 'older' as const] : TAB_GROUPS[tab];
-  for (const session of sessions) {
-    const group = groupOf(session, statuses, now);
-    const keptGroup = kept.get(session.id);
-    grouped[group].push(session);
-    shown[keptGroup !== undefined && shownGroups.includes(keptGroup) ? keptGroup : group].push(session);
-  }
-  const counted = (counting: Tab) => TAB_GROUPS[counting].reduce((sum, group) => sum + grouped[group].length, 0);
+  const placed = sessions.map((session) => ({ session, group: groupOf(session, statuses, now), keptGroup: kept.get(session.id) }));
+  /** The group each session is drawn in when `drawn` are the groups on screen: its kept one if drawn, else its own. */
+  const groupIn = (drawn: readonly Group[], { group, keptGroup }: (typeof placed)[number]) => (keptGroup !== undefined && drawn.includes(keptGroup) ? keptGroup : group);
+  const shown: Record<Group, T[]> = { 'needs-you': [], working: [], recent: [], older: [] };
+  for (const entry of placed) shown[groupIn(shownGroups, entry)].push(entry.session);
+  // Each session counts once, in the group the open tab's list (not searching) draws it in.
+  const countedIn = placed.map((entry) => groupIn(TAB_GROUPS[tab], entry));
+  const counted = (counting: Tab) => countedIn.filter((group) => TAB_GROUPS[counting].includes(group)).length;
   const groups = shownGroups
     .map((group) => ({ group, rows: shown[group].filter((session) => matches(session, words)) }))
     .filter(({ rows }) => rows.length > 0);
