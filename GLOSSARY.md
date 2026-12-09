@@ -35,7 +35,7 @@ A request from the Agent, mid-task, for the user to allow or deny a specific act
 _Avoid_: permission prompt, confirmation
 
 **Released**:
-A Code session no process holds any more: its newest hook event was SessionEnd. Only a released Code session run in a terminal can be replied to from the Peek, since a second writer to a held one forks its transcript.
+A Code session no process holds any more: the app heard it open and then end (SessionStart, then SessionEnd), or its own reply process for it exited. Only a released Code session run in a terminal can be replied to from the Peek, since a second writer to a held one forks its transcript.
 _Avoid_: closed, idle (an Idle session may still be held)
 
 ### Overlay
