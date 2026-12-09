@@ -78,11 +78,13 @@ const holdsOurs = (group: unknown) => holds(group, isOurs);
  * Adds our hooks for `forwarder` to the settings `text` (null: no file), keeping everything else.
  * Idempotent. An event that already holds one of ours keeps it where it is, as the user may have
  * tuned it (timeout, matcher, a group shared with their own hooks); it is only brought up to date
- * (updatedTo).
+ * (updatedTo). Only the `events` given, if any: a newer version adds just the events the user
+ * agreed to since (#62), and leaves the rest as they are.
  */
-export function addHooks(text: string | null, forwarder: ForwarderCommand): SettingsChange {
+export function addHooks(text: string | null, forwarder: ForwarderCommand, events: readonly string[] = INSTALLED_HOOK_EVENTS): SettingsChange {
   return change(text, (settings, hooks) => {
     for (const [event, [wanted]] of Object.entries(hookEntries(forwarder))) {
+      if (!events.includes(event)) continue;
       const groups = hooks[event] ?? [];
       if (!Array.isArray(groups)) return `hooks.${event} is not a list`;
       hooks[event] = groups.some(holdsOurs) ? updatedTo(groups, forwarder) : [...groups, wanted];

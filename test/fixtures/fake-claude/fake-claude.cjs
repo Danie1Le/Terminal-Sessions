@@ -12,7 +12,9 @@
 //       CLAUDE_CONFIG_DIR: never a real ~/.claude
 //   { "mode": "signed-out" }  ends with an error result asking to log in, exit code 1
 //   { "mode": "crash", "delayMs": 0 }  streams a start, then dies after `delayMs` with exit code 3 and no result
-//   { "mode": "exit" }        writes to stderr only and exits with code 2
+//   { "mode": "exit", "stderr": "text" }  writes `stderr` (default "Error: something went wrong") and exits with code 2
+//   { "mode": "error", "stderr": "text" }  ends with an error result that is no sign-in problem, writes `stderr`
+//       (default none), exit code 1
 //   { "mode": "hang", "toolPidFile": path }  streams a start, then never ends; with toolPidFile it first
 //       starts a long-running child, as a tool would, and writes its pid there
 const { appendFileSync, existsSync, readFileSync, readdirSync, writeSync } = require('node:fs');
@@ -34,7 +36,7 @@ if (process.env.FAKE_CLAUDE_LOG) {
 }
 
 const modeFile = process.env.FAKE_CLAUDE_MODE_FILE;
-const { mode = 'reply', reply = 'OK', delayMs = 0, toolPidFile } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
+const { mode = 'reply', reply = 'OK', delayMs = 0, toolPidFile, stderr } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
 const id = args[args.indexOf('--resume') + 1];
 // Written at once, line by line, as Claude Code streams: process.stdout may hold a pipe's writes back.
 const out = (line) => writeSync(1, `${JSON.stringify(line)}\n`);
@@ -56,12 +58,17 @@ function appendTranscript(text) {
 
 async function run() {
   if (mode === 'exit') {
-    process.stderr.write('Error: something went wrong\n');
+    process.stderr.write(stderr ?? 'Error: something went wrong\n');
     process.exit(2);
   }
   out({ type: 'system', subtype: 'init', session_id: id, cwd: process.cwd(), tools: [] });
   if (mode === 'signed-out') {
     out({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login', session_id: id });
+    process.exit(1);
+  }
+  if (mode === 'error') {
+    if (stderr) process.stderr.write(stderr);
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Something else broke', session_id: id });
     process.exit(1);
   }
   if (mode === 'crash') {
