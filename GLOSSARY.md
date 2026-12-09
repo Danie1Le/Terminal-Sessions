@@ -7,8 +7,8 @@ A small always-available overlay for following and replying to this computer's C
 ### Conversations
 
 **Chat**:
-A regular Claude conversation, the same one that appears in the claude.ai website and the Claude desktop app alike. Not shown in the Peek yet.
-_Avoid_: thread, session
+A regular Claude conversation, the same one that appears in the claude.ai website and the Claude desktop app alike. Not shown in the Peek yet, so it has no Thread.
+_Avoid_: session
 
 **Code session**:
 A Claude Code conversation, the kind listed under "Code" in the Claude desktop app. It runs on a Host.
