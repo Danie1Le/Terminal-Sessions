@@ -1,5 +1,5 @@
 import { ipcMain, type WebContents } from 'electron';
-import { MAX_REPLY_CHARS, type PageRect, type Reply } from '../shared/ipc';
+import { MAX_REPLY_CHARS, type NewSession, type PageRect, type Reply } from '../shared/ipc';
 import { isObject } from '../shared/is-object';
 import { isSessionId } from '../shared/session-id';
 
@@ -19,10 +19,20 @@ export const isBoolean = (value: unknown): value is boolean => typeof value === 
 /** True for no value, the shape of a page's requests that take no argument. */
 export const isUndefined = (value: unknown): value is undefined => value === undefined;
 
+/** True for a message to send: text that isn't blank, at most MAX_REPLY_CHARS long. */
+const isMessage = (text: unknown) => typeof text === 'string' && text.trim() !== '' && text.length <= MAX_REPLY_CHARS;
+
 /** True for a Reply (#62): a session id, and text that isn't blank, at most MAX_REPLY_CHARS long. */
 export function isReply(value: unknown): value is Reply {
-  if (!isObject(value) || !isSessionId(value.id) || typeof value.text !== 'string') return false;
-  return value.text.trim() !== '' && value.text.length <= MAX_REPLY_CHARS;
+  return isObject(value) && isSessionId(value.id) && isMessage(value.text);
+}
+
+/**
+ * True for a NewSession (#64): a first message as isReply takes one, and nothing else. Never a
+ * folder: the session starts where the folder dialog, run by main, last said.
+ */
+export function isNewSession(value: unknown): value is NewSession {
+  return isObject(value) && Object.keys(value).length === 1 && isMessage(value.text);
 }
 
 /** True for a plain `{x, y, width, height}` of finite numbers with no negative size. */
