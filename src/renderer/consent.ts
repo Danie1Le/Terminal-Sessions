@@ -16,8 +16,22 @@ const buttons = [byId('decline'), byId('accept')] as HTMLButtonElement[];
 const status = byId('status');
 let drawn = false;
 
+/**
+ * Asks about only the events a newer version adds (#62) when there are any: the hooks already there
+ * stay, and Not now (or closing it) leaves everything as it is until the next start asks again.
+ */
+function askAboutNew() {
+  byId('title').textContent = 'Add the new Code session hooks?';
+  byId('lede').textContent =
+    'This version of Terminal-Sessions uses more Claude Code hooks than you added. Only the entries below are added; the hooks you have stay as they are. Until they are, replying to a Code session from the Peek stays off.';
+  byId('decline').textContent = 'Not now';
+  byId('accept').textContent = 'Add';
+  byId('closing').textContent = 'Closing this window is the same as Not now: nothing changes, and Terminal-Sessions asks again next start.';
+}
+
 function draw(next: HooksStatus) {
-  const hooks = next.entries;
+  if (next.newEntries) askAboutNew();
+  const hooks = next.newEntries ?? next.entries;
   byId('file').textContent = next.file;
   byId('json').textContent = JSON.stringify({ hooks }, null, 2);
   byId('entries').replaceChildren(
