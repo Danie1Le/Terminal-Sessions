@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../shared/ipc';
+import { themeArgs, type Theme } from '../shared/themes';
 import { SANDBOXED, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
 
@@ -9,9 +10,9 @@ import type { Placement } from './placement';
  * of the primary display that never takes focus. It starts fully click-through; `setInteractive`
  * turns pointer capture on only while the pointer is over the shown Indicator. The hot zone stays
  * click-through, since hover comes from the cursor poll (#18 review, narrowing spec #1 "Window shell").
- * `place` moves it to an edge and tells the page which one (#18).
+ * `place` moves it to an edge and tells the page which one (#18). Its page starts in `theme` (#59).
  */
-export function createIndicatorWindow(initial: Placement) {
+export function createIndicatorWindow(initial: Placement, theme: Theme) {
   const win = new BrowserWindow({
     ...initial.indicatorWindow,
     frame: false,
@@ -29,6 +30,7 @@ export function createIndicatorWindow(initial: Placement) {
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: themeArgs(theme),
       ...SANDBOXED,
     },
   });

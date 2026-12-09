@@ -2,6 +2,7 @@ import type { HooksStatus, HotkeyStatus, SettingsApi } from '../shared/ipc';
 import { chordFromKey } from './chord';
 import { element, isMac } from './element';
 import { drawStatus } from './status-line';
+import { drawTheme } from './theme';
 
 declare global {
   interface Window {
@@ -81,3 +82,6 @@ hooks.addEventListener('click', () => {
 const readHooks = () => void window.settings.hooksStatus().then((next) => drawHooks(next));
 window.addEventListener('focus', readHooks);
 readHooks();
+
+// This page draws in the Theme (#59), and follows a change at once.
+window.settings.onTheme(drawTheme);

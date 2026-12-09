@@ -5,6 +5,7 @@ import { age } from './age';
 import { byId, element, isMac } from './element';
 import { doneToRead, moveSelection, rowStatus, where } from './list-state';
 import { countsSaid, hiddenNote, listing, MAX_QUERY, tabAfter, type Group, type Tab } from './listing';
+import { drawTheme } from './theme';
 import { createThreadView } from './thread-view';
 
 declare global {
@@ -38,6 +39,7 @@ const EMPTY_TAB: Record<Tab, string> = {
 };
 list.tabIndex = -1; // Focus rests here between opens, never by Tab.
 search.maxLength = MAX_QUERY;
+window.peek.onTheme(drawTheme);
 search.title = `Search all sessions (${isMac ? '⌘F' : 'Ctrl+F'})`;
 search.setAttribute('aria-keyshortcuts', isMac ? 'Meta+F' : 'Control+F');
 

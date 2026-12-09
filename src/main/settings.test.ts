@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null };
+const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, theme: 'ink-ledger' };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -137,6 +137,32 @@ describe('reading settings', () => {
 
   it('falls back to the defaults when the path is not a readable file', () => {
     expect(readSettings(dir)).toEqual(defaults);
+  });
+});
+
+describe('the Theme (#59)', () => {
+  it('starts a fresh install on Ink ledger', () => {
+    expect(readSettings(file).theme).toBe('ink-ledger');
+  });
+
+  it.each(['framed-sheet', 'terminal-dark', 'ink-ledger'] as const)('reads back %s, chosen in Settings, keeping the other settings', (theme) => {
+    writeSettings(file, { edge: 'left' });
+    writeSettings(file, { theme });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', theme });
+  });
+
+  it.each([
+    ['an unknown Theme', '"solarized"'],
+    ['its display name rather than its id', '"Terminal dark"'],
+    ['an id in the wrong case', '"Terminal-Dark"'],
+    ['an empty string', '""'],
+    ['a number', '2'],
+    ['null', 'null'],
+    ['an object', '{"id": "terminal-dark"}'],
+    ['an inherited property name', '"constructor"'],
+  ])('falls back to Ink ledger on %s, keeping the other settings', (_case, value) => {
+    writeFileSync(file, `{"edge": "left", "theme": ${value}}`);
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left' });
   });
 });
 

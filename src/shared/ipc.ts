@@ -1,6 +1,13 @@
 import type { Edge } from '../main/placement';
 import type { OverlayView } from '../overlay/overlay';
 import type { SessionSummary, Thread } from '../providers/provider';
+import type { Theme } from './themes';
+
+/**
+ * Calls the listener with the Theme the page's window was made in, at once, then with each Theme
+ * the user picks after (#59): what every themed page's bridge offers as `onTheme`.
+ */
+export type OnTheme = (listener: (theme: Theme) => void) => void;
 
 /** A rectangle in CSS pixels, relative to the page's window. */
 export interface PageRect {
@@ -45,6 +52,10 @@ export const IPC = {
   answerHooks: 'hooks:answer',
   /** Settings page -> main (invoke): `true` adds the hooks, `false` removes them; answers a HooksStatus. */
   setHooks: 'hooks:set',
+  /** main -> every page: the Theme to draw in, whenever the user picks another in Settings (#59). */
+  theme: 'app:theme',
+  /** Settings page -> main (invoke): a Theme id to use, save and send to every page. */
+  chooseTheme: 'settings:choose-theme',
 } as const;
 
 /** The global hotkey as the Settings window shows it (#5). */
@@ -101,6 +112,9 @@ export interface SettingsApi {
    * either way, the hotkey's status after the change.
    */
   setRecording(recording: boolean): Promise<HotkeyStatus>;
+  onTheme: OnTheme;
+  /** Uses `theme` everywhere at once and saves it; rejects anything that isn't a Theme id. */
+  chooseTheme(theme: Theme): Promise<void>;
 }
 
 /** What the Indicator window's preload exposes to its page as `window.indicator`. */
@@ -110,6 +124,8 @@ export interface IndicatorApi {
   setIndicatorRect(rect: PageRect): void;
   /** The user clicked the Done card. */
   cardClicked(): void;
+  /** The Done card draws in the Theme (#59). */
+  onTheme: OnTheme;
 }
 
 /** What the Peek window's preload exposes to its page as `window.peek`. */
@@ -125,4 +141,5 @@ export interface PeekApi {
   escape(): void;
   /** Opens the Claude desktop app; false when it couldn't be opened. */
   openClaude(): Promise<boolean>;
+  onTheme: OnTheme;
 }

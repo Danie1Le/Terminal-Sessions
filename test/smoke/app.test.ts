@@ -213,9 +213,12 @@ async function peekSlideOnOpen(edge: Edge) {
   }, PEEK);
 }
 
-/** Starts the app, its requests recorded, with the test's userData folder and waits for the Indicator to show. */
+/**
+ * Starts the app, its requests and tray menus recorded (menu-entry.cjs), with the test's userData
+ * folder and waits for the Indicator to show.
+ */
 async function launch() {
-  app = await electron.launch({ args: [join(import.meta.dirname, 'network-log.cjs'), `--user-data-dir=${userData}`], env });
+  app = await launchCopy(userData);
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -2331,13 +2334,26 @@ describe('Claude Code hooks consent (#7)', () => {
   });
 });
 
-describe('Theme tokens (#59)', () => {
-  /** Ink ledger as mockup C draws it: the Peek's frame, its face, and the Done card's ink. */
-  const INK = { ground: 'rgb(236, 239, 243)', card: 'rgb(10, 10, 10)' };
+describe('Themes (#59)', () => {
+  type ThemeId = 'ink-ledger' | 'framed-sheet' | 'terminal-dark';
+  /** Each Theme as the mockups draw it: the Peek's frame and sheet, the Done card, and its faces. */
+  const LOOK: Record<ThemeId, { ground: string; surface: string; card: string; font: string; mono: string }> = {
+    'ink-ledger': { ground: 'rgb(236, 239, 243)', surface: 'rgb(255, 255, 255)', card: 'rgb(10, 10, 10)', font: 'Geist', mono: 'Geist Mono' },
+    'framed-sheet': { ground: 'rgb(238, 242, 245)', surface: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', font: 'IBM Plex Sans', mono: 'IBM Plex Mono' },
+    'terminal-dark': { ground: 'rgb(14, 14, 16)', surface: 'rgb(19, 18, 23)', card: 'rgb(19, 18, 23)', font: 'Public Sans', mono: 'JetBrains Mono' },
+  };
+  /** The fixture sessions' ids. */
+  const FIXTURE = { spike: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22', portfolio: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', dotfiles: '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33' };
   /** The fixed Status colours (tokens.css): the same in every Theme. */
   const STATUS = { working: 'rgb(255, 159, 10)', 'needs-approval': 'rgb(10, 132, 255)', done: 'rgb(245, 245, 247)' };
+  /** Where the screenshots go when SMOKE_SHOTS_DIR is set (fixture sessions only); otherwise only checked. */
+  const shotsDir = process.env.SMOKE_SHOTS_DIR;
+  const settingsFile = join(userData, 'settings.json');
+
+  const settingsPage = () => app.windows().find((p) => p.url().endsWith('settings.html'))!;
+  const themeOf = (p: Page) => p.evaluate(() => document.documentElement.dataset.theme);
   const groundOf = (p: Page) => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  /** Each Status's dot as the Peek draws it, from a row-shaped probe dropped in and taken out again. */
+  /** Each Status's dot as a page draws it, from a row-shaped probe dropped in and taken out again. */
   const statusDots = (p: Page) =>
     p.evaluate(() =>
       Object.fromEntries(
@@ -2352,26 +2368,157 @@ describe('Theme tokens (#59)', () => {
         }),
       ),
     );
+  /** Loads each face in a page; resolves with how many of the page's own @font-face files loaded for it. */
+  const facesLoaded = (p: Page, families: string[]) =>
+    p.evaluate((families) => Promise.all(families.map((family) => document.fonts.load(`500 14px "${family}"`).then((faces) => faces.length))), families);
 
-  it('draws the Peek and the Done card in Ink ledger, with the fixed Status colours', async () => {
-    expect(await groundOf(peekPage())).toBe(INK.ground);
+  /**
+   * Captures `rect` of the window titled `title` (all of it without one), saving it as `name` when
+   * shots are kept, and reads the pixel at `at` (CSS px within the capture) as rgb(…) with its alpha.
+   */
+  async function capture(title: string, name: string | null, at: { x: number; y: number }, rect?: Electron.Rectangle) {
+    const shot = await app.evaluate(
+      async ({ BrowserWindow }, { title, rect, at }) => {
+        const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+        const image = await w.webContents.capturePage(rect);
+        const size = image.getSize();
+        const scale = size.width / (rect?.width ?? w.getContentBounds().width);
+        const bitmap = image.toBitmap(); // BGRA on Windows.
+        const i = (Math.floor(at.y * scale) * size.width + Math.floor(at.x * scale)) * 4;
+        return { png: image.toPNG().toString('base64'), pixel: `rgb(${bitmap[i + 2]}, ${bitmap[i + 1]}, ${bitmap[i]})`, alpha: bitmap[i + 3]! };
+      },
+      { title, rect, at },
+    );
+    if (shotsDir && name) {
+      mkdirSync(shotsDir, { recursive: true });
+      writeFileSync(join(shotsDir, `${name}.png`), Buffer.from(shot.png, 'base64'));
+    }
+    return shot;
+  }
+
+  /** Picks `theme` through the Settings page's bridge, then waits for the Peek to draw in it. */
+  async function pick(theme: ThemeId) {
+    await settingsPage().evaluate((theme) => (window as unknown as { settings: { chooseTheme(theme: string): Promise<void> } }).settings.chooseTheme(theme), theme);
+    await expect.poll(() => themeOf(peekPage()), { timeout: 2_000 }).toBe(theme);
+  }
+
+  it('starts a fresh install in Ink ledger: the Peek, the Done card, the type and the bundled faces', async () => {
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).theme).toBeUndefined();
+    expect(await themeOf(peekPage())).toBe('ink-ledger');
+    expect(await themeOf(page)).toBe('ink-ledger');
+    expect(await groundOf(peekPage())).toBe(LOOK['ink-ledger'].ground);
     expect(await peekPage().evaluate(() => getComputedStyle(document.body).fontFamily)).toMatch(/^Geist,/);
-    expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(INK.card);
-    expect(await page.$eval('#card', (card) => getComputedStyle(card).fontFamily)).toMatch(/^Geist,/);
-    expect(await statusDots(peekPage())).toEqual(STATUS);
-    expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
+    expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(LOOK['ink-ledger'].card);
   });
 
-  it('keeps Ink ledger when the OS asks for a dark colour scheme', async () => {
+  it('keeps Ink ledger when the OS asks for a dark colour scheme: it never switches by itself', async () => {
     await peekPage().emulateMedia({ colorScheme: 'dark' });
     expect(await peekPage().evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true);
-    expect(await groundOf(peekPage())).toBe(INK.ground);
+    expect(await themeOf(peekPage())).toBe('ink-ledger');
+    expect(await groundOf(peekPage())).toBe(LOOK['ink-ledger'].ground);
     await peekPage().emulateMedia({ colorScheme: null });
+  });
+
+  it('opens Settings in the Theme in use, in its face', async () => {
+    await openSettings(app);
+    await expect.poll(() => settingsPage()?.evaluate(() => document.documentElement.dataset.theme), { timeout: 5_000 }).toBe('ink-ledger');
+    expect(await groundOf(settingsPage())).toBe(LOOK['ink-ledger'].surface);
+    expect(await settingsPage().evaluate(() => getComputedStyle(document.body).fontFamily)).toMatch(/^Geist,/);
+  });
+
+  it.each(['framed-sheet', 'terminal-dark', 'ink-ledger'] as const)(
+    'applies %s at once, without a restart, to the Peek, the Done card and Settings, from its own font files, and saves it',
+    async (theme) => {
+      const look = LOOK[theme];
+      await moveCursorAway();
+      await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
+      await pick(theme);
+
+      // Every themed page, at once.
+      expect(await themeOf(page)).toBe(theme);
+      expect(await themeOf(settingsPage())).toBe(theme);
+      expect(await groundOf(peekPage())).toBe(look.ground);
+      expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(look.card);
+      await settingsPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      expect((await capture('Terminal-Sessions Settings', `${theme}-settings`, { x: 3, y: 3 })).pixel).toBe(look.surface);
+      await expect.poll(() => JSON.parse(readFileSync(settingsFile, 'utf8')), { timeout: 2_000 }).toMatchObject({ ...answered, theme });
+
+      // Its faces, loaded from the app's own files (the network log, last, shows where from).
+      expect((await peekPage().evaluate(() => getComputedStyle(document.body).fontFamily)).replaceAll('"', '')).toMatch(new RegExp(`^${look.font},`));
+      expect(await facesLoaded(peekPage(), [look.font, look.mono])).toEqual([1, 1]);
+      expect(await facesLoaded(page, [look.font])).toEqual([1]);
+
+      // Orange, white and blue mean the same Status in every Theme; the dots' strip doesn't change.
+      expect(await statusDots(peekPage())).toEqual(STATUS);
+      expect(await page.$eval('#card .card-dot', (dot) => getComputedStyle(dot).backgroundColor)).toBe(STATUS.done);
+      expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
+      // The Indicator window stays see-through away from the strip and the card.
+      expect((await capture(INDICATOR, null, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 })).alpha).toBe(0);
+
+      // A fixture session of each Status, so the shots show every one; the Done brings the card,
+      // drawn in the Theme.
+      await runHook({ session_id: FIXTURE.spike, hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: 'C:\\work\\terminal-sessions' });
+      await runHook({ session_id: FIXTURE.dotfiles, hook_event_name: 'UserPromptSubmit', cwd: '/home/dan/dotfiles' });
+      await runHook({ session_id: FIXTURE.portfolio, hook_event_name: 'Stop', cwd: 'C:\\work\\portfolio-site', last_assistant_message: 'The contact form now lives at /contact with its own validation. All 38 tests pass; one warning is left about the unused mailer import.' });
+      await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+      await page.waitForTimeout(300); // Its fade-in.
+      const box = (await card().boundingBox())!;
+      // With a 16 px margin for its shadow; the pixel read is just inside its left edge, mid-height.
+      const margin = 16;
+      const around = { x: Math.floor(box.x) - margin, y: Math.floor(box.y) - margin, width: Math.ceil(box.width) + 2 * margin, height: Math.ceil(box.height) + 2 * margin };
+      const cardShot = await capture(INDICATOR, `${theme}-done-card`, { x: margin + 4, y: margin + box.height / 2 }, around);
+      expect(cardShot.pixel).toBe(look.card);
+      await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
+
+      // The list and a thread, in the open Peek.
+      // On the edge the earlier tests left it (Position across restarts moves it left).
+      await hoverIndicatorUntilPeekOpens(JSON.parse(readFileSync(settingsFile, 'utf8')).edge ?? 'right');
+      await peekPage().waitForTimeout(400); // The slide-in.
+      const width = await peekPage().evaluate(() => window.innerWidth);
+      const list = await capture(PEEK, `${theme}-list`, { x: 3, y: 22 });
+      expect(list.pixel).toBe(look.ground);
+      expect((await capture(PEEK, null, { x: width - 20, y: 60 })).pixel).toBe(look.surface);
+      // The session that Needs approval leads the list; its thread.
+      await peekPage().locator('#sessions .row').first().click();
+      await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 3_000 }).toBe('Review the spike #2 write-up');
+      await expect.poll(() => peekPage().locator('#thread').isVisible(), { timeout: 3_000 }).toBe(true);
+      await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      expect((await capture(PEEK, `${theme}-thread`, { x: 3, y: 22 })).pixel).toBe(look.ground);
+      await peekPage().locator('#back').click();
+    },
+  );
+
+  it('takes a Theme only from the Settings page, and only a Theme id', async () => {
+    await pick('terminal-dark');
+    expect(await invokeAs(app, 'peek.html', 'settings:choose-theme', 'ink-ledger')).toBe('refused');
+    expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', 'Ink ledger')).toBe('refused');
+    expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', { theme: 'ink-ledger' })).toBe('refused');
+    expect(await themeOf(peekPage())).toBe('terminal-dark');
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).theme).toBe('terminal-dark');
+  });
+
+  it('starts in the saved Theme after a restart, and in Ink ledger when the saved value is not a Theme', async () => {
+    await app.close();
+    await launch();
+    await expect.poll(() => peekPage()?.evaluate(() => document.documentElement.dataset.theme), { timeout: 5_000 }).toBe('terminal-dark');
+    expect(await groundOf(peekPage())).toBe(LOOK['terminal-dark'].ground);
+    expect(await themeOf(page)).toBe('terminal-dark');
+
+    await app.close();
+    writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), theme: 'Terminal dark' }));
+    await launch();
+    await expect.poll(() => peekPage()?.evaluate(() => document.documentElement.dataset.theme), { timeout: 5_000 }).toBe('ink-ledger');
+    expect(await groundOf(peekPage())).toBe(LOOK['ink-ledger'].ground);
+  });
+
+  it('never ran the `claude` program', () => {
+    expect(existsSync(fakeClaudeLog)).toBe(false);
   });
 });
 
 // Last, so it covers the whole run above, in this copy and every one launchCopy starts: the Peek
-// opened by hover, hotkey and Done card, threads opened, Settings and the consent window shown.
+// opened by hover, hotkey and Done card, threads opened, Settings and the consent window shown,
+// and every Theme picked (#59).
 describe('No request to claude.ai (#61)', () => {
   const isClaudeHost = (request: string) => {
     const host = request.startsWith('dns:') ? request.slice('dns:'.length) : (URL.parse(request)?.hostname ?? '');
@@ -2394,12 +2541,12 @@ describe('No request to claude.ai (#61)', () => {
     expect(requests.filter(isClaudeHost)).toEqual([]);
   });
 
-  it("loaded Ink ledger's fonts and styles from the app's own files, and nothing from the web (#59)", () => {
+  it("loaded every Theme's fonts and styles from the app's own files, and nothing from the web (#59)", () => {
     const requests = readFileSync(networkLog, 'utf8').split('\n').filter(Boolean);
     const fonts = requests.filter((url) => url.endsWith('.woff2')).map((url) => url.split('/').at(-2));
 
-    // The Peek drew in Ink ledger's bundled faces, from dist/assets/fonts.
-    expect(new Set(fonts)).toEqual(new Set(['geist', 'geist-mono']));
+    // Each Theme picked above drew in its own faces, from dist/assets/fonts.
+    expect(new Set(fonts)).toEqual(new Set(['geist', 'geist-mono', 'ibm-plex-sans', 'ibm-plex-mono', 'public-sans', 'jetbrains-mono']));
     expect(requests.filter((url) => url.endsWith('.woff2') || url.endsWith('.css')).every((url) => url.startsWith('file:'))).toBe(true);
     // No font, style or anything else came from anywhere but the app's own files: no host was even looked up.
     expect(requests.filter((url) => !url.startsWith('file:'))).toEqual([]);
