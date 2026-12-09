@@ -148,7 +148,7 @@ async function transcriptFiles(projects: string): Promise<TranscriptFile[]> {
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
 async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<SessionSummary> {
   const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK };
-  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: false, preview: null, problem: UNREADABLE };
+  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE };
   let ends: Ends;
   try {
     ends = await readEnds(file, size);
@@ -176,7 +176,7 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Sessi
     project: cwd === null ? null : folderName(cwd),
     lastActivity: times.length ? times.reduce((a, b) => Math.max(a, b)) : mtimeMs,
     // The newest turn is at the end; the start can only add the first reply of a session whose end holds none.
-    replying: replying(ends.tail),
+    replying: ends.newestCut ? null : replying(ends.tail),
     preview: newestReply(entries),
     problem: null,
   };
@@ -186,6 +186,8 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Sessi
 interface Ends {
   head: Entry[];
   tail: Entry[];
+  /** The newest line is bigger than the tail window, so no turn entry of the end was read (#60). */
+  newestCut: boolean;
 }
 
 /**
@@ -193,13 +195,14 @@ interface Ends {
  * line cut by either window, or still being written, doesn't parse and is skipped.
  */
 async function readEnds(file: string, size: number): Promise<Ends> {
-  if (size <= HEAD_BYTES + TAIL_BYTES) return { head: [], tail: parse((await readWindows(file, [[0, size]]))[0]) };
+  if (size <= HEAD_BYTES + TAIL_BYTES) return { head: [], tail: parse((await readWindows(file, [[0, size]]))[0]), newestCut: false };
   const [head, tail] = await readWindows(file, [
     [0, HEAD_BYTES],
     [size - TAIL_BYTES, TAIL_BYTES],
   ]);
   // The head's last line runs past its window; the tail's first line starts before it.
-  return { head: parse(head.slice(0, -1)), tail: parse(tail.slice(1)) };
+  const whole = tail.slice(1);
+  return { head: parse(head.slice(0, -1)), tail: parse(whole), newestCut: whole.every((line) => line.trim() === '') };
 }
 
 /**

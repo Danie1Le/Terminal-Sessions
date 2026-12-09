@@ -954,6 +954,17 @@ describe('Status', () => {
     expect(overlay.view()).toMatchObject({ status: 'done', card: { name: 'Code session a' } });
   });
 
+  it('keeps an unread Done when its session ends, until it is read', () => {
+    const { overlay } = hiddenOverlay();
+    overlay.dispatch(status('a', 'done', 'Finished.'));
+
+    overlay.dispatch({ type: 'codeSessionEnded', id: 'a' });
+    expect(overlay.view()).toMatchObject({ status: 'done', statuses: { a: 'done' } });
+
+    overlay.dispatch({ type: 'sessionRead', id: 'a' });
+    expect(overlay.view()).toMatchObject({ status: 'idle', statuses: {} });
+  });
+
   it('tracks a Code session again when it reports after ending', () => {
     const { overlay } = hiddenOverlay();
     overlay.dispatch(status('a', 'working'));
@@ -1287,7 +1298,7 @@ describe("Opening on the Done card's session (#60)", () => {
 });
 
 /** What session `id`'s transcript file says, written `ago` ms before now on `clock`. */
-function file(clock: FakeClock, id: string, replying: boolean, ago = 0, preview?: string): TranscriptStatus {
+function file(clock: FakeClock, id: string, replying: boolean | null, ago = 0, preview?: string): TranscriptStatus {
   return { id, name: `project-${id}`, replying, preview, lastActivity: clock.now() - ago };
 }
 
@@ -1427,6 +1438,27 @@ describe('Status from transcript files, for sessions no hook reports (#60)', () 
     overlay.dispatch(transcripts(...quiet));
 
     expect(overlay.view().statuses).toEqual({ a: 'done' });
+  });
+
+  it("keeps a session's Status when its newest line is over the read cap: no Done, no card mid-turn", () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(transcripts(file(clock, 't', true)));
+    clock.advance(60_000);
+
+    // A 300 KiB tool result as the newest line: the file can't say, and the turn is still going.
+    overlay.dispatch(transcripts(file(clock, 't', null)));
+
+    expect(overlay.view()).toMatchObject({ status: 'working', statuses: { t: 'working' }, card: null });
+    overlay.dispatch(transcripts(file(clock, 't', false, 0, 'Finished.')));
+    expect(overlay.view()).toMatchObject({ status: 'done', card: { preview: 'Finished.' } });
+  });
+
+  it('does not make an unknown file Status Working or Done on its own', () => {
+    const { clock, overlay } = hiddenOverlay();
+
+    overlay.dispatch(transcripts(file(clock, 'new', null)));
+
+    expect(overlay.view()).toMatchObject({ status: 'idle', statuses: {}, card: null });
   });
 
   it('forgets a session whose file shows it Working once the session ends', () => {
