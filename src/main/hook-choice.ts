@@ -27,7 +27,7 @@ export interface HookChoiceDeps {
 const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it applies until the app quits.";
 
 /** The events a yes from before #62 covered: every one installed then (SessionStart came with #62). */
-const EVENTS_BEFORE_62 = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'];
+const EVENTS_BEFORE_62: readonly string[] = INSTALLED_HOOK_EVENTS.filter((event) => event !== 'SessionStart');
 
 /**
  * The user's yes or no to Terminal-Sessions' Claude Code hooks (#7), shared by the first-run consent
@@ -87,7 +87,8 @@ export function createHookChoice({ file, forwarder, saved, savedEvents = null, s
   function newEvents(): string[] {
     if (on !== true) return [];
     const read = readSettingsFile(file);
-    if (!read.ok || removeHooks(read.text).kind === 'unreadable') return [];
+    // None of ours left (taken out by hand, #7): those stay out, so nothing is asked either.
+    if (!read.ok || removeHooks(read.text).kind !== 'changed') return [];
     return INSTALLED_HOOK_EVENTS.filter((event) => !agreed.includes(event) && !hasOurHook(read.text, event));
   }
 
@@ -111,7 +112,7 @@ export function createHookChoice({ file, forwarder, saved, savedEvents = null, s
     /**
      * Whether our SessionStart hook is in the file now (#62): the Peek replies to a session only
      * while it is, so a session opened again in a terminal is heard. Installs from before #62 lack it
-     * until hooks are turned off and on again.
+     * until the user adds it when asked at start (or turns hooks off and on).
      */
     startHooked(): boolean {
       const read = readSettingsFile(file);
@@ -128,7 +129,7 @@ export function createHookChoice({ file, forwarder, saved, savedEvents = null, s
       const result = changeSettingsFile(file, (text) => addHooks(text, forwarder, adding));
       if (!result.ok) return status(result.problem);
       agreed = [...INSTALLED_HOOK_EVENTS];
-      return status(save({ claudeHookEvents: agreed }) ? null : UNSAVED);
+      return status(save({ claudeHookEvents: [...INSTALLED_HOOK_EVENTS] }) ? null : UNSAVED);
     },
     /**
      * No on the consent screen, or closing it unanswered: takes out any of our entries first (a yes
