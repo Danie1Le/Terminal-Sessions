@@ -1,6 +1,6 @@
 import type { HooksStatus, HotkeyStatus, SettingsApi } from '../shared/ipc';
 import { chordFromKey } from './chord';
-import { element } from './element';
+import { element, isMac } from './element';
 import { drawStatus } from './status-line';
 
 declare global {
@@ -13,8 +13,6 @@ declare global {
 // saved only if the OS gives it to us; otherwise the old one stays and the status line says why.
 const field = document.getElementById('hotkey') as HTMLButtonElement;
 const status = document.getElementById('hotkey-status')!;
-// Electron reads accelerator letters by layout on Windows, by position on macOS (chord.ts).
-const mac = navigator.platform.startsWith('Mac');
 
 /** Fills the field with one keycap per key, or a prompt while recording. Text only, never markup. */
 function drawField(text: string | null) {
@@ -50,7 +48,8 @@ field.addEventListener('keydown', (event) => {
   if (field.dataset.recording === undefined) return; // Enter and Space press the button as usual.
   event.preventDefault();
   if (event.key === 'Escape') return stopRecording();
-  const chord = chordFromKey(event, mac);
+  // Electron reads accelerator letters by layout on Windows, by position on macOS (chord.ts).
+  const chord = chordFromKey(event, isMac);
   if (chord === null) return; // Not a whole chord yet: keep listening.
   delete field.dataset.recording; // Chosen: the answer, not a blur, ends this recording.
   void window.settings.chooseHotkey(chord).then((next) => draw(next, next.problem === null));

@@ -186,7 +186,7 @@ describe('listing: the session kept while its thread is open (#57 ruling)', () =
 
   it('keeps an old session listed in its place under Needs you once its Done is read, while counting it as read', () => {
     const sessions = [session('new', MINUTE), session('read', old), session('done', 6 * 24 * HOUR)];
-    const kept = { id: 'read', group: 'needs-you' as const };
+    const kept = new Map([['read', 'needs-you' as const]]);
 
     const view = listing(sessions, { done: 'done' }, NOW, 'all', '', kept);
 
@@ -201,21 +201,57 @@ describe('listing: the session kept while its thread is open (#57 ruling)', () =
   it('keeps a read Done on the Needs you tab it was opened from', () => {
     const sessions = [session('read', MINUTE), session('other', 2 * MINUTE)];
 
-    const view = listing(sessions, { other: 'needs-approval' }, NOW, 'needs-you', '', { id: 'read', group: 'needs-you' });
+    const view = listing(sessions, { other: 'needs-approval' }, NOW, 'needs-you', '', new Map([['read', 'needs-you' as const]]));
 
     expect(shown(view)).toEqual([['needs-you', ['read', 'other']]]);
     expect(view.counts['needs-you']).toBe(1);
   });
 
   it('lets the rule have it again with nothing kept', () => {
-    const view = listing([session('read', old)], {}, NOW, 'all', '', null);
+    const view = listing([session('read', old)], {}, NOW, 'all', '');
 
     expect(shown(view)).toEqual([]);
     expect(view.hidden).toBe(1);
   });
 
+  it('keeps every session opened in this Peek, not just the last', () => {
+    const sessions = [session('a', old), session('b', old + HOUR)];
+    const kept = new Map([['a', 'needs-you' as const], ['b', 'needs-you' as const]]);
+
+    expect(shown(listing(sessions, {}, NOW, 'all', '', kept))).toEqual([['needs-you', ['a', 'b']]]);
+  });
+
+  describe('a kept row whose group is not drawn (a Status change while it is open)', () => {
+    // Opened from a search on All, so kept under Older; then the search is cleared (Esc), and Older is not drawn.
+    const kept = new Map([['oldA', 'older' as const]]);
+    const sessions = [session('new', MINUTE), session('oldA', old)];
+    const rowsOf = (view: ReturnType<typeof listing<ReturnType<typeof session>>>) => view.groups.reduce((sum, { rows }) => sum + rows.length, 0);
+
+    it('puts it in its real group, so All shows as many rows as it counts, and the hidden note does not count it', () => {
+      for (const status of ['working', 'needs-approval'] as const) {
+        const view = listing(sessions, { oldA: status }, NOW, 'all', '', kept);
+
+        expect(rowsOf(view)).toBe(view.counts.all);
+        expect(view.counts.all).toBe(2);
+        expect(view.hidden).toBe(0);
+      }
+    });
+
+    it('counts it as hidden, and draws nothing, while it is still Idle and old', () => {
+      const view = listing(sessions, {}, NOW, 'all', '', kept);
+
+      expect(rowsOf(view)).toBe(view.counts.all);
+      expect(view.hidden).toBe(1);
+    });
+
+    it('still keeps it under Older while the search is drawn', () => {
+      expect(shown(listing(sessions, {}, NOW, 'all', 'olda', kept))).toEqual([['older', ['oldA']]]);
+      expect(shown(listing(sessions, { oldA: 'working' }, NOW, 'all', 'olda', kept))).toEqual([['older', ['oldA']]]);
+    });
+  });
+
   it('still drops a kept session a search does not match', () => {
-    const view = listing([session('read', old, 'Tune the prompt')], {}, NOW, 'all', 'release', { id: 'read', group: 'needs-you' });
+    const view = listing([session('read', old, 'Tune the prompt')], {}, NOW, 'all', 'release', new Map([['read', 'needs-you' as const]]));
 
     expect(view.empty).toBe('no-match');
   });

@@ -1630,6 +1630,48 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
     expect(await peek().evaluate(() => (document.activeElement as HTMLElement & { same?: boolean }).same === true)).toBe(true);
   });
 
+  it('puts an older session opened from a search where it really is once its Status changes, so the rows match the count and the note (#57 ruling)', async () => {
+    await openTab('All');
+    await focusPeekWindow();
+    await peek().locator('#search').fill('powershell prompt');
+    await expect.poll(titles).toEqual([OLD.title]);
+    await peek().locator('#search').press('Enter');
+    await expect.poll(() => peek().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe(OLD.title);
+    await pressInPeek('Escape'); // Back to the results.
+    await pressInPeek('Escape'); // The search clears: Older is drawn no more.
+    await expect.poll(() => peek().locator('#search').inputValue()).toBe('');
+    const rowsMatchCount = async () => (await statusesOf()).length === (await counts())[0];
+
+    for (const [hook, status] of [
+      [{ hook_event_name: 'UserPromptSubmit' }, 'working'],
+      [{ hook_event_name: 'Notification', notification_type: 'permission_prompt' }, 'needs-approval'],
+    ] as const) {
+      await runHook({ session_id: OLD.id, cwd: 'C:\\work\\old-work', ...hook });
+      await expect.poll(statusesOf, { timeout: 5_000 }).toContain(status);
+      // Listed because it is no longer Idle, and counted once: no hidden row counted, no counted row missing.
+      expect(await titles()).toContain(OLD.title);
+      expect(await rowsMatchCount()).toBe(true);
+      expect(await note().textContent()).toBe('1 older session is hidden here. Search finds it.');
+    }
+    await runHook({ session_id: OLD.id, hook_event_name: 'SessionEnd' });
+  });
+
+  it('clears the search and the opened rows when the Peek closes, so a reopened Peek shows the normal list (#57 ruling)', async () => {
+    await openTab('All');
+    await focusPeekWindow();
+    await peek().locator('#search').fill('powershell prompt');
+    await expect.poll(titles).toEqual([OLD.title]);
+
+    await peek().evaluate(() => window.peek.escape()); // Closes the Peek with a query still in the box.
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await hoverIndicatorUntilPeekOpens('left');
+
+    expect(await peek().locator('#search').inputValue()).toBe('');
+    expect(await titles()).not.toContain(OLD.title);
+    expect(await note().textContent()).toBe('2 older sessions are hidden here. Search finds them.');
+    expect(await peek().locator('#counts-said').textContent()).toMatch(/ sessions?, \d+ needs? you, \d+ working$/);
+  });
+
   /** Opens `title`'s row with the keyboard, waits for its Done to be read (the Needs you count drops), then Esc back to the list. */
   async function openReadAndGoBack(title: string) {
     const needsYou = (await counts())[1];
@@ -1689,6 +1731,28 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
     expect(await titles()).toContain(FRESH.title); // Under Last 48 hours, by the rule.
   });
 
+  it('keeps every Done opened in this Peek, not just the last, and Back lands on each (#57 ruling)', async () => {
+    const A = { id: 'tabs-two-done-a', title: 'First reply to read', ago: 3 * MINUTE };
+    const B = { id: 'tabs-two-done-b', title: 'Second reply to read', ago: 2 * MINUTE };
+    for (const session of [A, B]) write(session);
+    await expect.poll(titles, { timeout: 5_000 }).toEqual(expect.arrayContaining([A.title, B.title]));
+    for (const session of [A, B]) await runHook({ session_id: session.id, hook_event_name: 'Stop', cwd: 'C:\\work\\old-work', last_assistant_message: 'Ready.' });
+    await openTab('Needs you');
+    await expect.poll(titles, { timeout: 5_000 }).toEqual(expect.arrayContaining([A.title, B.title]));
+
+    await openReadAndGoBack(A.title);
+    await openReadAndGoBack(B.title);
+
+    // Both are read, so neither is Needs you now, yet both rows stay on the tab they were opened from.
+    expect(await focused()).toBe(B.id);
+    expect(await titles()).toEqual(expect.arrayContaining([A.title, B.title]));
+
+    await closeAndReopen();
+    expect(await titles()).not.toContain(A.title);
+    expect(await titles()).not.toContain(B.title);
+    await openTab('All');
+  });
+
   it('says so when a tab lists nothing, and drops the hidden note once nothing is hidden', async () => {
     // Nothing Working is left: the Code sessions earlier tests left Working end.
     for (const id of [NEEDS.id, BUSY.id, '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11']) await runHook({ session_id: id, hook_event_name: 'SessionEnd' });
@@ -1711,6 +1775,33 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
     expect(await titles()).toEqual([]);
     await openTab('All');
     expect(await peek().locator('#nothing').isVisible()).toBe(false);
+  });
+
+  it('moves focus to the next row, else the previous, else the tab, when the focused row leaves its tab (never <body>)', async () => {
+    // Nothing is Working here: the test before it ended every Working session.
+    const FIRST = { id: 'tabs-focus-first', title: 'Working focus first', ago: 2 * MINUTE };
+    const SECOND = { id: 'tabs-focus-second', title: 'Working focus second', ago: 3 * MINUTE };
+    for (const session of [FIRST, SECOND]) {
+      write(session);
+      await expect.poll(titles, { timeout: 5_000 }).toContain(session.title);
+      await runHook({ session_id: session.id, hook_event_name: 'UserPromptSubmit', cwd: 'C:\\work\\old-work' });
+    }
+    await openTab('Working');
+    await expect.poll(titles, { timeout: 5_000 }).toEqual([FIRST.title, SECOND.title]);
+    await focusPeekWindow();
+
+    // The focused row finishes: focus goes to the next row.
+    await peek().locator(`#sessions .row[data-id="${FIRST.id}"]`).focus();
+    await runHook({ session_id: FIRST.id, hook_event_name: 'Stop', cwd: 'C:\\work\\old-work', last_assistant_message: 'One.' });
+    await expect.poll(titles, { timeout: 5_000 }).toEqual([SECOND.title]);
+    expect(await focused()).toBe(SECOND.id);
+
+    // The only Working row finishes while focused: focus goes to the open tab.
+    await runHook({ session_id: SECOND.id, hook_event_name: 'Stop', cwd: 'C:\\work\\old-work', last_assistant_message: 'Two.' });
+    await expect.poll(titles, { timeout: 5_000 }).toEqual([]);
+    expect(await focused()).toBe('tab-working');
+    await openTab('All');
+    for (const session of [FIRST, SECOND]) await invokeAs(app, 'peek.html', 'peek:read', session.id);
   });
 
   it('never ran the `claude` program', () => {
