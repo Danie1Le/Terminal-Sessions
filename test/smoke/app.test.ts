@@ -2456,7 +2456,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
   const OLD_TITLE = 'An old session in every Theme';
   beforeAll(() => {
     mkdirSync(oldFolder, { recursive: true });
-    writeFileSync(join(oldFolder, 'themes-old.jsonl'), transcriptLine('themes-old', 'C:\work\themes', { type: 'custom-title', customTitle: OLD_TITLE }, new Date(Date.now() - 5 * 24 * HOUR_MS).toISOString()));
+    writeFileSync(join(oldFolder, 'themes-old.jsonl'), transcriptLine('themes-old', 'C:\\work\\themes', { type: 'custom-title', customTitle: OLD_TITLE }, new Date(Date.now() - 5 * 24 * HOUR_MS).toISOString()));
   });
   afterAll(() => rmSync(oldFolder, { recursive: true, force: true }));
 
