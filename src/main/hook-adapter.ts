@@ -9,6 +9,7 @@ import type { OverlayEvent, Status } from '../overlay/overlay';
 import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
 import { isObject } from '../shared/is-object';
+import { isReplyMarker } from '../shared/reply-marker';
 import { isSessionId } from '../shared/session-id';
 
 /** What a hook can tell the overlay. */
@@ -27,16 +28,6 @@ export const APPROVAL_NOTIFICATION = 'permission_prompt';
 
 /** Longest Code session name kept, from the title or folder. */
 const NAME_MAX = 200;
-/**
- * The variable a reply's `claude` is started with (#62): a fresh random marker per send, which the
- * forwarder its hooks run passes on as `reply_marker`, so the app knows that reply's own hook
- * events from any other process's on the same session.
- */
-export const REPLY_MARKER_ENV = 'TERMINAL_SESSIONS_REPLY';
-
-/** A reply marker: 16 lowercase hex digits (8 random bytes). */
-export const isReplyMarker = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value);
-
 /** Name for a Code session with neither a title nor a folder to go by. */
 const FALLBACK_NAME = 'Code session';
 

@@ -10,7 +10,7 @@
  */
 import { readSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
-import { isReplyMarker, REPLY_MARKER_ENV } from './hook-adapter';
+import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
 import { channelEndpoint, readKey, seal } from './hook-channel';
 import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
