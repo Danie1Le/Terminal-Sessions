@@ -1,4 +1,5 @@
 import type { HooksStatus, HotkeyStatus, SettingsApi } from '../shared/ipc';
+import { isTheme } from '../shared/themes';
 import { chordFromKey } from './chord';
 import { element, isMac } from './element';
 import { drawStatus } from './status-line';
@@ -83,5 +84,15 @@ const readHooks = () => void window.settings.hooksStatus().then((next) => drawHo
 window.addEventListener('focus', readHooks);
 readHooks();
 
-// This page draws in the Theme (#59), and follows a change at once.
-window.settings.onTheme(drawTheme);
+// The Theme (#59): picking one applies it at once, in every window, and saves it. This page draws
+// in it too, and checks the one in use.
+const themeChoices = [...document.querySelectorAll<HTMLInputElement>('input[name="theme"]')];
+window.settings.onTheme((theme) => {
+  drawTheme(theme);
+  for (const choice of themeChoices) choice.checked = choice.value === theme;
+});
+for (const choice of themeChoices) {
+  choice.addEventListener('change', () => {
+    if (isTheme(choice.value)) void window.settings.chooseTheme(choice.value);
+  });
+}

@@ -115,6 +115,12 @@ describe('Themes (#59)', () => {
     for (const names of rest) expect(names).toEqual(first);
   });
 
+  it('offers every Theme in Settings, in order, and nothing else', () => {
+    const settings = readFileSync(join(import.meta.dirname, 'settings.html'), 'utf8');
+    const offered = [...settings.matchAll(/name="theme" value="([^"]+)"/g)].map(([, id]) => id);
+    expect(offered).toEqual([...THEMES]);
+  });
+
   it('reads the increased-contrast overrides, so the second mode is a real one', () => {
     expect(Object.keys(moreContrast(css, 'ts-theme-'))).toEqual(expect.arrayContaining(['border', 'muted']));
   });
