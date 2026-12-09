@@ -9,9 +9,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
-// the network: every copy starts through claude-stand-in.cjs, which serves a stand-in page for each
-// https request in the Peek. Runs as a fresh install, in a userData folder of its own, so it starts
-// on the right edge (#18) and never touches the user's settings or claude.ai sign-in.
+// the network: every copy starts through network-log.cjs, which writes each request it makes to
+// networkLog, checked last (#61). Runs as a fresh install, in a userData folder of its own, so it
+// starts on the right edge (#18) and never touches the user's settings.
 let app: ElectronApplication;
 let page: Page;
 const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
@@ -26,6 +26,8 @@ const home = mkdtempSync(join(tmpdir(), 'ts-smoke-home-'));
 // The pretend Claude: the fake `claude` comes first on PATH and logs every call, so a run that
 // would spend the user's tokens shows up in the log instead (spec #54: no test spends tokens).
 const fakeClaudeLog = join(home, 'fake-claude-calls.jsonl');
+/** Every request any copy of the app made this run, one per line (network-log.cjs). */
+const networkLog = join(home, 'network.log');
 const env = {
   ...process.env,
   CLAUDE_CONFIG_DIR: claudeDir,
@@ -33,6 +35,7 @@ const env = {
   USERPROFILE: home,
   PATH: `${join(fixtures, 'fake-claude')}${delimiter}${process.env.PATH}`,
   FAKE_CLAUDE_LOG: fakeClaudeLog,
+  NETWORK_LOG: networkLog,
 };
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
 const answered = { claudeHooks: false };
@@ -188,9 +191,9 @@ async function peekSlideOnOpen(edge: Edge) {
   }, PEEK);
 }
 
-/** Starts the app, claude.ai stood in for, with the test's userData folder and waits for the Indicator to show. */
+/** Starts the app, its requests recorded, with the test's userData folder and waits for the Indicator to show. */
 async function launch() {
-  app = await electron.launch({ args: [join(import.meta.dirname, 'claude-stand-in.cjs'), `--user-data-dir=${userData}`], env });
+  app = await electron.launch({ args: [join(import.meta.dirname, 'network-log.cjs'), `--user-data-dir=${userData}`], env });
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -282,15 +285,15 @@ describe('Peek window', () => {
     expect(win.bounds).toEqual(peekOn('right', win.workArea));
   });
 
-  it('shows its own page with no Node in it, and no claude.ai (ADR 0002)', async () => {
+  it('shows its own page with no Node in it, and no web page beside it (ADR 0002, #61)', async () => {
     const view = await app.evaluate(({ BrowserWindow, session, webContents }, title) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
-      const claude = session.fromPartition('persist:claude');
-      return { childViews: w.contentView.children.length, claudePages: webContents.getAllWebContents().filter((c) => c.session === claude).length };
+      const others = webContents.getAllWebContents().filter((c) => c.session !== session.defaultSession || !c.getURL().startsWith('file:'));
+      return { childViews: w.contentView.children.length, otherPages: others.map((c) => c.getURL()) };
     }, PEEK);
     const nodeInPage = await peekPage().evaluate(() => [typeof require, typeof (globalThis as { process?: unknown }).process]);
 
-    expect(view).toEqual({ childViews: 0, claudePages: 0 });
+    expect(view).toEqual({ childViews: 0, otherPages: [] });
     expect(nodeInPage).toEqual(['undefined', 'undefined']);
   });
 
@@ -1873,5 +1876,30 @@ describe('Claude Code hooks consent (#7)', () => {
     } finally {
       chmodSync(claudeFile, 0o644);
     }
+  });
+});
+
+// Last, so it covers the whole run above, in this copy and every one launchCopy starts: the Peek
+// opened by hover, hotkey and Done card, threads opened, Settings and the consent window shown.
+describe('No request to claude.ai (#61)', () => {
+  const isClaudeHost = (request: string) => {
+    const host = request.startsWith('dns:') ? request.slice('dns:'.length) : (URL.parse(request)?.hostname ?? '');
+    return /(^|\.)(claude\.ai|anthropic\.com)\.?$/i.test(host);
+  };
+
+  it('tells claude.ai and anthropic.com hosts, subdomains included, from everything else', () => {
+    const claude = ['https://claude.ai/code', 'https://www.claude.ai/', 'wss://api.anthropic.com/v1', 'dns:CLAUDE.AI', 'dns:statsig.anthropic.com'];
+    const others = ['https://notclaude.ai/', 'https://claude.ai.example/', 'file:///C:/claude.ai/peek.html', 'claude://code/new', 'dns:localhost'];
+
+    expect(claude.filter(isClaudeHost)).toEqual(claude);
+    expect(others.filter(isClaudeHost)).toEqual([]);
+  });
+
+  it('saw every page the run loaded, and not one request to claude.ai or anthropic.com', () => {
+    const requests = readFileSync(networkLog, 'utf8').split('\n').filter(Boolean);
+    const pages = requests.filter((url) => url.startsWith('file:')).map((url) => url.split('/').at(-1));
+
+    expect(pages).toEqual(expect.arrayContaining(['indicator.html', 'peek.html', 'settings.html', 'consent.html']));
+    expect(requests.filter(isClaudeHost)).toEqual([]);
   });
 });

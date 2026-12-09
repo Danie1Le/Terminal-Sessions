@@ -1,6 +1,6 @@
 // Starts the built app with every menu it builds recorded on globalThis.trayMenus, so a smoke test
-// can choose a tray item: the OS gives tests no way to click the tray itself. claude.ai is stood in
-// for (claude-stand-in.cjs), so these copies need no network either.
+// can choose a tray item: the OS gives tests no way to click the tray itself. Its requests are
+// recorded too (network-log.cjs), like the first copy's.
 const { Menu } = require('electron');
 
 const build = Menu.buildFromTemplate.bind(Menu);
@@ -9,4 +9,4 @@ Menu.buildFromTemplate = (template) => {
   globalThis.trayMenus.push(template);
   return build(template);
 };
-require('./claude-stand-in.cjs');
+require('./network-log.cjs');

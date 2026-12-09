@@ -33,8 +33,6 @@ export const IPC = {
   escape: 'peek:escape',
   /** Peek page -> main (invoke): opens the Claude desktop app (main/claude-app.ts); answers whether it could (#58). */
   openClaude: 'peek:open-claude',
-  /** claude.ai preload in the Peek -> main: `true` when the text box holds no unsent text. */
-  draftEmpty: 'peek:draft-empty',
   /** Settings page -> main (invoke): the HotkeyStatus to show when the page opens (#5). */
   hotkeyStatus: 'settings:hotkey-status',
   /** Settings page -> main (invoke): an accelerator string to use as the hotkey; answers a HotkeyStatus. */
