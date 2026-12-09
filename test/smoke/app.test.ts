@@ -1698,16 +1698,17 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
     expect(await peek().locator('#counts-said').textContent()).toMatch(/ sessions?, \d+ needs? you, \d+ working$/);
   });
 
-  /** Opens `title`'s row with the keyboard, waits for its Done to be read (the Needs you count drops), then Esc back to the list. */
+  /** Opens `title`'s row with the keyboard, waits for its Done to be read (its row leaves Done), then Esc back to the list. */
   async function openReadAndGoBack(title: string) {
     const needsYou = (await counts())[1];
     await focusPeekWindow();
     await peek().locator('#sessions .row', { hasText: title }).focus();
     await peek().keyboard.press('Enter');
     await expect.poll(() => peek().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe(title);
-    // Read at once: the count moves, while its row stays put (pushes come every second).
-    await expect.poll(async () => (await counts())[1], { timeout: 5_000 }).toBe(needsYou - 1);
-    await peek().waitForTimeout(1_500);
+    // Read at once: its row leaves Done, while the row and every count stay put until the Peek closes (#91 ruling).
+    await expect.poll(() => peek().locator('#sessions > li', { hasText: title }).getAttribute('data-status'), { timeout: 5_000 }).toBe('idle');
+    await peek().waitForTimeout(1_500); // Pushes come every second.
+    expect((await counts())[1]).toBe(needsYou);
     await pressInPeek('Escape');
     await expect.poll(showing).toEqual({ list: true, thread: false });
   }
@@ -1730,9 +1731,13 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
     // Read, and 48 h 01 m old: the rule would hide it, but its row stays where it was, with focus.
     expect(await focused()).toBe(EDGE_OUT.id);
     expect(await peek().locator(`#sessions > li[data-group="needs-you"] .row[data-id="${EDGE_OUT.id}"]`).count()).toBe(1);
+    // One number per thing on screen: the Needs you heading and its tab both count the kept row (#91 ruling).
+    const needsYou = (await counts())[1];
+    expect((await headings())[0]).toBe(`Needs you ${needsYou}`);
 
     await closeAndReopen();
     expect(await titles()).not.toContain(EDGE_OUT.title);
+    expect((await counts())[1]).toBe(needsYou - 1);
   });
 
   it('keeps a Done opened from the Needs you tab on that tab until the Peek closes, and Back lands on it (#57 ruling)', async () => {
