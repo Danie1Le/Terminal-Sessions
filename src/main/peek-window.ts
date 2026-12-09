@@ -151,5 +151,6 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
 
   const isPage = isPageOf(() => win);
 
-  return { webContents: win.webContents, render, place, focus, showSessions, isPage };
+  // The window itself: the parent the folder dialog opens over (#64).
+  return { window: win, webContents: win.webContents, render, place, focus, showSessions, isPage };
 }
