@@ -40,9 +40,43 @@
         </div>
         <footer class="list-foot">
           <input id="search" class="search" type="search" name="search" placeholder="Search all sessions…" aria-label="Search all sessions, older ones too" autocomplete="off" spellcheck="false" />
+          <button id="new-session" class="button primary" type="button">New session</button>
         </footer>
         <!-- The counts, or what a search found, announced politely when they change. -->
         <p id="counts-said" class="visually-hidden" role="status"></p>
+      </section>
+      <!-- A new Code session (#64): a folder from the system's dialog, a first message, then its thread in place of this. -->
+      <section id="new" class="new-session" aria-labelledby="new-title" hidden>
+        <header class="thread-head">
+          <button id="new-back" class="back" type="button" aria-label="Back to the sessions" title="Back (Esc)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" /></svg>
+          </button>
+          <span class="mark" aria-hidden="true">CC</span>
+          <div class="thread-names">
+            <h2 id="new-title" class="thread-title">New session</h2>
+            <p class="where">Claude Code</p>
+          </div>
+        </header>
+        <form id="new-form" class="new-form">
+          <div class="field" role="group" aria-labelledby="folder-label">
+            <span id="folder-label" class="field-label">Project folder</span>
+            <div class="folder-row">
+              <!-- A path from the folder dialog: drawn as text only. The button reads it out. -->
+              <span id="folder-path" class="folder-path" data-empty="true">No folder chosen</span>
+              <button id="choose-folder" class="button" type="button" aria-describedby="folder-path">Choose…</button>
+            </div>
+          </div>
+          <div class="field grow">
+            <label for="first-message" class="field-label">First message</label>
+            <div class="composer">
+              <textarea id="first-message" class="reply first-message" name="first-message" rows="4" placeholder="Tell Claude Code what to do…" autocomplete="off" aria-describedby="new-note" spellcheck="true"></textarea>
+              <div class="composer-meta">
+                <p id="new-note" class="reply-note" role="status"><span class="status-dot" aria-hidden="true"></span><span id="new-note-text" class="note-text">Runs claude in this folder on your own account</span></p>
+                <button id="start" class="button primary" type="submit" title="Start session (Enter). New line: Shift+Enter">Start session</button>
+              </div>
+            </div>
+          </div>
+        </form>
       </section>
       <!-- One session's thread (#58), newest at the bottom. Text only, never markup: it all comes from the transcript. -->
       <section id="thread" class="thread" aria-labelledby="thread-title" hidden>

@@ -32,6 +32,8 @@ const WORKING = 'Working…';
 const DONE = 'Done';
 /** What it says when main could not take the reply at all. */
 const NOT_SENT = 'Couldn’t send this reply';
+/** How many updates for ids this page doesn't know yet are kept: a start's, heard before its id was answered (#64). */
+const EARLY_KEPT = 8;
 
 /**
  * The thread's composer (#62): a reply box where the shown session can be replied to from here
@@ -42,6 +44,9 @@ const NOT_SENT = 'Couldn’t send this reply';
  * A draft is kept per session until it is sent or cleared, through Back and the Peek closing (#91:
  * the Peek then reopens on the list), so a half-typed reply is never lost. While the shown composer
  * holds text it holds the Peek open (`peek.draft`, the Overlay's draftChanged).
+ *
+ * A new session's first turn (#64) shows the same way, its first message as the reply sent
+ * (`started`).
  *
  * `render` draws thread steps as the thread view does; `atNewest`/`toNewest` keep a reader at the
  * newest step there as the answer streams in.
@@ -63,6 +68,8 @@ export function createComposer(
   const drafts = new Map<string, string>();
   /** The newest reply sent from here, by session. */
   const sent = new Map<string, Sent>();
+  /** The newest update for each id not sent from here yet, the newest EARLY_KEPT: a start's, before its id came back. */
+  const early = new Map<string, ReplyUpdate>();
   /** Whether the Peek was last told a draft holds it. */
   let holding = false;
 
@@ -138,7 +145,13 @@ export function createComposer(
   /** A ReplyUpdate from main. A failed reply goes back in the box, unless something new was typed there meanwhile. */
   function heard(update: ReplyUpdate) {
     const reply = sent.get(update.id);
-    if (reply === undefined) return; // Not a reply this page sent.
+    if (reply === undefined) {
+      // Not a reply this page sent: perhaps a start whose id it hasn't heard yet.
+      early.delete(update.id);
+      early.set(update.id, update);
+      if (early.size > EARLY_KEPT) early.delete(early.keys().next().value!);
+      return;
+    }
     sent.set(update.id, { ...reply, ...update });
     if (update.state === 'failed' && !drafts.has(update.id)) {
       drafts.set(update.id, reply.text);
@@ -150,6 +163,13 @@ export function createComposer(
   peek.onReply(heard);
 
   return {
+    /** A new session `id` started from here with `text` (#64): its first turn shows as a reply sent. */
+    started(id: string, text: string) {
+      sent.set(id, { id, state: 'working', items: [], problem: null, text, streaming: true });
+      const heardEarly = early.get(id);
+      early.delete(id);
+      if (heardEarly) heard(heardEarly);
+    },
     /** Shows `session`'s composer, with its draft. */
     show(session: SessionSummary) {
       shown = session;
