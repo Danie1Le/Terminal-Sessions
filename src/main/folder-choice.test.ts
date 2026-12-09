@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { folderProblem } from './folder-choice';
+import { folderProblem, normalFolder } from './folder-choice';
 
 // The folder a new session starts in (#64): only an existing, plain local folder.
 let scratch: string;
@@ -80,5 +80,33 @@ describe('folderProblem (#64)', () => {
   it('refuses anything but a string, and an absurdly long path', () => {
     expect(folderProblem(42, platform)).toBe(NOT_LOCAL);
     expect(folderProblem(`${scratch}${'x'.repeat(5_000)}`, platform)).toBe(NOT_LOCAL);
+  });
+});
+
+describe('normalFolder (#64)', () => {
+  it.each([
+    ['a trailing separator', 'C:\\Users\\dan\\work\\', '/Users/dan/work/'],
+    ['a .. segment', 'C:\\Users\\dan\\work\\src\\..', '/Users/dan/work/src/..'],
+    ['both, and a . segment', 'C:\\Users\\dan\\.\\work\\src\\..\\', '/Users/dan/./work/src/../'],
+  ])('gives the folder a child would see as its cwd, for a path with %s', (_case, windows, posix) => {
+    expect(normalFolder(windows, 'win32')).toBe('C:\\Users\\dan\\work');
+    expect(normalFolder(posix, 'darwin')).toBe('/Users/dan/work');
+  });
+
+  it('then takes the folder it leads to', () => {
+    const folder = join(scratch, 'work');
+    mkdirSync(join(folder, 'src'), { recursive: true });
+
+    for (const path of [`${folder}${sep}`, `${join(folder, 'src')}${sep}..`]) {
+      expect(normalFolder(path, platform)).toBe(folder);
+      expect(folderProblem(normalFolder(path, platform), platform)).toBeNull();
+    }
+  });
+
+  it('leaves a path that is not plain local as it is, for folderProblem to refuse, never resolving it against the app', () => {
+    for (const path of ['work\\..', '\\\\server\\share\\a\\..', 'C:work', 42]) {
+      expect(normalFolder(path, 'win32')).toBe(path);
+      expect(folderProblem(normalFolder(path, 'win32'), 'win32')).toBe(NOT_LOCAL);
+    }
   });
 });

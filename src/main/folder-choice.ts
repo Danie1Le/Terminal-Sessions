@@ -1,10 +1,9 @@
 import { realpathSync, statSync } from 'node:fs';
-import { FOLDER_GONE } from '../providers/claude-code-runner';
+import { posix, win32 } from 'node:path';
+import { FOLDER_GONE, MAX_PATH } from '../shared/folder';
 
 /** What a folder that isn't a plain one on this computer gets. */
 const NOT_LOCAL = 'Choose a folder on this computer, not a network or device path';
-/** Longer than any real folder path (Windows' long paths stop at 32 767 UTF-16 units; most at 260). */
-export const MAX_PATH = 4_096;
 
 /** How the disk is asked about a folder; the real one by default, a test's own otherwise. */
 export interface FolderLook {
@@ -43,4 +42,14 @@ export function folderProblem(path: unknown, platform: NodeJS.Platform, look: Fo
   } catch {
     return FOLDER_GONE;
   }
+}
+
+/**
+ * `path` as a child process would see it as its cwd: resolved, with no `..` segment and no trailing
+ * separator (`C:\work\a\` and `C:\work\a\b\..` are `C:\work\a`), so the folder shown, saved and
+ * started in is the one Claude Code records. Only a plain local path: anything else is left as it
+ * is, for folderProblem to refuse, never resolved against the app's own folder.
+ */
+export function normalFolder<T>(path: T, platform: NodeJS.Platform): T {
+  return typeof path === 'string' && plainLocal(path, platform) ? ((platform === 'win32' ? win32 : posix).resolve(path) as T) : path;
 }

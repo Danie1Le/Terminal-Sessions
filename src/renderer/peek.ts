@@ -65,8 +65,8 @@ let peekFocused = false;
 let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
 let listScroll = 0;
-/** The session started from here whose first turn runs (#64), and its first message: its thread opens once listed; a failure that left no session brings the form back. */
-let starting: { id: string; text: string; opened: boolean } | null = null;
+/** The sessions started from here whose first turn runs (#64), by id, with each first message: a thread opens once listed; a failure that left no session brings the form back. */
+const starting = new Map<string, { text: string; opened: boolean }>();
 /** A start that failed while the user was elsewhere: the form shows why, with its message, when next opened. */
 let failedStart: { problem: string | null; text: string } | null = null;
 /** Each session opened from the list in this Peek, with the group its row was in: held there until the Peek closes or the tab changes (#57 ruling). */
@@ -285,7 +285,7 @@ function readShown() {
 /** Opens the New session form in place of the list or a thread (#64). */
 function openNewSession() {
   if (thread.isShown()) back();
-  listScroll = scroller.scrollTop;
+  if (!list.hidden) listScroll = scroller.scrollTop;
   list.hidden = true;
   void newSession.show(failedStart?.problem, failedStart?.text);
   failedStart = null;
@@ -301,30 +301,34 @@ function closeNewSession() {
 
 /** A session started from the form (#64): its first turn shows in its thread, once the list holds it. */
 function started(id: string, text: string) {
-  starting = { id, text, opened: false };
+  starting.set(id, { text, opened: false });
   thread.started(id, text);
   openStarted();
 }
 
-/** Opens the started session's thread the first time the list holds it; never again once the user has left it. */
+/** Opens a started session's thread the first time the list holds it; never again once the user has left it. */
 function openStarted() {
-  const session = starting && !starting.opened && sessions?.find(({ id }) => id === starting!.id);
-  if (!session) return;
-  starting!.opened = true;
-  openThread(session);
+  for (const [id, start] of starting) {
+    const session = !start.opened && sessions?.find((listed) => listed.id === id);
+    if (!session) continue;
+    start.opened = true;
+    openThread(session);
+  }
 }
 
-// How the started session's first turn ends (#64): one that failed and left no session to list
-// brings the form back in place of its thread, saying why, with its message; if the user has moved
-// on, it waits for the next New session.
+// How a started session's first turn ends (#64): one that failed and left no session to list
+// brings the form back in place of its thread, saying why, with its message; shows that at once on
+// the form if it is open; else it waits for the next New session.
 window.peek.onReply(({ id, state, problem }) => {
-  if (starting?.id !== id || state === 'working') return;
-  const { text } = starting;
-  starting = null;
+  const start = starting.get(id);
+  if (start === undefined || state === 'working') return;
+  starting.delete(id);
   if (state !== 'failed' || sessions?.some((session) => session.id === id)) return;
-  failedStart = { problem, text };
+  if (newSession.isShown()) return void newSession.show(problem, start.text);
+  failedStart = { problem, text: start.text };
   if (thread.shownId() !== id) return;
-  thread.hide();
+  thread.hide(); // Its row is gone: nothing to go back to, nor to select.
+  selectedId = null;
   openNewSession();
 });
 
