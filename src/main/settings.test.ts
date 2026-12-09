@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearSetting, DEFAULT_HOOK_PORT, DEFAULT_HOTKEY, readSettings, writeSettings, type Settings } from './settings';
+import { clearSetting, DEFAULT_HOTKEY, readSettings, writeSettings, type Settings } from './settings';
 
 /** Set to make the next `renameSync` fail, as Windows does (EPERM) while something holds the target open. */
 const rename = vi.hoisted(() => ({ fail: false }));
@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', hookPort: DEFAULT_HOOK_PORT, launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, lastPage: null };
+const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, lastPage: null };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -35,30 +35,24 @@ afterEach(() => {
 });
 
 describe('reading settings', () => {
-  it('puts a fresh install, with no settings file yet, on the right edge with hooks on the default port, launching at login', () => {
+  it('puts a fresh install, with no settings file yet, on the right edge, launching at login', () => {
     expect(readSettings(file)).toEqual(defaults);
   });
 
-  it('uses a hook port outside the range the OS hands out to outgoing connections', () => {
-    // Windows' and macOS's ephemeral ports start at 49152; below 1024 needs admin rights.
-    expect(DEFAULT_HOOK_PORT).toBeGreaterThanOrEqual(1024);
-    expect(DEFAULT_HOOK_PORT).toBeLessThan(49152);
-  });
-
   it('reads back the settings it saved, across restarts', () => {
-    writeSettings(file, { edge: 'left', hookPort: 40000 });
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000 });
+    writeSettings(file, { edge: 'left', hotkey: 'Alt+Shift+K' });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hotkey: 'Alt+Shift+K' });
 
-    writeSettings(file, { edge: 'right', hookPort: 65535 });
-    expect(readSettings(file)).toEqual({ ...defaults, hookPort: 65535 });
+    writeSettings(file, { edge: 'right', hotkey: 'Alt+Shift+J' });
+    expect(readSettings(file)).toEqual({ ...defaults, hotkey: 'Alt+Shift+J' });
   });
 
   it('reads each setting on its own, so one bad value keeps the others', () => {
-    writeFileSync(file, '{"edge": "left", "hookPort": "nope"}');
+    writeFileSync(file, '{"edge": "left", "hotkey": 42}');
     expect(readSettings(file)).toEqual({ ...defaults, edge: 'left' });
 
-    writeFileSync(file, '{"edge": "top", "hookPort": 40000}');
-    expect(readSettings(file)).toEqual({ ...defaults, hookPort: 40000 });
+    writeFileSync(file, '{"edge": "top", "hotkey": "Alt+Shift+K"}');
+    expect(readSettings(file)).toEqual({ ...defaults, hotkey: 'Alt+Shift+K' });
   });
 
   it.each([
@@ -75,21 +69,9 @@ describe('reading settings', () => {
     expect(readSettings(file)).toEqual(defaults);
   });
 
-  it.each([
-    ['a port that is not a number', '"47615"'],
-    ['a fractional port', '47615.5'],
-    ['port 0 (any port: hooks could not find it)', '0'],
-    ['a port that needs admin rights', '1023'],
-    ['a port past the last one', '65536'],
-    ['a negative port', '-1'],
-  ])('falls back to the default hook port on %s', (_case, port) => {
-    writeFileSync(file, `{"hookPort": ${port}}`);
-    expect(readSettings(file).hookPort).toBe(DEFAULT_HOOK_PORT);
-  });
-
-  it.each([1024, 65535])('accepts hook port %i', (port) => {
-    writeFileSync(file, `{"hookPort": ${port}}`);
-    expect(readSettings(file).hookPort).toBe(port);
+  it('ignores the hook port of earlier versions (#65: hooks no longer use a port)', () => {
+    writeFileSync(file, '{"hookPort": 40000}');
+    expect(readSettings(file)).toEqual(defaults);
   });
 
   it('reads back launch at login turned off', () => {
@@ -113,11 +95,11 @@ describe('reading settings', () => {
   });
 
   it('reads back a hotkey changed in Settings, keeping the other settings (#5)', () => {
-    writeFileSync(file, '{"edge": "left", "hookPort": 40000, "futureSetting": 1}');
+    writeFileSync(file, '{"edge": "left", "launchAtLogin": false, "futureSetting": 1}');
 
     writeSettings(file, { hotkey: 'Alt+Shift+K' });
 
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, hotkey: 'Alt+Shift+K' });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', launchAtLogin: false, hotkey: 'Alt+Shift+K' });
     expect(JSON.parse(readFileSync(file, 'utf8')).futureSetting).toBe(1);
   });
 
@@ -170,25 +152,25 @@ describe('writing settings', () => {
   it('changes only the settings it is given, keeping an edge already saved', () => {
     writeSettings(file, { edge: 'left' });
 
-    writeSettings(file, { hookPort: 40000 });
+    writeSettings(file, { hotkey: 'Alt+Shift+K' });
 
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000 });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hotkey: 'Alt+Shift+K' });
   });
 
-  it('keeps a hook port set by hand when the edge is saved from the tray', () => {
-    writeFileSync(file, '{"hookPort": 40000}');
+  it('keeps a hotkey set by hand when the edge is saved from the tray', () => {
+    writeFileSync(file, '{"hotkey": "Alt+Shift+K"}');
 
     writeSettings(file, { edge: 'left' });
 
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000 });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hotkey: 'Alt+Shift+K' });
   });
 
-  it('keeps the edge and a hand-set hook port when launch at login is turned off from the tray', () => {
-    writeFileSync(file, '{"edge": "left", "hookPort": 40000}');
+  it('keeps the edge and a hand-set hotkey when launch at login is turned off from the tray', () => {
+    writeFileSync(file, '{"edge": "left", "hotkey": "Alt+Shift+K"}');
 
     writeSettings(file, { launchAtLogin: false });
 
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, launchAtLogin: false });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hotkey: 'Alt+Shift+K', launchAtLogin: false });
   });
 
   it.each(['', '  \r\n\t'])('treats an empty file (%j) as nothing to lose, and writes it', (blank) => {
@@ -200,11 +182,11 @@ describe('writing settings', () => {
   });
 
   it('never overwrites a non-empty file that does not parse', () => {
-    writeFileSync(file, '{"hookPort": 40000,');
+    writeFileSync(file, '{"hotkey": "Alt+Shift+K",');
 
     expect(writeSettings(file, { edge: 'left' })).toBe(false);
 
-    expect(readFileSync(file, 'utf8')).toBe('{"hookPort": 40000,');
+    expect(readFileSync(file, 'utf8')).toBe('{"hotkey": "Alt+Shift+K",');
   });
 
   it('keeps keys it does not know, so a newer or hand-edited file loses nothing', () => {
@@ -322,10 +304,10 @@ describe('the page last viewed in the Peek (#8)', () => {
   });
 
   it('keeps the other settings when it saves the page', () => {
-    writeSettings(file, { edge: 'left', hookPort: 40000 });
+    writeSettings(file, { edge: 'left', hotkey: 'Alt+Shift+K' });
 
     writeSettings(file, { lastPage: 'https://claude.ai/code' });
 
-    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hookPort: 40000, lastPage: 'https://claude.ai/code' });
+    expect(readSettings(file)).toEqual({ ...defaults, edge: 'left', hotkey: 'Alt+Shift+K', lastPage: 'https://claude.ai/code' });
   });
 });

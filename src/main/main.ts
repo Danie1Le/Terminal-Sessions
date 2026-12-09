@@ -9,8 +9,8 @@ import { watchDisplays } from './display-events';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
-import { HOOK_FLAG, runForwarder } from './hook-forwarder';
-import { startHookServer, type HookServer } from './hook-server';
+import { startHookChannel, type HookChannel } from './hook-channel';
+import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
 import { handleFrom, isBoolean, isUndefined, onRectFrom } from './ipc-input';
@@ -79,12 +79,12 @@ else app.whenReady().then(() => {
   const overlay = createOverlay(clock);
   const peek = createPeekWindow(layout, dispatch);
   let wakeTimer: NodeJS.Timeout | undefined;
-  let hooks: HookServer | undefined;
+  let hookChannel: HookChannel | undefined;
   // The windows are destroyed while the app quits; nothing may draw into or measure them after.
   let quitting = false;
   app.on('before-quit', () => {
     tray?.destroy();
-    hooks?.close();
+    hookChannel?.close();
     stopWatchingSessions();
     quitting = true;
     clearInterval(pointerPoll);
@@ -149,14 +149,17 @@ else app.whenReady().then(() => {
     render();
   });
 
-  // Status from this computer's Code sessions, via Claude Code http hooks (#6, README). Without the
-  // port, everything else still works; the tray says why the dots never change.
-  startHookServer(settings.hookPort, dispatch).then(
-    (server) => (quitting ? server.close() : (hooks = server)),
-    (error: NodeJS.ErrnoException) => {
-      console.warn(`Could not receive Claude Code hooks on port ${settings.hookPort}:`, error);
+  // Status from this computer's Code sessions: Claude Code command hooks run the forwarder, which
+  // sends what Status needs over the hook channel (#65, README). Without the channel, everything
+  // else still works; the tray says why the dots never change. Nothing else can be listening in its
+  // place: the forwarder seals every message with this start's key.
+  const channelFolder = path.join(app.getPath('userData'), 'hook-channel');
+  startHookChannel(channelFolder, dispatch).then(
+    (channel) => (quitting ? channel.close() : (hookChannel = channel)),
+    (error: Error) => {
+      console.warn('Could not open the Claude Code hook channel:', error);
       if (quitting) return; // The tray is already destroyed.
-      tray?.setNote('hooks', `Code session Status off: port ${settings.hookPort} ${error.code === 'EADDRINUSE' ? 'is in use' : 'unavailable'}`);
+      tray?.setNote('hooks', 'Code session Status off: its hook channel couldn’t open');
     },
   );
 
@@ -185,14 +188,16 @@ else app.whenReady().then(() => {
     return hotkeyStatus;
   });
   // Claude Code hooks (#7): asked about once, on first run, showing exactly what would be added;
-  // changed from Settings after. While on, each start brings them up to date (the current hook
-  // port, the Remote Control header). The file is the user's global Claude Code settings
-  // (CLAUDE_CONFIG_DIR, as Claude Code reads it).
+  // changed from Settings after. While on, each start brings them up to date in place (where this
+  // executable is; an earlier version's http hooks, #65). The file is the user's global Claude Code
+  // settings (CLAUDE_CONFIG_DIR, as Claude Code reads it). From a checkout, Electron runs this script.
   const hookChoice = createHookChoice({
     file: claudeSettingsFile(process.env, homedir()),
-    port: settings.hookPort,
+    forwarder: forwarderCommand(process.execPath, process.defaultApp ? __filename : null, channelFolder),
     saved: settings.claudeHooks,
     save: (changes) => writeSettings(settingsFile, changes),
+    // Settings shows the reason; the tray makes sure it's seen without opening Settings.
+    onStartupProblem: (problem) => tray?.setNote('hookSettings', problem && 'Code session hooks: couldn’t update your Claude Code settings (see Settings)'),
   });
   // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
   // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
@@ -224,11 +229,10 @@ else app.whenReady().then(() => {
     answer();
     return status;
   });
+  // Whatever the choice: with it off or unasked, an earlier version's http hooks still go (#65).
+  const { problem: startupProblem } = hookChoice.refresh();
+  if (startupProblem) console.warn(startupProblem);
   if (settings.claudeHooks === null) consentWindow.open();
-  else {
-    const { problem } = hookChoice.refresh();
-    if (problem) console.warn(problem);
-  }
 
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());

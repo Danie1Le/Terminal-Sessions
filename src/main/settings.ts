@@ -14,13 +14,6 @@ import type { Edge } from './placement';
 const DEFAULT_EDGE: Edge = 'right';
 
 /**
- * The port Claude Code's http hooks POST to on 127.0.0.1 (#6). Fixed, because the hook URL in the
- * user's Claude Code settings names it; below the OS's ephemeral range (49152+) so outgoing
- * connections don't take it. Changeable as `hookPort` in settings.json if another program has it.
- */
-export const DEFAULT_HOOK_PORT = 47615;
-
-/**
  * The global hotkey a fresh install uses (#5): Ctrl+Shift+Space on Windows, Cmd+Shift+Space on
  * macOS. Neither OS assigns it (Win+…, Alt+Space, Ctrl+Space, Cmd+Space and Option+Space all are,
  * or are taken by launchers and Claude's own quick entry), it has no Ctrl+Alt, which Windows reads
@@ -35,8 +28,6 @@ const MAX_HOTKEY_LENGTH = 64;
 export interface Settings {
   /** Which edge of the primary display the Indicator lives on. */
   edge: Edge;
-  /** The loopback port the hook endpoint listens on. */
-  hookPort: number;
   /** Whether the app starts at login (#10): on unless the user turns it off from the tray. */
   launchAtLogin: boolean;
   /** The global hotkey that opens the Peek focused, as an Electron accelerator (#5). */
@@ -56,7 +47,7 @@ export interface Settings {
 /**
  * The JSON object saved in `file`: an empty one if there is no file yet or it is blank, or null if there is one
  * that can't be read or holds no object (a hand-edit typo). Null is never written over: it may still
- * hold a hand-set `hookPort` or the hooks choice the user would want back once it is fixed.
+ * hold the edge, hotkey or hooks choice the user would want back once it is fixed.
  */
 function readSaved(file: string): Record<string, unknown> | null {
   try {
@@ -71,14 +62,9 @@ function readSaved(file: string): Record<string, unknown> | null {
 
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
-  const { edge, hookPort, launchAtLogin, hotkey, claudeHooks, lastPage } = readSaved(file) ?? {};
+  const { edge, launchAtLogin, hotkey, claudeHooks, lastPage } = readSaved(file) ?? {};
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
-    // A fixed, unprivileged port: 0 would make the OS pick one the hooks can't know.
-    hookPort:
-      typeof hookPort === 'number' && Number.isInteger(hookPort) && hookPort >= 1024 && hookPort <= 65535
-        ? hookPort
-        : DEFAULT_HOOK_PORT,
     launchAtLogin: launchAtLogin !== false,
     hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
@@ -111,7 +97,7 @@ export function isHotkeyText(value: unknown, platform: NodeJS.Platform = process
 }
 
 /**
- * Saves `changes` to `file`, keeping every other key already there (a hand-set `hookPort`, or keys
+ * Saves `changes` to `file`, keeping every other key already there (keys an earlier or
  * a newer version wrote). Returns whether it saved. A failure is logged, never thrown: the choice
  * still applies until the app quits, and the previous file is left intact. A file that exists but
  * can't be read is never replaced (it would lose every other setting); the write is skipped and

@@ -3,8 +3,11 @@ import { Menu, Tray, app, nativeImage, type MenuItemConstructorOptions } from 'e
 import type { Edge } from './placement';
 import type { Settings } from './settings';
 
-/** What a tray note is about: hooks that can't be received (#6), a hotkey that can't be had (#5). */
-export type NoteTopic = 'hooks' | 'hotkey';
+/**
+ * What a tray note is about: hooks that can't be received (#6), the hooks in the Claude Code
+ * settings that a start couldn't update (#65), a hotkey that can't be had (#5).
+ */
+export type NoteTopic = 'hooks' | 'hookSettings' | 'hotkey';
 
 /** The tray icon, and a way to tell the user about problems through it. */
 export interface AppTray {

@@ -13,12 +13,12 @@ import { CODE_SESSION_ID, CODE_SESSIONS_PAGE, claudePage } from './claude-policy
 export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnded' }>;
 
 /**
- * The events read below that Claude Code can send as http hooks: what the hook installer adds (#7).
- * SessionStart is read too, but Claude Code allows only command hooks on it.
+ * The events read below that the hook installer adds (#7). SessionStart is read too but not added:
+ * it changes nothing the user can see yet.
  */
-export const HTTP_HOOK_EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
-/** One of HTTP_HOOK_EVENTS. */
-export type HttpHookEvent = (typeof HTTP_HOOK_EVENTS)[number];
+export const INSTALLED_HOOK_EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
+/** One of INSTALLED_HOOK_EVENTS. */
+export type InstalledHookEvent = (typeof INSTALLED_HOOK_EVENTS)[number];
 
 /** The Notification type for an Approval waiting; it also fires for idle prompts and sign-in, which don't matter (#6). */
 export const APPROVAL_NOTIFICATION = 'permission_prompt';
@@ -34,7 +34,7 @@ const FALLBACK_NAME = 'Code session';
 
 /**
  * The event `payload` reports, or null if it reports none (unknown, irrelevant or malformed).
- * `codeSessionPageId` is the Code session's Remote Control id from the hook's header (hook-server.ts), if it sent one.
+ * `codeSessionPageId` is the Code session's Remote Control id, if the forwarder had one (hook-forwarder.ts).
  */
 export function eventFromHook(payload: unknown, codeSessionPageId?: string): HookEvent | null {
   if (typeof payload !== 'object' || payload === null) return null;

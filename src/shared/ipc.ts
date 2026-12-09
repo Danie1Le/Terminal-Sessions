@@ -47,11 +47,11 @@ export interface HotkeyStatus {
   problem: string | null;
 }
 
-/** Claude Code hook entries by event, in the shape of the `hooks` object of its settings (#7). */
-export type HookEntries = Record<
-  string,
-  { matcher?: string; hooks: { type: 'http'; url: string; timeout: number; headers?: Record<string, string>; allowedEnvVars?: string[] }[] }[]
->;
+/**
+ * Claude Code hook entries by event, in the shape of the `hooks` object of its settings (#7): exec-form
+ * command hooks that run the forwarder (#65).
+ */
+export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'command'; command: string; args: string[]; timeout: number }[] }[]>;
 
 /** Terminal-Sessions' hooks in the user's Claude Code settings, as the consent screen and Settings show them (#7). */
 export interface HooksStatus {
