@@ -5,7 +5,7 @@ import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import { IPC } from '../shared/ipc';
 import { onSignalFrom } from './ipc-input';
-import { SANDBOXED, lockDownLocalPage } from './lock-down';
+import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
 /**
  * Window opacity: spec #1 asks for 85-90% opaque when idle, fully opaque while hovered or typed in.
@@ -149,7 +149,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     win.setBounds(placement.peek);
   }
 
-  const isPage = (sender: Electron.WebContents) => !win.isDestroyed() && sender === win.webContents;
+  const isPage = isPageOf(() => win);
 
   return { render, place, focus, showSessions, isPage };
 }

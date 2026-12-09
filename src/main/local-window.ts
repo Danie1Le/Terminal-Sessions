@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { BrowserWindow, app, screen, type WebContents } from 'electron';
-import { SANDBOXED, lockDownLocalPage } from './lock-down';
+import { BrowserWindow, app, screen } from 'electron';
+import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import { fitWindow } from './placement';
 
 /** Which of the app's own pages a window shows, and how big. */
@@ -62,7 +62,7 @@ export function createLocalWindow(spec: LocalWindowSpec, onClosed: (quitting: bo
   }
 
   /** Whether `contents` is this window's page, the only page allowed on its IPC channels. */
-  const isPage = (contents: WebContents) => win !== null && !win.isDestroyed() && contents === win.webContents;
+  const isPage = isPageOf(() => win);
 
   return { open, close, isPage };
 }

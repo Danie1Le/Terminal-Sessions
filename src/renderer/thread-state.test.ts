@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../providers/provider';
-import { changeText, threadState } from './thread-state';
+import { changeText, followsNewest, threadState } from './thread-state';
 
 const thread = (items: Thread['items'], extra: Partial<Thread> = {}): Thread => ({ items, earlier: false, problem: null, ...extra });
 const you = (text: string) => ({ kind: 'you' as const, text });
@@ -47,5 +47,18 @@ describe('changeText', () => {
   it('is empty for a tool that changed nothing, or no file at all', () => {
     expect(changeText({ added: 0, removed: 0 })).toBe('');
     expect(changeText(null)).toBe('');
+  });
+});
+
+describe('followsNewest', () => {
+  it('follows only within a few pixels of the bottom, so a reader who scrolled up is left alone', () => {
+    expect(followsNewest(1000, 600, 400)).toBe(true); // At the bottom.
+    expect(followsNewest(1000, 576, 400)).toBe(true); // Exactly 24 px up.
+    expect(followsNewest(1000, 575, 400)).toBe(false); // 25 px up.
+    expect(followsNewest(1000, 0, 400)).toBe(false);
+  });
+
+  it('follows a thread that fits without scrolling', () => {
+    expect(followsNewest(300, 0, 300)).toBe(true);
   });
 });

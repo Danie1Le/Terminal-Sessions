@@ -22,3 +22,12 @@ export function changeText(change: LineChange | null): string {
   if (change === null) return '';
   return [change.added > 0 && `+${change.added}`, change.removed > 0 && `−${change.removed}`].filter(Boolean).join(' ');
 }
+
+/** How near the bottom (px) a reader counts as at the newest step. */
+const FOLLOW_PX = 24;
+
+/**
+ * Whether a scroll area is at its newest step, the only place an open thread follows live updates
+ * (#58 ruling: text never moves under a reader who has scrolled up). A thread that fits is always there.
+ */
+export const followsNewest = (scrollHeight: number, scrollTop: number, clientHeight: number) => scrollHeight - scrollTop - clientHeight <= FOLLOW_PX;

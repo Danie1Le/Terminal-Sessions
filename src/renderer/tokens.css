@@ -51,6 +51,8 @@
   --ts-duration-fast: 120ms;
   --ts-duration-base: 200ms;
   --ts-duration-pulse: 1600ms;
+  /* How long a read may take before "Reading this session…" shows, so a quick open doesn't flicker. */
+  --ts-delay-read: 300ms;
   --ts-slide: 6px;
 }
 
