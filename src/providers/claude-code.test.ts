@@ -128,7 +128,7 @@ describe('Claude Code Provider: list', () => {
     const sessions = await createClaudeCodeProvider(configDir).list();
 
     for (const id of ['unreadable', 'garbage']) {
-      expect(sessions.find((s) => s.id === id)).toMatchObject({ title: 'Untitled session', project: null, replying: false, preview: null, problem: 'Couldn’t read this session’s file' });
+      expect(sessions.find((s) => s.id === id)).toMatchObject({ title: 'Untitled session', project: null, replying: null, preview: null, problem: 'Couldn’t read this session’s file' });
     }
     expect(sessions.filter((s) => s.problem === null)).toHaveLength(3);
   });
@@ -260,9 +260,37 @@ describe('Claude Code Provider: Status from the file (#60)', () => {
     expect((await sessionOf(prompt, reply('word '.repeat(200)))).preview).toHaveLength(240);
   });
 
+  it('never splits an emoji at the 240-character cut', async () => {
+    const preview = (await sessionOf(prompt, reply(`${'a'.repeat(238)}😀${'b'.repeat(10)}`))).preview!;
+
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(preview)).toBe(false); // no lone high surrogate
+    expect(preview).toBe(`${'a'.repeat(238)}…`);
+  });
+
   it('reads Status from the end of a huge file', async () => {
     const filler = { type: 'api-request-blob', message: { content: 'x'.repeat(10_000) } };
     expect(await sessionOf(prompt, reply('Old reply.'), ...Array(500).fill(filler), prompt, toolCall)).toMatchObject({ replying: true, preview: 'Old reply.' });
+  });
+});
+
+describe('Claude Code Provider: Status with a newest line over the read cap (#60)', () => {
+  const entry = (fields: object) => `${JSON.stringify(fields)}
+`;
+  const prompt = entry({ type: 'user', message: { role: 'user', content: 'Read the logs' } });
+  const toolCall = entry({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }], stop_reason: 'tool_use' } });
+  const bigResult = (bytes: number) => entry({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x'.repeat(bytes) }] } });
+  const sessionOf = async (...parts: string[]) => {
+    writeFileSync(join(projects(), 'C--work-portfolio-site', 'cut.jsonl'), parts.join(''));
+    return (await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'cut')!;
+  };
+
+  it("doesn't know whether a session is replying when its newest line is bigger than the end the reader takes", async () => {
+    // A 300 KiB tool result (a screenshot, a big Read) fills the whole 256 KiB tail window, mid-turn.
+    expect(await sessionOf(prompt, entry({ type: 'api-request-blob', pad: 'p'.repeat(70_000) }), toolCall, bigResult(300 * 1024))).toMatchObject({ replying: null });
+  });
+
+  it('still reads the newest turn when its newest line fits in the end the reader takes', async () => {
+    expect(await sessionOf(prompt, entry({ type: 'api-request-blob', pad: 'p'.repeat(70_000) }), toolCall, bigResult(100 * 1024))).toMatchObject({ replying: true });
   });
 });
 
