@@ -4,7 +4,7 @@ import { FOLDER_GONE } from '../providers/claude-code-runner';
 /** What a folder that isn't a plain one on this computer gets. */
 const NOT_LOCAL = 'Choose a folder on this computer, not a network or device path';
 /** Longer than any real folder path (Windows' long paths stop at 32 767 UTF-16 units; most at 260). */
-const MAX_PATH = 4_096;
+export const MAX_PATH = 4_096;
 
 /** How the disk is asked about a folder; the real one by default, a test's own otherwise. */
 export interface FolderLook {

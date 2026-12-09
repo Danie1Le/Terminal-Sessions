@@ -80,7 +80,7 @@ function firstLine(stderr: string): string | null {
 type RunEnd = string | null;
 
 export const NOT_INSTALLED = 'Claude Code isn’t installed here: no claude program found';
-const NOT_STARTED = 'Couldn’t start Claude Code';
+export const NOT_STARTED = 'Couldn’t start Claude Code';
 const SIGNED_OUT = 'Claude Code isn’t signed in. Run claude in a terminal to sign in.';
 const FAILED = 'Claude Code couldn’t finish the reply';
 const TIMED_OUT = 'No answer in time, so the reply was stopped';

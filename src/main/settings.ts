@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write';
+import { MAX_PATH } from './folder-choice';
 import { isObject } from '../shared/is-object';
 import { DEFAULT_THEME, isTheme, type Theme } from '../shared/themes';
 import type { Edge } from './placement';
@@ -51,8 +52,6 @@ export interface Settings {
   lastFolder: string | null;
 }
 
-/** Longer than any real folder path: a longer saved value is a mistake. */
-const MAX_FOLDER_LENGTH = 4_096;
 
 /**
  * The JSON object saved in `file`: an empty one if there is no file yet or it is blank, or null if there is one
@@ -82,7 +81,7 @@ export function readSettings(file: string, platform: NodeJS.Platform = process.p
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
     claudeHookEvents: Array.isArray(claudeHookEvents) && claudeHookEvents.every((event) => typeof event === 'string') ? claudeHookEvents : null,
     theme: isTheme(theme) ? theme : DEFAULT_THEME,
-    lastFolder: typeof lastFolder === 'string' && lastFolder !== '' && lastFolder.length <= MAX_FOLDER_LENGTH ? lastFolder : null,
+    lastFolder: typeof lastFolder === 'string' && lastFolder !== '' && lastFolder.length <= MAX_PATH ? lastFolder : null,
   };
 }
 

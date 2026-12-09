@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
-import { FOLDER_GONE, findClaude, installFolders, isFolder, NOT_INSTALLED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
+import { FOLDER_GONE, findClaude, installFolders, isFolder, NOT_INSTALLED, NOT_STARTED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import type { Provider, SessionSummary, Thread } from './provider';
 
 
@@ -49,8 +49,6 @@ const NOTHING_TO_SEND = 'Nothing to send';
 const TERMINAL_ONLY = 'Replies from here go only to sessions run in a terminal';
 const BUSY = 'A reply to this session is still running';
 const SESSION_FOLDER_GONE = 'This session’s folder isn’t there any more';
-/** What a start says when its id is refused (none but a fresh one is ever sent). */
-const NOT_STARTED = 'Couldn’t start Claude Code';
 
 /** Where sends run, for createClaudeCodeProvider; every field has a default for the real app. */
 export interface ClaudeCodeOptions {
