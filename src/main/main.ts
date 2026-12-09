@@ -222,6 +222,7 @@ else app.whenReady().then(() => {
     file: claudeSettingsFile(process.env, homedir()),
     forwarder: forwarderCommand(process.execPath, process.defaultApp ? __filename : null, channelFolder),
     saved: settings.claudeHooks,
+    savedEvents: settings.claudeHookEvents,
     save: (changes) => writeSettings(settingsFile, changes),
     // Settings shows the reason; the tray makes sure it's seen without opening Settings.
     onStartupProblem: (problem) => tray?.setNote('hookSettings', problem && 'Code session hooks: couldn’t update your Claude Code settings (see Settings)'),
@@ -231,11 +232,15 @@ else app.whenReady().then(() => {
   // Quitting (tray Quit, logoff) is no answer: nothing is written and the next start asks again.
   // Using the Settings switch while it is open answers it, even if that change fails, so closing
   // it after can never undo what the user just did there.
+  // With hooks on and this version installing events the yes didn't cover (#62), it asks about just
+  // those: Add adds them; Not now, closing it or quitting (tray Quit, logoff, a stop signal: no
+  // answer, as #53) changes nothing, leaves replies off and asks again next start.
   let answered = false;
+  let askingNew = false;
   const consentWindow = createLocalWindow(
     { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
     (quitting) => {
-      if (answered || quitting) return;
+      if (answered || quitting || askingNew) return;
       const { problem } = hookChoice.decline();
       if (problem) console.warn(problem);
     },
@@ -247,7 +252,7 @@ else app.whenReady().then(() => {
     consentWindow.close();
   };
   handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
-    const status = yes ? hookChoice.turn(true) : hookChoice.decline();
+    const status = askingNew ? (yes ? hookChoice.addNew() : hookChoice.status()) : yes ? hookChoice.turn(true) : hookChoice.decline();
     if (status.problem === null) answer();
     return status;
   });
@@ -260,6 +265,10 @@ else app.whenReady().then(() => {
   const { problem: startupProblem } = hookChoice.refresh();
   if (startupProblem) console.warn(startupProblem);
   if (settings.claudeHooks === null) consentWindow.open();
+  else if (hookChoice.newEvents().length > 0) {
+    askingNew = true;
+    consentWindow.open();
+  }
 
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());
