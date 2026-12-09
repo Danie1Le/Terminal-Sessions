@@ -2354,4 +2354,15 @@ describe('No request to claude.ai (#61)', () => {
     expect(pages).toEqual(expect.arrayContaining(['indicator.html', 'peek.html', 'settings.html', 'consent.html']));
     expect(requests.filter(isClaudeHost)).toEqual([]);
   });
+
+  it("loaded Ink ledger's fonts and styles from the app's own files, and nothing from the web (#59)", () => {
+    const requests = readFileSync(networkLog, 'utf8').split('\n').filter(Boolean);
+    const fonts = requests.filter((url) => url.endsWith('.woff2')).map((url) => url.split('/').at(-2));
+
+    // The Peek drew in Ink ledger's bundled faces, from dist/assets/fonts.
+    expect(new Set(fonts)).toEqual(new Set(['geist', 'geist-mono']));
+    expect(requests.filter((url) => url.endsWith('.woff2') || url.endsWith('.css')).every((url) => url.startsWith('file:'))).toBe(true);
+    // No font, style or anything else came from anywhere but the app's own files: no host was even looked up.
+    expect(requests.filter((url) => !url.startsWith('file:'))).toEqual([]);
+  });
 });

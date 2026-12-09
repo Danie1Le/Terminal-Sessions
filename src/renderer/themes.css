@@ -1,8 +1,10 @@
+@import './fonts.css';
+
 /*
  * Peek Themes (spec #54): every Theme shares one layout, the Framed-sheet layout of mockup A
  * (peek.css), and sets only these tokens, its colours and type. Ink ledger (mockup C) is the default
  * and, for now, the only Theme; the Themes ticket (#59) adds the Framed sheet and Terminal dark
- * Themes as blocks that override these, and bundles their fonts. Status colours are not Theme
+ * Themes as blocks that override these; every Theme's faces are bundled (fonts.css). Status colours are not Theme
  * tokens: they live in tokens.css, the same in every Theme.
  */
 :root {
@@ -29,9 +31,9 @@
   --ts-theme-control-radius: 6px;
   /* A field's edge (search): 3.2:1 on the sheet, so the box shows where to type. */
   --ts-theme-control-border: #8c9196;
-  /* The OS's own faces until #59 bundles Ink ledger's. */
-  --ts-theme-font: var(--ts-font);
-  --ts-theme-mono: var(--ts-font-mono);
+  /* Ink ledger's own faces, bundled (fonts.css). */
+  --ts-theme-font: 'Geist', var(--ts-font);
+  --ts-theme-mono: 'Geist Mono', var(--ts-font-mono);
   /* Ink ledger draws Provider marks as circles. */
   --ts-theme-mark-radius: 50%;
 }
