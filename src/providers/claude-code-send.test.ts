@@ -198,9 +198,23 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
     expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code stopped before the reply was done (exit code 3)');
   });
 
-  it('when claude exits with an error', async () => {
+  it('when claude exits with an error: the first line it wrote to stderr says why', async () => {
     setMode({ mode: 'exit' });
+    expect((await send(TERMINAL, 'hi')).problem).toBe('Error: something went wrong');
+
+    setMode({ mode: 'exit', stderr: '' });
     expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code stopped before the reply was done (exit code 2)');
+  });
+
+  it('when claude gives an error it does not know: the first line of its stderr, at most 200 characters, else a short note', async () => {
+    setMode({ mode: 'error' });
+    expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code couldn’t finish the reply');
+
+    setMode({ mode: 'error', stderr: '\n  \r\n  Rate limited: try again in 5 minutes  \r\nat line 2\n' });
+    expect((await send(TERMINAL, 'hi')).problem).toBe('Rate limited: try again in 5 minutes');
+
+    setMode({ mode: 'exit', stderr: `${'x'.repeat(500)}\nsecond` });
+    expect((await send(TERMINAL, 'hi')).problem).toBe(`${'x'.repeat(199)}…`);
   });
 
   it('when claude takes too long: it is stopped, and the session can be sent to again', async () => {

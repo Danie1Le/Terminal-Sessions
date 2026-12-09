@@ -58,6 +58,13 @@ describe('hookEntries', () => {
 });
 
 describe('addHooks', () => {
+  it('adds only the events it is given, beside ours already there (#62: what a newer version asks about)', () => {
+    const before = { model: 'opus', hooks: withoutStart(ENTRIES) };
+
+    expect(changed(addHooks(JSON.stringify(before), FWD, ['SessionStart']))).toEqual({ model: 'opus', hooks: { ...withoutStart(ENTRIES), SessionStart: ENTRIES.SessionStart } });
+    expect(changed(addHooks(null, FWD, ['SessionStart']))).toEqual({ hooks: { SessionStart: ENTRIES.SessionStart } });
+  });
+
   it('creates the settings with just the hooks when there is no file', () => {
     expect(changed(addHooks(null, FWD))).toEqual({ hooks: ENTRIES });
   });
