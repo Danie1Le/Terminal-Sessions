@@ -41,7 +41,14 @@ function setUp() {
     elements.box.value = text;
     elements.box.fire('input');
   };
-  return { elements, peek, composer, type, reply: (update: Omit<ReplyUpdate, 'id' | 'items'>) => reply({ id: 's', items: [], ...update }) };
+  return {
+    elements,
+    peek,
+    composer,
+    type,
+    reply: (update: Omit<ReplyUpdate, 'id' | 'items'>) => reply({ id: 's', items: [], ...update }),
+    replyFor: (id: string, update: Omit<ReplyUpdate, 'id' | 'items'>) => reply({ id, items: [], ...update }),
+  };
 }
 
 const session = { id: 's', canReply: true } as SessionSummary;
@@ -203,6 +210,30 @@ describe("the composer for a new session's first turn (#64)", () => {
     composer.started('s', 'hi');
     composer.show(starting);
 
+    expect(elements.noteText.textContent).toBe('Done');
+  });
+
+  it('puts the first message back with the reason when the early update is a failure (a fast not-signed-in start)', () => {
+    const { elements, composer, reply } = setUp();
+    reply({ state: 'failed', problem: 'Claude Code isn’t signed in. Run claude in a terminal to sign in.' });
+
+    composer.started('s', 'Set up the project');
+    composer.show(starting);
+
+    expect(elements.noteText.textContent).toBe('Claude Code isn’t signed in. Run claude in a terminal to sign in.');
+    expect(elements.box.value).toBe('Set up the project');
+  });
+
+  it('keeps the newest 8 early updates only: an older one is dropped, and its start shows Working', () => {
+    const { elements, composer, replyFor } = setUp();
+    for (let n = 0; n <= 8; n++) replyFor(`e${n}`, { state: 'done', problem: null });
+
+    composer.started('e0', 'first');
+    composer.show({ id: 'e0', canReply: false } as SessionSummary);
+    expect(elements.noteText.textContent).toBe('Working…');
+
+    composer.started('e1', 'second');
+    composer.show({ id: 'e1', canReply: false } as SessionSummary);
     expect(elements.noteText.textContent).toBe('Done');
   });
 });
