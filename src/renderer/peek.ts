@@ -4,7 +4,7 @@ import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
 import { byId, element } from './element';
 import { doneToRead, moveSelection, rowStatus, where } from './list-state';
-import { countsSaid, hiddenNote, listing, tabAfter, type Group, type Kept, type Tab } from './listing';
+import { countsSaid, hiddenNote, listing, tabAfter, type Group, type Tab } from './listing';
 import { createThreadView } from './thread-view';
 
 declare global {
@@ -53,8 +53,8 @@ let peekFocused = false;
 let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
 let listScroll = 0;
-/** The session last opened from the list, its row held in its group until the Peek closes or the tab changes (#57 ruling). */
-let kept: Kept | null = null;
+/** Each session opened from the list in this Peek, with the group its row was in: held there until the Peek closes or the tab changes (#57 ruling). */
+const kept = new Map<string, Group>();
 
 /** The rows on the page, by session id: each is patched in place, so a push never rebuilds the one that has focus. */
 const rowItems = new Map<string, HTMLLIElement>();
@@ -151,10 +151,10 @@ function groupHead(group: Group, size: number): HTMLLIElement {
   return item;
 }
 
-/** Takes off the page every node of `nodes` not in `kept`. */
-function prune<K>(nodes: Map<K, HTMLLIElement>, kept: Set<K>) {
+/** Takes off the page every node of `nodes` whose key is not in `onPage`. */
+function prune<K>(nodes: Map<K, HTMLLIElement>, onPage: Set<K>) {
   for (const [key, item] of nodes) {
-    if (kept.has(key)) continue;
+    if (onPage.has(key)) continue;
     item.remove();
     nodes.delete(key);
   }
@@ -163,6 +163,8 @@ function prune<K>(nodes: Map<K, HTMLLIElement>, kept: Set<K>) {
 function draw() {
   if (sessions === null) return; // Nothing heard yet: no empty note for a list still loading.
   const hadFocus = rows.contains(document.activeElement);
+  const before = rowButtons().map((button) => button.dataset.id);
+  const focusedId = hadFocus ? (document.activeElement as HTMLElement).dataset.id : undefined;
   const now = Date.now();
   const view = listing(sessions, statuses, now, tab, '', kept);
   // Headings only on All: the other tabs are one group each, named by the tab.
@@ -196,8 +198,17 @@ function draw() {
   // Focus is never moved here: a row that has it keeps it. Only if its session is gone does the selection take it.
   // While a thread is shown the selection stays where it is: it names the session being read, and Back picks a row.
   const buttons = rowButtons();
+  if (hadFocus && !rows.contains(document.activeElement)) {
+    // The focused row left this tab: focus goes to the next row, else the previous, else the open tab, never <body>.
+    const at = before.indexOf(focusedId);
+    const near = [...before.slice(at + 1), ...before.slice(0, at).reverse()];
+    const target = near.map((id) => buttons.find((button) => button.dataset.id === id)).find((button) => button !== undefined);
+    if (target !== undefined) select(target, {});
+    else tabs.find((button) => button.dataset.tab === tab)?.focus();
+    return;
+  }
   const selected = buttons.find((button) => button.dataset.id === selectedId) ?? (thread.isShown() ? undefined : buttons[0]);
-  if (selected !== undefined) select(selected, hadFocus && !rows.contains(document.activeElement) && {});
+  if (selected !== undefined) select(selected, false);
 }
 
 /** Makes `button` the selected row and the list's one tab stop; gives it keyboard focus, with `focus`'s options, unless false. */
@@ -222,7 +233,7 @@ function openThread(session: SessionSummary, focus = true) {
   selectedId = session.id;
   // Its row stays where it is, read or not, so Back finds it and nothing goes from under the reader.
   const group = rowItems.get(session.id)?.dataset.group as Group | undefined;
-  kept = group === undefined ? null : { id: session.id, group };
+  if (group !== undefined) kept.set(session.id, group);
   if (!list.hidden) listScroll = scroller.scrollTop;
   list.hidden = true;
   if (!focus) (document.activeElement as HTMLElement | null)?.blur(); // Nor on the list's row, hidden now.
@@ -282,7 +293,7 @@ function openTab(next: Tab, focus: boolean) {
   }
   if (next === tab) return;
   tab = next;
-  kept = null; // Another tab is another list: the opened row stays no longer.
+  kept.clear(); // Another tab is another list: the opened row stays no longer.
   scroller.scrollTop = 0;
 }
 
@@ -322,7 +333,7 @@ window.peek.onView((view) => {
   }
   if (peekOpen && view.peek === 'closed') {
     // The opened row is held only while the Peek stays open; the next open shows the list as the rule has it.
-    kept = null;
+    kept.clear();
     draw();
     // A closed list puts focus back on its top, so the next open's first Tab reaches the open tab.
     if (!thread.isShown()) list.focus({ preventScroll: true });
