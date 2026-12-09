@@ -13,6 +13,11 @@ const card = document.getElementById('card')!;
 const cardName = card.querySelector('.card-name')!;
 const cardLine = card.querySelector('.card-line')!;
 
+// Clicking the card opens its session in the Peek at once (#60); hovering it does after a moment.
+card.addEventListener('click', () => {
+  if (card.dataset.state === 'visible') window.indicator.cardClicked();
+});
+
 window.indicator.onView((view) => {
   indicator.dataset.state = view.indicator;
   indicator.dataset.status = view.status;
@@ -29,8 +34,8 @@ window.indicator.onView((view) => {
 
 /**
  * Reports the hit area: the Indicator, and the Done card while it is up, so hovering the card opens
- * the Peek on its Chat or Code session as hovering the dots does (#8). The gap between them counts
- * too, so moving from one to the other never leaves.
+ * the Peek on its Code session's thread (#60), and the card takes clicks. The gap between them
+ * counts too, so moving from one to the other never leaves.
  */
 function reportRect() {
   const parts = [indicator, ...(card.dataset.state === 'visible' ? [card] : [])].map((part) => part.getBoundingClientRect());

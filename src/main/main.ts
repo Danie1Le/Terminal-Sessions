@@ -15,7 +15,7 @@ import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { handleFrom, isBoolean, isSessionId, isUndefined, onRectFrom } from './ipc-input';
+import { handleFrom, isBoolean, isSessionId, isUndefined, onRectFrom, onSignalFrom } from './ipc-input';
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { createPeekWindow } from './peek-window';
@@ -248,20 +248,22 @@ else app.whenReady().then(() => {
 
   let indicatorRect: PageRect | null = null;
   onRectFrom(IPC.indicatorRect, indicator.webContents, (rect) => (indicatorRect = rect));
+  onSignalFrom(IPC.cardClicked, indicator.webContents, () => dispatch({ type: 'cardClicked' }));
 
   /** Where the pointer was at the last sample. */
   let regions: PointerRegions = { inHotZone: false, onIndicator: false, inPeek: false };
   const pointerPoll = setInterval(() => {
     const origin = layout.indicatorWindow;
+    const view = overlay.view();
     const next = pointerRegions(
       screen.getCursorScreenPoint(),
       {
         hotZone: layout.hotZone,
         // The page reports its rect relative to its window; the cursor is in screen coordinates.
         indicator: indicatorRect && { ...indicatorRect, x: origin.x + indicatorRect.x, y: origin.y + indicatorRect.y },
-        peek: layout.peek,
+        peek: view.peek === 'closed' ? null : layout.peek,
       },
-      overlay.view().indicator === 'visible',
+      view.indicator === 'visible',
     );
     const events = pointerEvents(regions, next);
     const capture = clickCaptureChange(regions, next);

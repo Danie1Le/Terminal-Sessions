@@ -25,8 +25,13 @@ const AGE_REDRAW_MS = 60_000;
 let sessions: SessionSummary[] | null = null;
 /** Each session's Status that isn't Idle, from the latest OverlayView (#60). */
 let statuses: OverlayView['statuses'] = {};
+/** The session the open Peek was opened on (OverlayView.peekSession), and whether its thread is still to show. */
+let peekSession: string | null = null;
+let openPending = false;
 /** Whether the Peek is open (any way), from the latest OverlayView. */
 let peekOpen = false;
+/** Whether the Peek has keyboard focus (the hotkey, or a click into it), from the latest OverlayView. */
+let peekFocused = false;
 /** The row the keyboard selection is on, kept across redraws and while a thread is open. */
 let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
@@ -157,12 +162,25 @@ rows.addEventListener('keydown', (event) => {
 });
 
 /** Shows `session`'s thread in place of the list, remembering where the list was. Opening it reads its Done (#60). */
-function openThread(session: SessionSummary) {
+function openThread(session: SessionSummary, focus = true) {
+  openPending = false; // Any open ends a card's pending one: the user's own choice isn't pulled away later.
   selectedId = session.id;
   if (!list.hidden) listScroll = list.scrollTop;
   list.hidden = true;
-  thread.show(session);
+  if (!focus) (document.activeElement as HTMLElement | null)?.blur(); // Nor on the list's row, hidden now.
+  thread.show(session, focus);
   void window.peek.read(session.id);
+}
+
+/**
+ * Opens the thread of the session the Peek was opened on from its Done card, once the list holds it
+ * (a hook can report a session before its file is first listed).
+ */
+function openPeekSession() {
+  const session = openPending && sessions?.find(({ id }) => id === peekSession);
+  if (!session) return;
+  // A hotkey open has the Peek focused: the thread takes the keyboard (arrows, Page Up). A pointer open doesn't, so no ring.
+  openThread(session, peekFocused);
 }
 
 /**
@@ -177,6 +195,7 @@ function readShown() {
 
 /** Back to the list, where it was: the same scroll position, and focus on the row that was opened. */
 function back() {
+  openPending = false;
   thread.hide();
   list.hidden = false;
   list.scrollTop = listScroll;
@@ -205,6 +224,7 @@ window.peek.onSessions((next) => {
   sessions = next;
   draw();
   thread.follow(next);
+  openPeekSession();
 });
 window.peek.onView((view) => {
   if (JSON.stringify(view.statuses) !== JSON.stringify(statuses)) {
@@ -212,6 +232,14 @@ window.peek.onView((view) => {
     draw();
   }
   peekOpen = view.peek !== 'closed';
+  const focused = view.peek === 'open-focused';
+  // Focus reaches a moment after the open: a card-opened thread, which took none, takes it now.
+  if (focused && !peekFocused && thread.isShown() && document.activeElement === document.body) thread.focus();
+  peekFocused = focused;
   readShown();
+  if (view.peekSession === peekSession) return;
+  peekSession = view.peekSession;
+  openPending = peekSession !== null;
+  openPeekSession();
 });
 setInterval(draw, AGE_REDRAW_MS);

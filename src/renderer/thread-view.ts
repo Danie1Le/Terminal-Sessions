@@ -114,14 +114,14 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     onCurrent();
   }
 
-  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps. */
-  function show(session: SessionSummary) {
+  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps unless not to `focus`. */
+  function show(session: SessionSummary, focus = true) {
     shown = session;
     drawHead(session);
     draw(null);
     openNote.textContent = replyHint;
     view.hidden = false;
-    scroller.focus({ preventScroll: true }); // So the arrow keys and Page Up scroll the thread.
+    if (focus) scroller.focus({ preventScroll: true }); // So the arrow keys and Page Up scroll the thread.
     void read(true);
   }
 
@@ -162,5 +162,8 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     openNote.textContent = opened ? replyHint : 'Couldn’t open the Claude app. Is it installed?';
   });
 
-  return { show, hide, follow, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
+  /** Gives the steps keyboard focus, so the arrow keys and Page Up scroll the thread. */
+  const focus = () => scroller.focus({ preventScroll: true });
+
+  return { show, hide, follow, focus, isShown: () => shown !== null,shownId: () => shown?.id ?? null, current };
 }

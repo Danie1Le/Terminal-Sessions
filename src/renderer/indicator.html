@@ -18,10 +18,14 @@
         <span class="dot"></span>
       </div>
     </div>
-    <!-- The Done card (#6): filled in with text only, never markup, since it comes from hook payloads. -->
+    <!-- The Done card (#6, #60): filled in with text only, never markup, since it comes from hooks and transcripts. Clicking it opens the session in the Peek. -->
     <div id="card" data-state="hidden" role="status">
-      <p class="card-name"></p>
+      <div class="card-head">
+        <p class="card-name"></p>
+        <span class="card-status"><span class="card-dot" aria-hidden="true"></span>Done</span>
+      </div>
       <p class="card-line"></p>
+      <p class="card-open" aria-hidden="true">Open</p>
     </div>
   </body>
 </html>

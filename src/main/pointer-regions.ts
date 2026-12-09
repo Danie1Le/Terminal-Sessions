@@ -22,8 +22,11 @@ export interface PointerLayout {
   hotZone: Rect;
   /** The Indicator's hit area, or null until the Indicator page has reported it. */
   indicator: Rect | null;
-  /** The Peek window's bounds (Peek events are ignored while it is closed). */
-  peek: Rect;
+  /**
+   * The open Peek window's bounds, or null while it is closed: a Peek that opens under a pointer
+   * that hasn't moved (a click on the Done card, which it covers) is then entered at once (#60).
+   */
+  peek: Rect | null;
 }
 
 /** Which overlay regions the pointer is in at one sample. */
@@ -43,7 +46,7 @@ function contains(rect: Rect, p: Point): boolean {
 /** Which overlay regions the pointer is in. The Indicator only counts while it is visible. */
 export function pointerRegions(p: Point, layout: PointerLayout, indicatorVisible: boolean): PointerRegions {
   const onIndicator = indicatorVisible && layout.indicator !== null && contains(layout.indicator, p);
-  return { inHotZone: contains(layout.hotZone, p) || onIndicator, onIndicator, inPeek: contains(layout.peek, p) };
+  return { inHotZone: contains(layout.hotZone, p) || onIndicator, onIndicator, inPeek: layout.peek !== null && contains(layout.peek, p) };
 }
 
 /** The Overlay events a pointer move can produce; none of them carries data beyond its type. */

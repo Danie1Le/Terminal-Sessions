@@ -127,12 +127,13 @@ body {
 }
 
 /*
- * The Done card (#6): beside the Indicator, toward the screen centre, vertically centred with it.
- * It reads out which Code session finished, and is part of the Indicator's hit area while up:
- * hovering it opens the Peek on that Code session (#8), and it takes clicks while hovered.
+ * The Done card (#6, #60; mockup C): beside the Indicator, toward the screen centre, vertically
+ * centred with it. It reads out which Code session finished and how its reply starts, and is part of
+ * the Indicator's hit area while up: hovering or clicking it opens that session's thread in the Peek.
  * Width and gap match CARD_WIDTH / CARD_GAP in main/placement.ts.
  */
 #card {
+  cursor: pointer;
   position: absolute;
   top: 50%;
   left: 32px;
@@ -157,6 +158,10 @@ body {
   right: 32px;
 }
 
+#card[data-state='visible'] {
+  pointer-events: auto;
+}
+
 /* Slides out from the Indicator, like the strip slides in from the edge. */
 #card[data-state='hidden'] {
   opacity: 0;
@@ -173,7 +178,15 @@ body {
   overflow-wrap: anywhere;
 }
 
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .card-name {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   line-height: 18px;
@@ -181,15 +194,46 @@ body {
   text-overflow: ellipsis;
 }
 
-/* Two lines of the reply at most; claude.ai in the Peek has the rest. */
+/* Done in words beside its white dot, so the card never rests on colour alone. */
+.card-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.card-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ts-status-done);
+}
+
+/* The reply's first sentences, three lines at most; the thread in the Peek has the rest. */
 #card .card-line {
-  margin-top: 4px;
-  color: var(--ts-text-secondary);
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 18px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
 }
 
 .card-line:empty {
   display: none;
+}
+
+/* What a click does. The whole card takes it; the word only says so. */
+#card .card-open {
+  margin-top: 8px;
+  text-align: right;
+  font-weight: 500;
+  color: var(--ts-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#card:hover .card-open {
+  color: var(--ts-text);
 }
