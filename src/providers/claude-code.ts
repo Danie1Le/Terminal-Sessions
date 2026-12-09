@@ -11,14 +11,14 @@
  * doesn't know are skipped (claude-code-entries.ts), and a file that can't be read lists with a
  * note instead of failing the list.
  */
-import { open, readdir, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
-import { findClaude, isFolder, NOT_INSTALLED, runReply, type ClaudeCommand } from './claude-code-runner';
+import { findClaude, installFolders, isFolder, NOT_INSTALLED, runReply, type ClaudeCommand } from './claude-code-runner';
 import type { Provider, SessionSummary, Thread } from './provider';
 
-export { findClaude };
 
 const NAME = 'Claude Code';
 const MARK = 'CC';
@@ -83,7 +83,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   const claude =
     options.claude ??
     (() => {
-      const found = findClaude(env, process.platform);
+      const found = findClaude(env, process.platform, installFolders(process.platform, homedir()));
       return found === null ? null : { command: found, args: [] };
     });
   const projects = join(configDir, 'projects');
@@ -155,11 +155,13 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   async function send(id: string, text: string, onSteps: Parameters<Provider['send']>[2]): Promise<string | null> {
     if (text.trim() === '') return NOTHING_TO_SEND;
     const seen = [...cache.values()].find(({ summary }) => summary.id === id);
-    if (!seen?.summary.canReply || seen.cwd === null) return TERMINAL_ONLY;
+    // Claude Code's ids are UUIDs: anything else (one reading as an option, `-p`) never reaches argv.
+    if (!seen?.summary.canReply || seen.cwd === null || !UUID.test(id)) return TERMINAL_ONLY;
     if (sending.has(id)) return BUSY;
     sending.add(id);
     try {
       if (!isFolder(seen.cwd)) return FOLDER_GONE;
+      if (!(await runInTerminalThroughout(seen.file))) return TERMINAL_ONLY;
       const command = claude();
       if (command === null) return NOT_INSTALLED;
       return await runReply({ claude: command, id, cwd: seen.cwd, text, env, timeoutMs, signal, onSteps });
@@ -258,8 +260,24 @@ const TERMINAL = new Set(['cli', 'sdk-cli']);
  * whether a reply into a session the desktop app runs is safe is still open (research 0003).
  */
 function runInTerminal(entries: Entry[]): boolean {
-  const hosts = entries.flatMap((entry) => (typeof entry.entrypoint === 'string' ? [entry.entrypoint] : []));
-  return hosts.length > 0 && hosts.every((host) => TERMINAL.has(host));
+  const entrypoints = entries.flatMap((entry) => (typeof entry.entrypoint === 'string' ? [entry.entrypoint] : []));
+  return entrypoints.length > 0 && entrypoints.every((entrypoint) => TERMINAL.has(entrypoint));
+}
+
+/** A Claude Code session id: a UUID. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * runInTerminal over the whole `file`, read in full at each send: the list reads only a large file's
+ * ends, so a desktop-app run in its middle would go unseen there. False if it can't be read.
+ */
+async function runInTerminalThroughout(file: string): Promise<boolean> {
+  try {
+    const entrypoints = [...(await readFile(file, 'utf8')).matchAll(/"entrypoint":"([^"\\]*)"/g)].map(([, entrypoint]) => entrypoint);
+    return entrypoints.length > 0 && entrypoints.every((entrypoint) => TERMINAL.has(entrypoint));
+  } catch {
+    return false;
+  }
 }
 
 /** A file's entries from its start and from its end, each in file order. */

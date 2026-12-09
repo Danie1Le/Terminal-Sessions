@@ -22,7 +22,7 @@ export interface ClaudeCommand {
 }
 
 /** The arguments of a reply to session `id`: print mode, streamed as JSON (which -p needs --verbose for). */
-export const replyArgs = (id: string) => ['-p', '--resume', id, '--output-format', 'stream-json', '--verbose'];
+const replyArgs = (id: string) => ['-p', '--resume', id, '--output-format', 'stream-json', '--verbose'];
 
 /**
  * The CLAUDE_CODE_* variables a user sets to configure Claude Code (code.claude.com/docs,
@@ -47,10 +47,10 @@ const USER_SET = new Set([
 ]);
 
 /**
- * Whether `name` is a variable that a Claude Code host sets for the processes it starts, which a
+ * Whether `name` is a variable that a program running Claude Code (the desktop app, an IDE) sets for the processes it starts, which a
  * `claude` started from the app would inherit if the app itself was started from inside a Code
- * session (a terminal in the desktop app, say): the host's session id, its messaging socket and
- * token, a child-session mark (transcript saving off), its entrypoint (the lines' host stamp). The
+ * session (a terminal in the desktop app, say): that program's session id, its messaging socket and
+ * token, a child-session mark (transcript saving off), its entrypoint (the stamp on the session's lines). The
  * reply is a fresh run of the user's own `claude`, as a new terminal would start it.
  */
 const inherited = (name: string) =>
@@ -71,7 +71,7 @@ function firstLine(stderr: string): string | null {
 }
 
 /** What a run came to: null when the reply went through, else a short note saying why not. */
-export type RunEnd = string | null;
+type RunEnd = string | null;
 
 export const NOT_INSTALLED = 'Claude Code isn’t installed here: no claude program found';
 const NOT_STARTED = 'Couldn’t start Claude Code';
@@ -199,9 +199,10 @@ function stopTree(child: ChildProcess) {
  * The `claude` a shell would run, from `env`'s PATH: the first folder holding one, on Windows by
  * PATHEXT order (claude.exe; a claude.cmd npm made, which can't be started without a shell, still
  * stops the search, so the search never runs a claude further on than the one the user's own
- * terminal finds), elsewhere an executable `claude`. Null when there is none.
+ * terminal finds), elsewhere an executable `claude`; then in `installFolders` (installFolders()),
+ * which an app started from the macOS Dock or Finder has no PATH to. Null when there is none.
  */
-export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
+export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, installFolders: readonly string[] = []): string | null {
   const windows = platform === 'win32';
   // Windows names it Path; a copied environment is no longer case-blind.
   const value = (name: string) => Object.entries(env).find(([key]) => (windows ? key.toUpperCase() === name : key === name))?.[1];
@@ -209,13 +210,24 @@ export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): s
   // Only absolute folders: a relative one would be read here against the app's folder, yet claude
   // starts in the session's project, where it could find that project's own claude.
   const absolute = windows ? win32.isAbsolute : posix.isAbsolute;
-  for (const dir of (value('PATH') ?? '').split(windows ? ';' : ':').filter(absolute)) {
+  for (const dir of [...(value('PATH') ?? '').split(windows ? ';' : ':'), ...installFolders].filter(absolute)) {
     for (const name of names) {
       const file = join(dir, name);
       if (isProgram(file, windows)) return file;
     }
   }
   return null;
+}
+
+/**
+ * Where Claude Code's installers put `claude`, under the user's `home`: its native installer's
+ * ~/.local/bin and its local install's ~/.claude/local, and off Windows Homebrew's and /usr/local's.
+ * A macOS app started from the Dock, Finder or a login item gets launchd's PATH, without any of them.
+ */
+export function installFolders(platform: NodeJS.Platform, home: string): string[] {
+  const path = platform === 'win32' ? win32 : posix;
+  const own = [path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local')];
+  return platform === 'win32' ? own : [...own, '/opt/homebrew/bin', '/usr/local/bin'];
 }
 
 /** A regular file, executable by this user off Windows. */
