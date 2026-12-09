@@ -191,12 +191,15 @@ body {
 
 .list-foot {
   flex: none;
+  display: flex;
+  gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--ts-theme-rule);
 }
 
 .search {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--ts-theme-control-border);
@@ -642,7 +645,8 @@ body {
   color: var(--ts-theme-muted);
 }
 
-#reply-text {
+#reply-text,
+.note-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -664,7 +668,8 @@ body {
 }
 
 /* A problem is read in full: it wraps rather than trailing off. */
-.reply-note[data-status='problem'] #reply-text {
+.reply-note[data-status='problem'] #reply-text,
+.reply-note[data-status='problem'] .note-text {
   white-space: normal;
   text-wrap: pretty;
 }
@@ -681,6 +686,78 @@ body {
 
 .button:disabled {
   opacity: 0.5;
+}
+
+/* A new session (#64): the thread's header, then the folder and the first message in a composer's frame. */
+.new-session {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.new-form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 12px 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field.grow {
+  flex: 1;
+  min-height: 0;
+}
+
+.field-label {
+  padding-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ts-theme-muted);
+}
+
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-path {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ts-theme-control-border);
+  border-radius: var(--ts-theme-button-radius);
+  background: var(--ts-theme-raised);
+  font: 12px/30px var(--ts-theme-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl; /* A long path keeps its end, the folder's own name, in view; the path itself sits in a <bdi>. */
+  text-align: left;
+}
+
+.folder-path[data-empty='true'] {
+  direction: ltr;
+  font-family: var(--ts-theme-font);
+  color: var(--ts-theme-muted);
+}
+
+.new-form .composer {
+  margin: 0;
+}
+
+.first-message {
+  min-height: 96px;
+  max-height: 240px;
 }
 
 /* The reply sent from here and its answer as it streams, until the file shows them. */
