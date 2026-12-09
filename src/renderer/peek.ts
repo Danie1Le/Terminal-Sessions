@@ -3,7 +3,8 @@ import type { SessionSummary } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
 import { byId, element } from './element';
-import { doneToRead, listState, moveSelection, rowStatus, where } from './list-state';
+import { doneToRead, moveSelection, rowStatus, where } from './list-state';
+import { countsSaid, hiddenNote, listing, tabAfter, type Group, type Kept, type Tab } from './listing';
 import { createThreadView } from './thread-view';
 
 declare global {
@@ -12,17 +13,33 @@ declare global {
   }
 }
 
-// The Session list (#56), and a session's thread in its place (#58, thread-view.ts). Everything
-// drawn comes from transcript files, so it goes in as text only, never markup.
+// The Session list (#56) with its tabs and groups (#57), and a session's thread in its place
+// (#58, thread-view.ts). Everything drawn comes from transcript files, so it goes in as text only, never markup.
 const list = byId('list');
+const scroller = byId('list-scroll');
 const rows = byId('sessions');
 const empty = byId('empty');
-const scope = byId('scope');
+const nothing = byId('nothing');
+const hiddenLine = byId('hidden-note');
+const countsLine = byId('counts-said');
+const tablist = document.querySelector<HTMLElement>('[role="tablist"]')!;
+const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
 const thread = createThreadView(window.peek, () => readShown());
-/** How often the ages ("4 m") are redrawn while nothing else changes. */
+/** How often the ages ("4 m") and the 48-hour rule are redrawn while nothing else changes. */
 const AGE_REDRAW_MS = 60_000;
+/** Each group's heading on All. */
+const GROUP_TITLE: Record<Group, string> = { 'needs-you': 'Needs you', working: 'Working', recent: 'Last 48 hours', older: 'Older' };
+/** What a tab with no rows says. */
+const EMPTY_TAB: Record<Tab, string> = {
+  all: 'Nothing in the last 48 hours',
+  'needs-you': 'Nothing needs you right now',
+  working: 'Nothing is working right now',
+};
+list.tabIndex = -1; // Focus rests here between opens, never by Tab.
 
 let sessions: SessionSummary[] | null = null;
+/** The open tab. */
+let tab: Tab = 'all';
 /** Each session's Status that isn't Idle, from the latest OverlayView (#60). */
 let statuses: OverlayView['statuses'] = {};
 /** The session the open Peek was opened on (OverlayView.peekSession), and whether its thread is still to show. */
@@ -36,6 +53,8 @@ let peekFocused = false;
 let selectedId: string | null = null;
 /** The list's scroll position when a thread opened, given back on Back. */
 let listScroll = 0;
+/** The session last opened from the list, its row held in its group until the Peek closes or the tab changes (#57 ruling). */
+let kept: Kept | null = null;
 
 /** The rows on the page, by session id: each is patched in place, so a push never rebuilds the one that has focus. */
 const rowItems = new Map<string, HTMLLIElement>();
@@ -115,28 +134,64 @@ function reorder(items: HTMLLIElement[]) {
   });
 }
 
+/** Each group's heading on the page, by group, patched in place like the rows. */
+const groupHeads = new Map<Group, HTMLLIElement>();
+
+/** `group`'s heading, saying how many rows it holds. */
+function groupHead(group: Group, size: number): HTMLLIElement {
+  const item = groupHeads.get(group) ?? element('li', 'group');
+  if (!item.firstChild) {
+    item.setAttribute('role', 'presentation'); // A heading, not one of the list's items for a screen reader.
+    const heading = element('h2', 'group-title', GROUP_TITLE[group]);
+    heading.append(' ', element('span', 'count'));
+    item.append(heading);
+    groupHeads.set(group, item);
+  }
+  setText(item.querySelector('.count')!, String(size));
+  return item;
+}
+
+/** Takes off the page every node of `nodes` not in `kept`. */
+function prune<K>(nodes: Map<K, HTMLLIElement>, kept: Set<K>) {
+  for (const [key, item] of nodes) {
+    if (kept.has(key)) continue;
+    item.remove();
+    nodes.delete(key);
+  }
+}
+
 function draw() {
-  const state = listState(sessions);
-  if (state === null) return; // Nothing heard yet: no empty note for a list still loading.
+  if (sessions === null) return; // Nothing heard yet: no empty note for a list still loading.
   const hadFocus = rows.contains(document.activeElement);
   const now = Date.now();
-  const ids = new Set(state.rows.map((session) => session.id));
-  for (const [id, item] of rowItems) {
-    if (ids.has(id)) continue;
-    item.remove();
-    rowItems.delete(id);
-    latest.delete(id);
+  const view = listing(sessions, statuses, now, tab, '', kept);
+  // Headings only on All: the other tabs are one group each, named by the tab.
+  const headed = tab === 'all';
+  const items: HTMLLIElement[] = [];
+  for (const { group, rows: grouped } of view.groups) {
+    if (headed) items.push(groupHead(group, grouped.length));
+    for (const session of grouped) {
+      const item = rowItems.get(session.id) ?? createRow(session.id);
+      rowItems.set(session.id, item);
+      latest.set(session.id, session);
+      patchRow(item, session, now);
+      if (item.dataset.group !== group) item.dataset.group = group;
+      items.push(item);
+    }
   }
-  const items = state.rows.map((session) => {
-    const item = rowItems.get(session.id) ?? createRow(session.id);
-    rowItems.set(session.id, item);
-    latest.set(session.id, session);
-    patchRow(item, session, now);
-    return item;
-  });
+  const shownIds = new Set(view.groups.flatMap(({ rows }) => rows.map(({ id }) => id)));
+  for (const id of latest.keys()) if (!shownIds.has(id)) latest.delete(id);
+  prune(rowItems, shownIds);
+  prune(groupHeads, new Set(headed ? view.groups.map(({ group }) => group) : []));
   reorder(items);
-  empty.hidden = !state.empty;
-  setText(scope, state.scope);
+  for (const button of tabs) setText(button.querySelector('.count')!, String(view.counts[button.dataset.tab as Tab]));
+  empty.hidden = view.empty !== 'no-sessions';
+  nothing.hidden = view.empty === null || view.empty === 'no-sessions';
+  setText(nothing, EMPTY_TAB[tab]);
+  const note = hiddenNote(view.hidden);
+  hiddenLine.hidden = note === null;
+  setText(hiddenLine, note ?? '');
+  setText(countsLine, countsSaid(view.counts, view.found));
   // The selection stays on its session through a redraw; the first row if that session is gone.
   // Focus is never moved here: a row that has it keeps it. Only if its session is gone does the selection take it.
   // While a thread is shown the selection stays where it is: it names the session being read, and Back picks a row.
@@ -165,7 +220,10 @@ rows.addEventListener('keydown', (event) => {
 function openThread(session: SessionSummary, focus = true) {
   openPending = false; // Any open ends a card's pending one: the user's own choice isn't pulled away later.
   selectedId = session.id;
-  if (!list.hidden) listScroll = list.scrollTop;
+  // Its row stays where it is, read or not, so Back finds it and nothing goes from under the reader.
+  const group = rowItems.get(session.id)?.dataset.group as Group | undefined;
+  kept = group === undefined ? null : { id: session.id, group };
+  if (!list.hidden) listScroll = scroller.scrollTop;
   list.hidden = true;
   if (!focus) (document.activeElement as HTMLElement | null)?.blur(); // Nor on the list's row, hidden now.
   thread.show(session, focus);
@@ -198,7 +256,7 @@ function back() {
   openPending = false;
   thread.hide();
   list.hidden = false;
-  list.scrollTop = listScroll;
+  scroller.scrollTop = listScroll;
   const opened = rowButtons().find((button) => button.dataset.id === selectedId);
   if (opened === undefined) {
     // Its row is gone: the list's first row becomes the tab stop (draw leaves the selection alone while a thread shows).
@@ -210,6 +268,37 @@ function back() {
   // The list was re-sorted while the thread was open, so the row may have moved out of the restored view.
   opened.scrollIntoView({ block: 'nearest' });
 }
+
+/** Opens tab `next`, at the top of its list, giving its tab keyboard focus when `focus`. The caller draws. */
+function openTab(next: Tab, focus: boolean) {
+  for (const button of tabs) {
+    const on = button.dataset.tab === next;
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+    if (on) {
+      scroller.setAttribute('aria-labelledby', button.id);
+      if (focus) button.focus();
+    }
+  }
+  if (next === tab) return;
+  tab = next;
+  kept = null; // Another tab is another list: the opened row stays no longer.
+  scroller.scrollTop = 0;
+}
+
+for (const button of tabs) {
+  button.addEventListener('click', () => {
+    openTab(button.dataset.tab as Tab, false);
+    draw();
+  });
+}
+tablist.addEventListener('keydown', (event) => {
+  const next = tabAfter(event.key, tab);
+  if (next === null) return;
+  event.preventDefault();
+  openTab(next, true);
+  draw();
+});
 
 byId('back').addEventListener('click', back);
 document.addEventListener('keydown', (event) => {
@@ -230,6 +319,13 @@ window.peek.onView((view) => {
   if (JSON.stringify(view.statuses) !== JSON.stringify(statuses)) {
     statuses = view.statuses;
     draw();
+  }
+  if (peekOpen && view.peek === 'closed') {
+    // The opened row is held only while the Peek stays open; the next open shows the list as the rule has it.
+    kept = null;
+    draw();
+    // A closed list puts focus back on its top, so the next open's first Tab reaches the open tab.
+    if (!thread.isShown()) list.focus({ preventScroll: true });
   }
   peekOpen = view.peek !== 'closed';
   const focused = view.peek === 'open-focused';

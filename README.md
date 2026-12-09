@@ -45,13 +45,15 @@ The entries, for a packaged app on Windows (from a checkout, `command` is `node_
 
 The Peek lists this computer's Code sessions, newest activity first: the title (your rename, else Claude's own title, else your first prompt), the Provider (Claude Code), the project folder and how long ago. Sessions started in the Claude desktop app, a terminal or VS Code all appear, since Claude Code keeps every session's transcript in its config folder (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR` if set). A new session, or new lines in one, shows within about a second, with no restart.
 
+The list shows what matters now: every Code session that is Working, Needs approval or Done (unread), however old, and any other with activity in the last 48 hours (exactly 48 h still counts). They are grouped under Needs you, Working and Last 48 hours, and the tabs **All · Needs you · Working** filter them, each with its count (Needs you = Needs approval + Done). A line under All says how many older sessions are hidden; nothing is deleted. A session you open keeps its row while the Peek stays open, even once read.
+
 The Peek only reads those files: it never writes, renames or deletes them, draws their text as plain text and never logs it. Nothing from them leaves the computer: the Peek's page may load nothing but its own files. A large transcript is read only at its start and end, lines it can't parse (such as one Claude Code is still writing) and entry types it doesn't know are skipped, and a file it can't read at all lists as `Untitled session` with a short note. See [ADR 0002](docs/adr/0002-peek-is-our-own-ui-over-local-agent-data.md).
 
 Earlier versions embedded claude.ai in the Peek and kept its sign-in in `Partitions/claude` in the app's userData folder; each start deletes that folder (a link there is removed, never followed) and logs it.
 
 ## Hotkey
 
-Ctrl+Shift+Space (Cmd+Shift+Space on macOS) opens the Peek from any app with the keyboard in it: Tab moves into the list and the arrow keys scroll it. Press it again, or Esc, to close it; keyboard focus goes back to the app you were in. Clicking away from a Peek the hotkey opened closes it like the mouse leaving does. On a Peek the mouse opened, the hotkey focuses it instead of closing it.
+Ctrl+Shift+Space (Cmd+Shift+Space on macOS) opens the Peek from any app with the keyboard in it: Tab moves to the tabs (left and right arrows switch them), then into the list, where the arrow keys move through it. Press it again, or Esc, to close it; keyboard focus goes back to the app you were in. Clicking away from a Peek the hotkey opened closes it like the mouse leaving does. On a Peek the mouse opened, the hotkey focuses it instead of closing it.
 
 Why this chord: neither OS assigns it (Windows reserves Win+… and Alt+Space, macOS Cmd+Space and Ctrl+Space; launchers and Claude's own quick entry use Alt/Option+Space); it has no Ctrl+Alt, which many Windows keyboard layouts read as AltGr for typing characters; and Space sits in the same place on every layout. Some apps use it inside themselves (VS Code's parameter hints, Word's non-breaking space); if it gets in your way, change it.
 

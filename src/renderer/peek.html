@@ -21,13 +21,25 @@
       <span id="scope" class="scope">This computer</span>
     </header>
     <main class="sheet">
-      <section id="list" class="list" aria-label="Code sessions on this computer">
-        <!-- Filled in with text only, never markup: titles come from transcript files. -->
-        <ul id="sessions"></ul>
-        <div id="empty" class="empty" hidden>
-          <p class="empty-title">No Code sessions on this computer yet</p>
-          <p>Sessions you start with Claude Code, in the desktop app, a terminal or VS Code, show up here.</p>
+      <!-- The Session list (#56): tabs with counts and the rows in groups (#57). -->
+      <section id="list" class="list-view" aria-label="Code sessions on this computer">
+        <div class="tabs" role="tablist" aria-label="Show">
+          <button id="tab-all" class="tab" type="button" role="tab" data-tab="all" aria-selected="true" aria-controls="list-scroll">All <span class="count">0</span></button>
+          <button id="tab-needs-you" class="tab" type="button" role="tab" data-tab="needs-you" aria-selected="false" aria-controls="list-scroll" tabindex="-1">Needs you <span class="count">0</span></button>
+          <button id="tab-working" class="tab" type="button" role="tab" data-tab="working" aria-selected="false" aria-controls="list-scroll" tabindex="-1">Working <span class="count">0</span></button>
         </div>
+        <div id="list-scroll" class="list" role="tabpanel" aria-labelledby="tab-all">
+          <!-- Filled in with text only, never markup: titles come from transcript files. -->
+          <ul id="sessions"></ul>
+          <div id="empty" class="empty" hidden>
+            <p class="empty-title">No Code sessions on this computer yet</p>
+            <p>Sessions you start with Claude Code, in the desktop app, a terminal or VS Code, show up here.</p>
+          </div>
+          <p id="nothing" class="nothing" hidden></p>
+          <p id="hidden-note" class="hidden-note" hidden></p>
+        </div>
+        <!-- The counts, announced politely when they change. -->
+        <p id="counts-said" class="visually-hidden" role="status"></p>
       </section>
       <!-- One session's thread (#58), newest at the bottom. Text only, never markup: it all comes from the transcript. -->
       <section id="thread" class="thread" aria-labelledby="thread-title" hidden>

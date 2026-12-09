@@ -22,6 +22,23 @@ const claudeDir = mkdtempSync(join(tmpdir(), 'ts-smoke-claude-'));
 const claudeFile = join(claudeDir, 'settings.json');
 const fixtures = join(import.meta.dirname, '..', 'fixtures');
 cpSync(join(fixtures, 'claude-config'), claudeDir, { recursive: true });
+
+/**
+ * Moves every timestamp in the copied transcript `file` by the same amount, so its newest is `ago`
+ * ms before now. The fixtures were recorded days ago; the Session list shows only the last 48 hours
+ * (#57), and an hour or more back no file reads as mid-turn Working (#60).
+ */
+function freshen(file: string, ago: number) {
+  const text = readFileSync(file, 'utf8');
+  const stamp = /"timestamp":"([^"]+)"/g;
+  const newest = Math.max(...[...text.matchAll(stamp)].map(([, time]) => Date.parse(time)));
+  const shift = Date.now() - ago - newest;
+  writeFileSync(file, text.replace(stamp, (_, time: string) => `"timestamp":"${new Date(Date.parse(time) + shift).toISOString()}"`));
+}
+const HOUR_MS = 3_600_000;
+freshen(join(claudeDir, 'projects', 'C--work-terminal-sessions', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22.jsonl'), 1 * HOUR_MS);
+freshen(join(claudeDir, 'projects', 'C--work-portfolio-site', '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11.jsonl'), 3 * HOUR_MS);
+freshen(join(claudeDir, 'projects', '-home-dan-dotfiles', '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33.jsonl'), 20 * HOUR_MS);
 const home = mkdtempSync(join(tmpdir(), 'ts-smoke-home-'));
 // The pretend Claude: the fake `claude` comes first on PATH and logs every call, so a run that
 // would spend the user's tokens shows up in the log instead (spec #54: no test spends tokens).
@@ -352,7 +369,7 @@ describe('Session list (#56)', () => {
   const projects = join(claudeDir, 'projects');
   /** Each row as the user reads it: Provider mark, title, where, age, and any note. */
   const rows = () =>
-    peekPage().$$eval('#sessions > li', (items) =>
+    peekPage().$$eval('#sessions > li:not(.group)', (items) =>
       items.map((li) => ({
         mark: li.querySelector('.mark')?.textContent,
         title: li.querySelector('.title')?.textContent,
@@ -387,8 +404,8 @@ describe('Session list (#56)', () => {
       { mark: 'CC', where: 'Claude Code · portfolio-site', note: null },
       { mark: 'CC', where: 'Claude Code · dotfiles', note: null },
     ]);
-    // The fixture sessions are days old: each row says when, in the list's short form.
-    for (const { age } of await rows()) expect(age).toMatch(/^(\d+ d|\d+ \w{3}( \d{4})?)$/);
+    // The fixture sessions are hours old (freshen): each row says when, in the list's short form.
+    expect((await rows()).map(({ age }) => age)).toEqual(['1 h', '3 h', '20 h']);
   });
 
   it('shows a new session file, and new lines in one, without a restart', async () => {
@@ -464,7 +481,8 @@ describe('Session list (#56)', () => {
     try {
       await hoverIndicatorUntilPeekOpens();
       await expect.poll(() => peekPage().locator('#empty').isVisible(), { timeout: 5_000 }).toBe(true);
-      expect(await peekPage().locator('#scope').textContent()).toBe('0 sessions on this computer');
+      expect(await peekPage().locator('#tab-all .count').textContent()).toBe('0');
+      expect(await peekPage().locator('#nothing').isVisible()).toBe(false); // The one note: no sessions at all.
       expect(await rows()).toEqual([]);
     } finally {
       cpSync(saved, projects, { recursive: true });
@@ -472,7 +490,7 @@ describe('Session list (#56)', () => {
     }
 
     await expect.poll(() => peekPage().locator('#empty').isVisible(), { timeout: 5_000 }).toBe(false);
-    expect(await peekPage().locator('#scope').textContent()).toMatch(/^\d+ sessions on this computer$/);
+    expect(Number(await peekPage().locator('#tab-all .count').textContent())).toBe((await rows()).length);
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
@@ -610,13 +628,17 @@ describe('Thread view (#58)', () => {
     await expect.poll(() => row('Filler session 23').count(), { timeout: 5_000 }).toBe(1);
     await focusPeek();
 
+    // From the top of the page, the tabs come first (#57), then the list's one tab stop.
+    await peekPage().evaluate(() => document.getElementById('list')!.focus());
+    await peekPage().keyboard.press('Tab');
+    expect(await focused()).toBe('tab-all');
     await peekPage().keyboard.press('Tab');
     const first = await focused();
     expect(await peekPage().evaluate(() => document.activeElement?.classList.contains('row'))).toBe(true);
     for (let i = 0; i < 20; i++) await peekPage().keyboard.press('ArrowDown');
     const chosen = await focused();
     expect(chosen).not.toBe(first);
-    const scroll = await peekPage().locator('#list').evaluate((list) => list.scrollTop);
+    const scroll = await peekPage().locator('#list-scroll').evaluate((list) => list.scrollTop);
     expect(scroll).toBeGreaterThan(0); // The selection scrolled into view.
     const title = await peekPage().evaluate(() => document.activeElement?.querySelector('.title')?.textContent);
 
@@ -629,7 +651,7 @@ describe('Thread view (#58)', () => {
 
     await expect.poll(showing, { timeout: 2_000 }).toEqual({ list: true, thread: false });
     expect(await peekVisible()).toBe(true);
-    expect(await peekPage().locator('#list').evaluate((list) => list.scrollTop)).toBe(scroll);
+    expect(await peekPage().locator('#list-scroll').evaluate((list) => list.scrollTop)).toBe(scroll);
     expect(await focused()).toBe(chosen);
     await peekPage().keyboard.press('ArrowUp');
     expect(await focused()).not.toBe(chosen);
@@ -793,15 +815,16 @@ describe('Thread view (#58)', () => {
     const marked = await peekPage().evaluate(() => {
       const button = document.activeElement as HTMLElement & { same?: boolean };
       button.same = true;
-      document.getElementById('list')!.scrollTop = 0;
+      document.getElementById('list-scroll')!.scrollTop = 0;
       return button.dataset.id!;
     });
 
     // The focused session gets a new title and the newest activity: its row is patched and moves to the top.
     appendFileSync(join(longFolder, `${marked}.jsonl`), transcriptLine(marked, LONG_CWD, { type: 'custom-title', customTitle: 'Renamed in place' }));
 
-    await expect.poll(() => peekPage().locator('#sessions .row').first().textContent(), { timeout: 5_000 }).toContain('Renamed in place');
-    expect(await peekPage().evaluate(() => ({ same: (document.activeElement as HTMLElement & { same?: boolean }).same === true, scrolled: document.getElementById('list')!.scrollTop }))).toEqual({
+    // To the top of Last 48 hours: a session reading as Working from its file is grouped above it (#57).
+    await expect.poll(() => peekPage().locator('#sessions > li[data-status="idle"]').first().textContent(), { timeout: 5_000 }).toContain('Renamed in place');
+    expect(await peekPage().evaluate(() => ({ same: (document.activeElement as HTMLElement & { same?: boolean }).same === true, scrolled: document.getElementById('list-scroll')!.scrollTop }))).toEqual({
       same: true,
       scrolled: 0,
     });
@@ -811,7 +834,7 @@ describe('Thread view (#58)', () => {
     await hoverIndicatorUntilPeekOpens();
     await expect.poll(() => row('Filler session 22').count(), { timeout: 5_000 }).toBe(1);
     await peekPage().evaluate(() => {
-      const list = document.getElementById('list')!;
+      const list = document.getElementById('list-scroll')!;
       list.scrollTop = list.scrollHeight;
     });
     await row('Filler session 22').click();
@@ -825,7 +848,7 @@ describe('Thread view (#58)', () => {
     expect(await focused()).toBe('filler-22');
     const inView = await peekPage().evaluate(() => {
       const rect = document.activeElement!.getBoundingClientRect();
-      const list = document.getElementById('list')!.getBoundingClientRect();
+      const list = document.getElementById('list-scroll')!.getBoundingClientRect();
       return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1;
     });
     expect(inView).toBe(true);
@@ -1021,7 +1044,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
 
   /** Each row's title with the Status it shows (dot colour and words) and its Done preview. */
   const rowStatuses = () =>
-    peekPage().$$eval('#sessions > li', (items) =>
+    peekPage().$$eval('#sessions > li:not(.group)', (items) =>
       Object.fromEntries(
         items.map((li) => {
           const status = li.querySelector<HTMLElement>('.status')!;
@@ -1369,6 +1392,233 @@ describe('Status and the Done card on the Peek (#60)', () => {
   });
 });
 
+describe('Tabs and the 48-hour rule (#57)', () => {
+  const folder = join(claudeDir, 'projects', 'C--work-old-work');
+  const MINUTE = 60_000;
+  /** Sessions of the old-work project, by how long ago they last did anything. */
+  const EDGE_IN = { id: 'edge-in-session', title: 'Just inside 48 hours', ago: 47 * HOUR_MS + 59 * MINUTE };
+  const EDGE_OUT = { id: 'edge-out-session', title: 'Just past 48 hours', ago: 48 * HOUR_MS + MINUTE };
+  const OLD = { id: 'old-prompt-session', title: 'Tune the PowerShell prompt', ago: 12 * 24 * HOUR_MS };
+  const NEEDS = { id: 'tabs-approval-session', title: 'Waiting on an approval', ago: 2 * MINUTE };
+  const BUSY = { id: 'tabs-working-session', title: 'Busy right now', ago: MINUTE };
+  const write = ({ id, title, ago }: { id: string; title: string; ago: number }) =>
+    writeFileSync(join(folder, `${id}.jsonl`), transcriptLine(id, 'C:\\work\\old-work', { type: 'custom-title', customTitle: title }, new Date(Date.now() - ago).toISOString()));
+  const peek = () => peekPage();
+  const titles = () => peek().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
+  const headings = () => peek().$$eval('#sessions .group-title', (nodes) => nodes.map((node) => node.textContent));
+  const counts = () => peek().$$eval('[role="tab"] .count', (nodes) => nodes.map((node) => Number(node.textContent)));
+  const tabsState = () => peek().$$eval('[role="tab"]', (tabs) => tabs.map((tab) => `${tab.id}:${tab.getAttribute('aria-selected')}:${tab.tabIndex}`));
+  const focused = () => peek().evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? document.activeElement?.id ?? null);
+  const note = () => peek().locator('#hidden-note');
+  const showing = () => peek().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
+  const statusesOf = () => peek().$$eval('#sessions > li:not(.group)', (items) => items.map((li) => li.dataset.status));
+  const openTab = (name: string) => peek().locator('[role="tab"]', { hasText: name }).click();
+  /** Gives the open Peek keyboard focus, as the hotkey does. */
+  const focusPeekWindow = () =>
+    app.evaluate(({ BrowserWindow }, title) => {
+      const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+      w.focus();
+      w.webContents.focus();
+    }, PEEK);
+
+  beforeAll(() => mkdirSync(folder, { recursive: true }));
+  afterAll(async () => {
+    rmSync(folder, { recursive: true, force: true });
+    // Whatever a failed test left: a thread, then a search, then the Peek itself.
+    for (let i = 0; i < 3; i++) await pressInPeek('Escape');
+    await moveCursorAway();
+  });
+
+  it('says nothing of hidden sessions while none are, and counts every listed row under All', async () => {
+    await moveCursorAway();
+    await hoverIndicatorUntilPeekOpens('left');
+    await expect.poll(async () => (await titles()).length, { timeout: 5_000 }).toBeGreaterThan(0);
+    expect(await note().isHidden()).toBe(true);
+    expect((await counts())[0]).toBe((await titles()).length);
+  });
+
+  it('lists a session 47 h 59 m old under Last 48 hours, hides one 48 h 01 m old, and says how many are hidden', async () => {
+    for (const session of [EDGE_IN, EDGE_OUT, OLD]) write(session);
+
+    await expect.poll(titles, { timeout: 5_000 }).toContain(EDGE_IN.title);
+    expect(await titles()).not.toContain(EDGE_OUT.title);
+    expect(await titles()).not.toContain(OLD.title);
+    expect(await note().textContent()).toBe('2 older sessions are hidden here. Search finds them.');
+    expect((await counts())[0]).toBe((await titles()).length);
+    expect((await headings()).at(-1)).toMatch(/^Last 48 hours \d+$/);
+    // The row sits at the end of Last 48 hours: the oldest listed.
+    expect((await titles()).at(-1)).toBe(EDGE_IN.title);
+  });
+
+  it('keeps an old session listed under Needs you while its Done is unread, and hides it again once read', async () => {
+    await runHook({ session_id: EDGE_OUT.id, hook_event_name: 'Stop', cwd: 'C:\\work\\old-work', last_assistant_message: 'Finished at last.' });
+
+    await expect.poll(titles, { timeout: 5_000 }).toContain(EDGE_OUT.title);
+    expect(await note().textContent()).toBe('1 older session is hidden here. Search finds it.');
+    expect((await headings())[0]).toMatch(/^Needs you \d+$/);
+
+    expect(await invokeAs(app, 'peek.html', 'peek:read', EDGE_OUT.id)).toBeUndefined();
+
+    await expect.poll(titles, { timeout: 5_000 }).not.toContain(EDGE_OUT.title);
+    expect(await note().textContent()).toBe('2 older sessions are hidden here. Search finds them.');
+  });
+
+  it('counts each tab, Needs you as Needs approval plus Done-unread; the tabs filter the list, grouped on All', async () => {
+    write(NEEDS);
+    write(BUSY);
+    await expect.poll(titles, { timeout: 5_000 }).toContain(BUSY.title);
+    await runHook({ session_id: NEEDS.id, hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: 'C:\\work\\old-work' });
+    await runHook({ session_id: BUSY.id, hook_event_name: 'UserPromptSubmit', cwd: 'C:\\work\\old-work' });
+    await runHook({ session_id: EDGE_IN.id, hook_event_name: 'Stop', cwd: 'C:\\work\\old-work', last_assistant_message: 'Done here.' });
+    await expect.poll(async () => (await headings())[0], { timeout: 5_000 }).toMatch(/^Needs you /);
+
+    const all = await statusesOf();
+    const needsYou = all.filter((status) => status === 'needs-approval' || status === 'done').length;
+    const working = all.filter((status) => status === 'working').length;
+    expect(await counts()).toEqual([all.length, needsYou, working]);
+    expect(needsYou).toBeGreaterThanOrEqual(2);
+    expect(working).toBeGreaterThanOrEqual(1);
+    // Grouped on All: Needs you, then Working, then Last 48 hours, each heading with its count.
+    expect(await headings()).toEqual([`Needs you ${needsYou}`, `Working ${working}`, `Last 48 hours ${all.length - needsYou - working}`]);
+    // A screen reader counts only the rows as the list's items.
+    expect(await peek().$$eval('#sessions > li.group', (items) => items.map((li) => li.getAttribute('role')))).toEqual(['presentation', 'presentation', 'presentation']);
+
+    await openTab('Needs you');
+    expect(await tabsState()).toEqual(['tab-all:false:-1', 'tab-needs-you:true:0', 'tab-working:false:-1']);
+    expect(await peek().locator('#list-scroll').getAttribute('aria-labelledby')).toBe('tab-needs-you');
+    expect(await statusesOf()).toHaveLength(needsYou);
+    expect((await statusesOf()).every((status) => status === 'needs-approval' || status === 'done')).toBe(true);
+    expect(await titles()).toEqual(expect.arrayContaining([NEEDS.title, EDGE_IN.title]));
+    expect(await headings()).toEqual([]); // One group: the tab names it.
+    expect(await note().isHidden()).toBe(true); // The note is All's.
+
+    await openTab('Working');
+    expect(await statusesOf()).toEqual(Array(working).fill('working'));
+    expect(await titles()).toContain(BUSY.title);
+  });
+
+  it('moves between tabs with the arrow keys, Home and End (ARIA tabs), and patches rows in place', async () => {
+    await openTab('All');
+    // Marks the Waiting row's node: a tab switch that rebuilt it would lose the mark.
+    await peek().locator('#sessions .row', { hasText: NEEDS.title }).evaluate((row) => ((row as HTMLElement & { same?: boolean }).same = true));
+    await peek().locator('#tab-all').focus();
+
+    await peek().keyboard.press('ArrowRight');
+    expect(await focused()).toBe('tab-needs-you');
+    expect(await tabsState()).toEqual(['tab-all:false:-1', 'tab-needs-you:true:0', 'tab-working:false:-1']);
+    expect(await peek().locator('#sessions .row', { hasText: NEEDS.title }).evaluate((row) => (row as HTMLElement & { same?: boolean }).same)).toBe(true);
+    await peek().keyboard.press('ArrowRight');
+    expect(await focused()).toBe('tab-working');
+    await peek().keyboard.press('ArrowRight'); // Wraps round.
+    expect(await focused()).toBe('tab-all');
+    await peek().keyboard.press('End');
+    expect(await focused()).toBe('tab-working');
+    // The Busy row's node, marked on Working, is the one All shows.
+    await peek().locator('#sessions .row', { hasText: BUSY.title }).evaluate((row) => ((row as HTMLElement & { same?: boolean }).same = true));
+    await peek().keyboard.press('Home');
+    expect(await focused()).toBe('tab-all');
+    expect(await tabsState()).toEqual(['tab-all:true:0', 'tab-needs-you:false:-1', 'tab-working:false:-1']);
+    expect(await peek().locator('#sessions .row', { hasText: BUSY.title }).evaluate((row) => (row as HTMLElement & { same?: boolean }).same)).toBe(true);
+    // Tab leaves the tabs for the list's one tab stop.
+    await peek().keyboard.press('Tab');
+    expect(await peek().evaluate(() => document.activeElement?.classList.contains('row'))).toBe(true);
+  });
+
+  it('announces the counts politely', async () => {
+    const said = peek().locator('#counts-said');
+    expect(await said.getAttribute('role')).toBe('status');
+    const [all, needsYou, working] = await counts();
+    expect(await said.textContent()).toBe(`${all} sessions, ${needsYou} need you, ${working} working`);
+  });
+
+  /** Opens `title`'s row with the keyboard, waits for its Done to be read (the Needs you count drops), then Esc back to the list. */
+  async function openReadAndGoBack(title: string) {
+    const needsYou = (await counts())[1];
+    await focusPeekWindow();
+    await peek().locator('#sessions .row', { hasText: title }).focus();
+    await peek().keyboard.press('Enter');
+    await expect.poll(() => peek().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe(title);
+    // Read at once: the count moves, while its row stays put (pushes come every second).
+    await expect.poll(async () => (await counts())[1], { timeout: 5_000 }).toBe(needsYou - 1);
+    await peek().waitForTimeout(1_500);
+    await pressInPeek('Escape');
+    await expect.poll(showing).toEqual({ list: true, thread: false });
+  }
+
+  /** Closes the Peek with Esc and opens it again with the pointer. */
+  async function closeAndReopen() {
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await moveCursorAway();
+    await hoverIndicatorUntilPeekOpens('left');
+  }
+
+  it('keeps an old Done opened from All in its row until the Peek closes, and Back lands on it (#57 ruling)', async () => {
+    await openTab('All');
+    await runHook({ session_id: EDGE_OUT.id, hook_event_name: 'Stop', cwd: 'C:\\work\\old-work', last_assistant_message: 'Done once more.' });
+    await expect.poll(titles, { timeout: 5_000 }).toContain(EDGE_OUT.title);
+
+    await openReadAndGoBack(EDGE_OUT.title);
+
+    // Read, and 48 h 01 m old: the rule would hide it, but its row stays where it was, with focus.
+    expect(await focused()).toBe(EDGE_OUT.id);
+    expect(await peek().locator(`#sessions > li[data-group="needs-you"] .row[data-id="${EDGE_OUT.id}"]`).count()).toBe(1);
+
+    await closeAndReopen();
+    expect(await titles()).not.toContain(EDGE_OUT.title);
+  });
+
+  it('keeps a Done opened from the Needs you tab on that tab until the Peek closes, and Back lands on it (#57 ruling)', async () => {
+    const FRESH = { id: 'tabs-fresh-done', title: 'A fresh reply to read', ago: MINUTE };
+    write(FRESH);
+    await expect.poll(titles, { timeout: 5_000 }).toContain(FRESH.title);
+    await runHook({ session_id: FRESH.id, hook_event_name: 'Stop', cwd: 'C:\\work\\old-work', last_assistant_message: 'Fresh.' });
+    await openTab('Needs you');
+    await expect.poll(titles, { timeout: 5_000 }).toContain(FRESH.title);
+
+    await openReadAndGoBack(FRESH.title);
+
+    // Read, so no longer Needs you: its row stays on the tab it was opened from, with focus.
+    expect(await focused()).toBe(FRESH.id);
+    expect(await tabsState()).toEqual(['tab-all:false:-1', 'tab-needs-you:true:0', 'tab-working:false:-1']);
+    expect(await titles()).toContain(FRESH.title);
+
+    await closeAndReopen();
+    expect(await tabsState()).toEqual(['tab-all:false:-1', 'tab-needs-you:true:0', 'tab-working:false:-1']);
+    expect(await titles()).not.toContain(FRESH.title);
+    await openTab('All');
+    expect(await titles()).toContain(FRESH.title); // Under Last 48 hours, by the rule.
+  });
+
+  it('says so when a tab lists nothing, and drops the hidden note once nothing is hidden', async () => {
+    // Nothing Working is left: the Code sessions earlier tests left Working end.
+    for (const id of [NEEDS.id, BUSY.id, '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11']) await runHook({ session_id: id, hook_event_name: 'SessionEnd' });
+    // The new-app session an earlier test left mid-turn in its file (#60) ends its turn, and is read.
+    const NEW_APP = '4d0a6b32-0e5b-4c7d-9f80-1b2c3d4e5f44';
+    appendFileSync(
+      join(claudeDir, 'projects', 'C--work-new-app', `${NEW_APP}.jsonl`),
+      `\n${transcriptLine('4d0a6b32', 'C:\\work\\new-app', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Scaffolded.' }], stop_reason: 'end_turn' } })}`,
+    );
+    await expect.poll(statusesOf, { timeout: 5_000 }).not.toContain('working');
+    for (const id of [EDGE_IN.id, NEW_APP]) await invokeAs(app, 'peek.html', 'peek:read', id);
+    rmSync(join(folder, `${EDGE_OUT.id}.jsonl`));
+    rmSync(join(folder, `${OLD.id}.jsonl`));
+
+    await expect.poll(() => note().isHidden(), { timeout: 5_000 }).toBe(true);
+    await openTab('Working');
+    await expect.poll(counts).toEqual([expect.any(Number), expect.any(Number), 0]);
+    expect(await peek().locator('#nothing').textContent()).toBe('Nothing is working right now');
+    expect(await peek().locator('#nothing').isVisible()).toBe(true);
+    expect(await titles()).toEqual([]);
+    await openTab('All');
+    expect(await peek().locator('#nothing').isVisible()).toBe(false);
+  });
+
+  it('never ran the `claude` program', () => {
+    expect(existsSync(fakeClaudeLog)).toBe(false);
+  });
+});
+
 describe('Background behaviour (#10)', () => {
   it('re-places the overlay on the chosen edge when the primary display changes', async () => {
     // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the edge (left) stays.
@@ -1463,7 +1713,9 @@ describe('Global hotkey (#5)', () => {
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(() => windowState(PEEK), { timeout: 3_000 }).toEqual({ visible: true, focused: true });
-    // The keys reach the Peek's page: Tab moves into the list, onto a row (#58).
+    // The keys reach the Peek's page: Tab moves onto the tabs (#57), then into the list, onto a row (#58).
+    await pressInPeek('Tab');
+    await expect.poll(() => peekPage().evaluate(() => document.activeElement?.getAttribute('role')), { timeout: 2_000 }).toBe('tab');
     await pressInPeek('Tab');
     await expect.poll(() => peekPage().evaluate(() => document.activeElement?.classList.contains('row')), { timeout: 2_000 }).toBe(true);
 
