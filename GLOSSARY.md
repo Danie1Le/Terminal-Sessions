@@ -7,8 +7,8 @@ A small always-available overlay for following and replying to this computer's C
 ### Conversations
 
 **Chat**:
-A regular Claude conversation, the same one that appears in the claude.ai website and the Claude desktop app alike. Not shown in the Peek yet.
-_Avoid_: thread, session
+A regular Claude conversation, the same one that appears in the claude.ai website and the Claude desktop app alike. Not shown in the Peek yet, so it has no Thread.
+_Avoid_: session
 
 **Code session**:
 A Claude Code conversation, the kind listed under "Code" in the Claude desktop app. It runs on a Host.
@@ -43,6 +43,10 @@ _Avoid_: button, toggle, pill
 **Peek**:
 The compact hover panel that opens from the Indicator, where the user sees their Code sessions and replies to them without leaving their current app.
 _Avoid_: sidebar, popup, window
+
+**Thread**:
+What happened in one Code session as the Peek shows it: the user's messages, the Agent's replies and each tool step as one line, newest at the bottom. Read from the session's transcript file, which holds much more.
+_Avoid_: transcript (the file it is read from), conversation, history
 
 **Session list**:
 The Peek's list of Code sessions from every Provider, one row per Code session.
