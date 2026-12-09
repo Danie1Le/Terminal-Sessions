@@ -749,6 +749,28 @@ describe('Thread view (#58)', () => {
     await peekPage().locator('#back').click();
   });
 
+  it('catches an open thread up when the Peek is shown again after steps arrived while it was hidden', async () => {
+    const file = join(projects, 'C--work-terminal-sessions', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22.jsonl');
+    const before = readFileSync(file);
+    await hoverIndicatorUntilPeekOpens();
+    await row(SPIKE).click();
+    await expect.poll(async () => (await steps()).length, { timeout: 5_000 }).toBe(5);
+    try {
+      await moveCursorAway(); // The pointer leaves: the Peek closes.
+      await expect.poll(peekVisible, { timeout: 5_000 }).toBe(false);
+      const reply = { type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'Written while hidden.' }] } };
+      appendFileSync(file, `${JSON.stringify(reply)}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 2_500)); // Long enough for the list to hear of it while closed.
+
+      await hoverIndicatorUntilPeekOpens();
+
+      await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 3_000 }).toBe('Written while hidden.');
+    } finally {
+      writeFileSync(file, before);
+    }
+    await peekPage().locator('#back').click();
+  });
+
   it('updates the list in place: the focused row is the same node, and nothing scrolls unless the reader did', async () => {
     await hoverIndicatorUntilPeekOpens();
     await focusPeek();
