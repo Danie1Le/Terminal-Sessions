@@ -4,7 +4,8 @@ import { performance } from 'node:perf_hooks';
 import { app, globalShortcut, screen, shell } from 'electron';
 import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
-import { IPC, type HotkeyStatus, type PageRect } from '../shared/ipc';
+import { IPC, type HotkeyStatus, type PageRect, type ReplyUpdate } from '../shared/ipc';
+import type { ThreadItem } from '../providers/provider';
 import { isSessionId } from '../shared/session-id';
 import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
@@ -17,13 +18,14 @@ import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { handleFrom, isBoolean, isUndefined, onRectFrom, onSignalFrom } from './ipc-input';
+import { handleFrom, isBoolean, isReply, isUndefined, onRectFrom, onSignalFrom, onValidFrom } from './ipc-input';
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { removeOldClaudeData } from './old-claude-data';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
+import { createReplyHolds } from './reply-holds';
 import { isHotkeyText, readSettings, writeSettings } from './settings';
 import { createTray, type AppTray } from './tray';
 
@@ -39,6 +41,10 @@ const POINTER_POLL_MS = 50;
  * (#7, README): what an uninstaller runs, or the user before deleting the app.
  */
 const REMOVE_HOOKS_FLAG = '--remove-hooks';
+
+/** What a reply refused for a session some process holds says (#62): resuming it would fork its transcript. */
+const HELD = 'This session is open somewhere else, so reply there or in the Claude app';
+const BUSY = 'A reply to this session is still running';
 
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
@@ -104,6 +110,7 @@ else app.whenReady().then(() => {
     tray?.destroy();
     hookChannel?.close();
     stopWatchingSessions();
+    stopReplies.abort();
     quitting = true;
     clearInterval(pointerPoll);
     clearTimeout(wakeTimer);
@@ -114,7 +121,8 @@ else app.whenReady().then(() => {
   // The Session list (#56): this computer's Code sessions, from Claude Code's transcript files
   // (read-only), redrawn whenever they change, and the Status their files show for sessions no
   // hook reports (#60). Only the newest answer is drawn, so a slow read can't overwrite a newer one.
-  const claudeCode = createClaudeCodeProvider(claudeConfigDir(process.env, homedir()));
+  const stopReplies = new AbortController();
+  const claudeCode = createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal });
   const stopWatchingSessions = claudeCode.watch(() => {
     void claudeCode.list().then((sessions) => {
       if (quitting) return;
@@ -125,11 +133,43 @@ else app.whenReady().then(() => {
   // Opening a session in the Peek reads its Done (#60).
   handleFrom(IPC.read, peek.isPage, isSessionId, (id) => dispatch({ type: 'sessionRead', id }));
   // The thread view (#58), and Open Claude, which only ever opens one fixed link (claude-app.ts).
-  handleFrom(IPC.thread, peek.isPage, isSessionId, (id) => claudeCode.thread(id));
+  handleFrom(IPC.thread, peek.isPage, isSessionId, (id) => {
+    checkStartHook(); // The thread shows a composer or Open Claude by it.
+    return claudeCode.thread(id);
+  });
+
+  // Replies from the Peek's composer (#62): only to a session no process holds (its newest hook
+  // event was SessionEnd), which the Provider sends through `claude -p --resume`, one at a time.
+  // The page hears each step as it streams, then Done or Failed. A draft holds the Peek open.
+  /** The sessions a reply runs for now, and whether another process opened one meanwhile. */
+  const replying = createReplyHolds();
+  handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
+    const update = (state: ReplyUpdate['state'], items: ThreadItem[] = [], problem: string | null = null) => {
+      if (!quitting) peek.webContents.send(IPC.reply, { id, state, items, problem } satisfies ReplyUpdate);
+    };
+    checkStartHook();
+    if (replying.running(id)) return update('failed', [], BUSY);
+    if (!overlay.view().released.includes(id)) return update('failed', [], HELD);
+    const marker = replying.start(id);
+    update('working');
+    let steps: ThreadItem[] = [];
+    void claudeCode
+      .send(id, text, (items) => update('working', (steps = items)), marker)
+      .then((problem) => {
+        const held = replying.end(id);
+        update(problem === null ? 'done' : 'failed', steps, problem);
+        // Its claude has exited, however it ended (done, killed, crashed, timed out): the app owned
+        // it, so its Working goes, and unless another process opened the session meanwhile nothing
+        // holds it now, whatever hook a kill left unsent.
+        if (!quitting) dispatch({ type: 'replyEnded', id, held });
+      });
+  });
+  onValidFrom(IPC.draft, peek.webContents, isBoolean, (held) => dispatch({ type: 'draftChanged', empty: !held }));
   handleFrom(IPC.openClaude, peek.isPage, isUndefined, () => openClaudeApp((url) => shell.openExternal(url)));
 
   /** Feeds one event to the state machine and draws the result. */
   function dispatch(event: OverlayEvent) {
+    if (!replying.heard(event)) return; // A finished reply's late hook: its Working is gone already.
     overlay.dispatch(event);
     render();
   }
@@ -253,16 +293,28 @@ else app.whenReady().then(() => {
   };
   handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
     const status = askingNew ? (yes ? hookChoice.addNew() : hookChoice.status()) : yes ? hookChoice.turn(true) : hookChoice.decline();
+    checkStartHook();
     if (status.problem === null) answer();
     return status;
   });
   handleFrom(IPC.setHooks, settingsWindow.isPage, isBoolean, (on) => {
     const status = hookChoice.turn(on);
+    checkStartHook();
     answer();
     return status;
   });
   // Whatever the choice: with it off or unasked, an earlier version's http hooks still go (#65).
+  /** Whether our SessionStart hook was in the Claude Code settings when last looked; null before the first look. */
+  let startHooked: boolean | null = null;
+  /** Tells the overlay whether our SessionStart hook is there now (#62): without it, no session counts as released. */
+  function checkStartHook() {
+    const installed = hookChoice.startHooked();
+    if (installed === startHooked) return;
+    startHooked = installed;
+    dispatch({ type: 'sessionStartHook', installed });
+  }
   const { problem: startupProblem } = hookChoice.refresh();
+  checkStartHook();
   if (startupProblem) console.warn(startupProblem);
   if (settings.claudeHooks === null) consentWindow.open();
   else if (hookChoice.newEvents().length > 0) {
