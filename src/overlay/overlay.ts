@@ -60,6 +60,8 @@ export interface StatusEvent {
   preview: string | null;
   /** Set by a SessionStart: a process just opened this session (#62). */
   opened?: boolean;
+  /** The marker of the app's own reply whose hook sent this (#62), if it was one. */
+  marker?: string;
 }
 
 /** Where a session's tracked Status came from: its hooks win over its file while they're heard. */
@@ -131,7 +133,7 @@ export type OverlayEvent =
    * A Code session ended (closed, cleared or switched away from): its Status no longer counts, and
    * no process holds it until a later hook event says one does (#62).
    */
-  | { type: 'codeSessionEnded'; id: string }
+  | { type: 'codeSessionEnded'; id: string; marker?: string }
   /**
    * Whether our SessionStart hook is in the Claude Code settings (#62). Without it a session opened
    * again in a terminal goes unheard until its first prompt, so no session counts as released.

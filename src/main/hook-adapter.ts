@@ -27,6 +27,16 @@ export const APPROVAL_NOTIFICATION = 'permission_prompt';
 
 /** Longest Code session name kept, from the title or folder. */
 const NAME_MAX = 200;
+/**
+ * The variable a reply's `claude` is started with (#62): a fresh random marker per send, which the
+ * forwarder its hooks run passes on as `reply_marker`, so the app knows that reply's own hook
+ * events from any other process's on the same session.
+ */
+export const REPLY_MARKER_ENV = 'TERMINAL_SESSIONS_REPLY';
+
+/** A reply marker: 16 lowercase hex digits (8 random bytes). */
+export const isReplyMarker = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value);
+
 /** Name for a Code session with neither a title nor a folder to go by. */
 const FALLBACK_NAME = 'Code session';
 
@@ -37,7 +47,9 @@ export function eventFromHook(hook: unknown): HookEvent | null {
   if (!isSessionId(hook.session_id)) return null;
   const id = hook.session_id;
 
-  const report = (status: Status, preview: string | null = null, opened = false): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, preview, ...(opened && { opened }) });
+  // Set only by a reply the app started (REPLY_MARKER_ENV).
+  const marker = isReplyMarker(hook.reply_marker) ? { marker: hook.reply_marker } : {};
+  const report = (status: Status, preview: string | null = null, opened = false): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, preview, ...(opened && { opened }), ...marker });
 
   switch (hook.hook_event_name) {
     case 'UserPromptSubmit':
@@ -59,7 +71,7 @@ export function eventFromHook(hook: unknown): HookEvent | null {
       return hook.source === 'compact' ? null : report('idle', null, true);
     case 'SessionEnd':
       // Every reason (exit, /clear, /resume, logout) means this session_id is done reporting.
-      return { type: 'codeSessionEnded', id };
+      return { type: 'codeSessionEnded', id, ...marker };
     default:
       return null;
   }
