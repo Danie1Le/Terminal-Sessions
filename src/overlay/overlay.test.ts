@@ -1703,6 +1703,31 @@ describe('Which Code sessions no process holds (#62)', () => {
     expect(overlay.view().released).toEqual(['a']);
   });
 
+  it('reads a turn the ended process left unanswered in its file (a crash, #64) as over: not Working, and released', () => {
+    const { clock, overlay } = hooked();
+    overlay.dispatch(transcripts(file(clock, 'a', true)));
+    expect(overlay.view().statuses).toEqual({ a: 'working' });
+    clock.advance(1_000);
+
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+    clock.advance(1_000);
+    overlay.dispatch(transcripts(file(clock, 'a', true, 2_000)));
+
+    expect(overlay.view().statuses).toEqual({});
+    expect(overlay.view().released).toEqual(['a']);
+  });
+
+  it('reads a turn written after the process ended as Working again: some other process runs it', () => {
+    const { clock, overlay } = hooked();
+    overlay.dispatch({ type: 'replyEnded', id: 'a', held: false });
+    clock.advance(1_000);
+
+    overlay.dispatch(transcripts(file(clock, 'a', true)));
+
+    expect(overlay.view().statuses).toEqual({ a: 'working' });
+    expect(overlay.view().released).toEqual([]);
+  });
+
   it('keeps an unread Done when the reply process ends', () => {
     const { overlay } = hooked();
     overlay.dispatch(opened('a'));
