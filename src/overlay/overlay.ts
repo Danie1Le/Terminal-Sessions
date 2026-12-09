@@ -91,7 +91,10 @@ export type OverlayEvent =
   | { type: 'peekLeft' }
   | { type: 'peekFocused' }
   | { type: 'peekBlurred' }
-  /** Whether the text box in the Peek holds unsent text. */
+  /**
+   * Whether the Peek's composer holds unsent text. Nothing sends it since the embedded web
+   * page's draft detector went (#61); the thread's composer (#62) is meant to.
+   */
   | { type: 'draftChanged'; empty: boolean }
   | { type: 'escPressed' }
   /** The user pressed the global hotkey (#5). */
