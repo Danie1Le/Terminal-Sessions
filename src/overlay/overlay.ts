@@ -437,8 +437,10 @@ export function createOverlay(clock: Clock): Overlay {
         case 'replyEnded':
           // The app's own child: it has exited, whatever hooks it did or didn't send.
           forgetStatus(event.id);
+          // Held: the other process's start still stands, so its own end releases the session.
+          if (event.held) break;
           opened.delete(event.id);
-          if (!event.held) release(event.id);
+          release(event.id);
           break;
         case 'sessionStartHook':
           // What was heard under other hooks can't be trusted: a session may have been opened unheard.
