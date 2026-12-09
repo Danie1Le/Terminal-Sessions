@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -72,6 +72,11 @@ function pressInPeek(key: string) {
       .find((w) => w.getTitle() === title)!
       .webContents.sendInputEvent({ type: 'keyDown', keyCode: key });
   }, [PEEK, key]);
+}
+
+/** One line of a Claude Code transcript for session `sessionId` in `cwd`, as the Provider reads it. */
+function transcriptLine(sessionId: string, cwd: string, entry: object, timestamp = new Date().toISOString()) {
+  return `${JSON.stringify({ sessionId, cwd, timestamp, ...entry })}\n`;
 }
 
 /** The Peek's own page (peek.html). */
@@ -377,7 +382,7 @@ describe('Session list (#56)', () => {
     const folder = join(projects, 'C--work-new-app');
     mkdirSync(folder);
     const file = join(folder, '4d0a6b32-0e5b-4c7d-9f80-1b2c3d4e5f44.jsonl');
-    const line = (entry: object) => `${JSON.stringify({ sessionId: '4d0a6b32', cwd: 'C:\\work\\new-app', timestamp: new Date().toISOString(), ...entry })}\n`;
+    const line = (entry: object) => transcriptLine('4d0a6b32', 'C:\\work\\new-app', entry);
     writeFileSync(file, line({ type: 'user', message: { role: 'user', content: 'Set up the new app' } }));
 
     await expect.poll(titles, { timeout: 5_000 }).toContain('Set up the new app');
@@ -460,10 +465,361 @@ describe('Session list (#56)', () => {
   });
 });
 
-describe('Thread and Open Claude IPC (#58)', () => {
-  // Stands in for the OS: every test starts with a fresh recorder of what would open, so none
-  // depends on another and the real Claude app never opens.
-  beforeEach(async () => {
+describe('Thread view (#58)', () => {
+  const projects = join(claudeDir, 'projects');
+  const longFolder = join(projects, 'C--work-long-threads');
+  const LONG_CWD = 'C:\\work\\long-threads';
+  const SPIKE = 'Review the spike #2 write-up';
+  /** Each step of the open thread as the user reads it: who said what, or a tool's one line. */
+  const steps = () =>
+    peekPage().$$eval('#items > li', (items) =>
+      items.map((li) =>
+        li.classList.contains('tool')
+          ? { tool: li.querySelector('.tool-name')?.textContent, target: li.querySelector('.target')?.textContent, change: li.querySelector('.change')?.textContent }
+          : { who: li.querySelector('.who')?.textContent ?? null, text: li.querySelector('.text')?.textContent },
+      ),
+    );
+  const row = (title: string) => peekPage().locator('#sessions .row', { hasText: title });
+  const showing = () => peekPage().evaluate(() => ({ list: !document.getElementById('list')!.hidden, thread: !document.getElementById('thread')!.hidden }));
+  /** Whether the thread is scrolled to its newest step. */
+  const atNewest = () =>
+    peekPage().evaluate(() => {
+      const steps = document.getElementById('steps')!;
+      return steps.scrollHeight > steps.clientHeight && steps.scrollTop + steps.clientHeight >= steps.scrollHeight - 1;
+    });
+  const focused = () => peekPage().evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? document.activeElement?.id ?? null);
+  /** Writes a session of `n` long replies, `minutesAgo` old, into the long-thread project. */
+  function writeLong(id: string, title: string, n: number, minutesAgo = 0) {
+    const time = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    const line = (entry: object) => transcriptLine(id, LONG_CWD, entry, time);
+    const replies = Array.from({ length: n }, (_, i) =>
+      line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `Reply ${i}: ${'a fairly long sentence '.repeat(6)}` }] } }),
+    );
+    writeFileSync(join(longFolder, `${id}.jsonl`), line({ type: 'custom-title', customTitle: title }) + replies.join(''));
+  }
+  /** Gives the open Peek keyboard focus, as the hotkey does. */
+  const focusPeek = () =>
+    app.evaluate(({ BrowserWindow }, title) => {
+      const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+      w.focus();
+      w.webContents.focus();
+    }, PEEK);
+
+  beforeAll(() => mkdirSync(longFolder, { recursive: true }));
+  afterAll(() => rmSync(longFolder, { recursive: true, force: true }));
+
+  it("opens a session's thread: header, the user's messages, the Agent's replies, one line per tool step", async () => {
+    await hoverIndicatorUntilPeekOpens();
+    await expect.poll(() => row(SPIKE).count(), { timeout: 5_000 }).toBe(1);
+
+    await row(SPIKE).click();
+
+    await expect.poll(steps, { timeout: 5_000 }).toEqual([
+      { who: 'You', text: 'Read docs/research/0002-status-sources.md and check every claim against the logs.' },
+      { tool: 'Read', target: 'docs/research/0002-status-sources.md', change: '' },
+      { tool: 'Edit', target: 'docs/research/0002-status-sources.md', change: '+2 −2' },
+      { tool: 'Bash', target: 'npm run test:smoke', change: '' },
+      { who: 'Claude Code', text: 'Checked 14 claims against the two logs. Two needed a fix.' },
+    ]);
+    expect(await showing()).toEqual({ list: false, thread: true });
+    expect(await peekPage().locator('#thread-title').textContent()).toBe(SPIKE);
+    expect(await peekPage().locator('#thread-where').textContent()).toBe('Claude Code · terminal-sessions');
+    expect(await peekPage().locator('#thread-mark').textContent()).toBe('CC');
+    expect(await peekPage().locator('#earlier').isVisible()).toBe(false);
+  });
+
+  it('follows the open session: a new reply appears without reopening it', async () => {
+    const file = join(projects, 'C--work-terminal-sessions', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22.jsonl');
+    const before = readFileSync(file);
+    const reply = { type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'One more thing.' }] } };
+    appendFileSync(file, `${JSON.stringify(reply)}\n`);
+    try {
+      await expect.poll(async () => (await steps()).at(-1), { timeout: 5_000 }).toEqual({ who: null, text: 'One more thing.' });
+    } finally {
+      writeFileSync(file, before);
+    }
+  });
+
+  it('Back returns to the list; a thread that could not be read says so', async () => {
+    await peekPage().locator('#back').click();
+    expect(await showing()).toEqual({ list: true, thread: false });
+    // The row opened with the mouse is now the list's one tab stop, so Tab returns to it.
+    expect(await peekPage().locator('#sessions .row[tabindex="0"] .title').allTextContents()).toEqual([SPIKE]);
+
+    // Garbage written by the Session list tests: listed with a note, and its thread says the same.
+    await row('Untitled session').click();
+    await expect.poll(() => peekPage().locator('#thread-note').textContent(), { timeout: 5_000 }).toBe('Couldn’t read this session’s file');
+    expect(await steps()).toEqual([]);
+    await peekPage().locator('#back').click();
+  });
+
+  it('draws message text as text, never as markup', async () => {
+    const markup = '<img src=x onerror="document.title=1"> <b>bold</b> **stars** & co';
+    const entry = (fields: object) => transcriptLine('markup-thread', LONG_CWD, fields);
+    writeFileSync(
+      join(longFolder, 'markup-thread.jsonl'),
+      entry({ type: 'custom-title', customTitle: 'Markup thread' }) +
+        entry({ type: 'user', message: { role: 'user', content: markup } }) +
+        entry({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: markup }] } }),
+    );
+    await expect.poll(() => row('Markup thread').count(), { timeout: 5_000 }).toBe(1);
+
+    await row('Markup thread').click();
+
+    await expect.poll(steps, { timeout: 5_000 }).toEqual([
+      { who: 'You', text: markup },
+      { who: 'Claude Code', text: markup },
+    ]);
+    expect(await peekPage().locator('#items img, #items b').count()).toBe(0);
+    expect(await peekPage().title()).toBe('Terminal-Sessions Peek');
+    await peekPage().locator('#back').click();
+  });
+
+  it('opens a long thread at its newest step, keeps at most 200 steps, and says older ones are left out', async () => {
+    writeLong('long-thread', 'A long thread', 250);
+    await expect.poll(() => row('A long thread').count(), { timeout: 5_000 }).toBe(1);
+
+    await row('A long thread').click();
+
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 5_000 }).toMatch(/^Reply 249:/);
+    expect(await steps()).toHaveLength(200);
+    expect(await atNewest()).toBe(true);
+    expect(await peekPage().locator('#earlier').isVisible()).toBe(true);
+    // It scrolls back through the older steps.
+    await peekPage().locator('#steps').evaluate((steps) => (steps.scrollTop = 0));
+    expect(await peekPage().locator('#items > li').first().isVisible()).toBe(true);
+    await peekPage().locator('#back').click();
+  });
+
+  it('works from the keyboard: arrows move through the list, Enter opens, Esc goes back where it was, a second Esc closes', async () => {
+    // Enough sessions that the list scrolls.
+    for (let i = 0; i < 24; i++) writeLong(`filler-${i}`, `Filler session ${i}`, 2, 10 + i);
+    await expect.poll(() => row('Filler session 23').count(), { timeout: 5_000 }).toBe(1);
+    await focusPeek();
+
+    await peekPage().keyboard.press('Tab');
+    const first = await focused();
+    expect(await peekPage().evaluate(() => document.activeElement?.classList.contains('row'))).toBe(true);
+    for (let i = 0; i < 20; i++) await peekPage().keyboard.press('ArrowDown');
+    const chosen = await focused();
+    expect(chosen).not.toBe(first);
+    const scroll = await peekPage().locator('#list').evaluate((list) => list.scrollTop);
+    expect(scroll).toBeGreaterThan(0); // The selection scrolled into view.
+    const title = await peekPage().evaluate(() => document.activeElement?.querySelector('.title')?.textContent);
+
+    await peekPage().keyboard.press('Enter');
+
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe(title);
+    expect(await showing()).toEqual({ list: false, thread: true });
+
+    await pressInPeek('Escape');
+
+    await expect.poll(showing, { timeout: 2_000 }).toEqual({ list: true, thread: false });
+    expect(await peekVisible()).toBe(true);
+    expect(await peekPage().locator('#list').evaluate((list) => list.scrollTop)).toBe(scroll);
+    expect(await focused()).toBe(chosen);
+    await peekPage().keyboard.press('ArrowUp');
+    expect(await focused()).not.toBe(chosen);
+
+    await pressInPeek('Escape');
+
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  /**
+   * Makes the main process answer `peek:thread` after `delayMs`, or fail, until the returned function
+   * puts the real answer back: the Peek's reading and failed-read states can't be seen otherwise.
+   */
+  async function slowThread(delayMs: number, fail = false) {
+    await app.evaluate(
+      ({ ipcMain }, [delayMs, fail]) => {
+        // Electron's internal table of the functions given to ipcMain.handle.
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, value: unknown) => unknown> })._invokeHandlers;
+        const real = handlers.get('peek:thread')!;
+        (globalThis as { realThread?: unknown }).realThread = real;
+        handlers.set('peek:thread', async (event, value) => {
+          await new Promise((resolve) => setTimeout(resolve, delayMs as number));
+          if (fail) throw new Error('read failed');
+          return real(event, value);
+        });
+      },
+      [delayMs, fail] as const,
+    );
+    return () =>
+      app.evaluate(({ ipcMain }) => {
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers;
+        handlers.set('peek:thread', (globalThis as { realThread?: unknown }).realThread);
+      });
+  }
+  const note = () => peekPage().locator('#thread-note');
+
+  it('says it is reading while the thread is on its way, then shows it', async () => {
+    const restore = await slowThread(1_500);
+    try {
+      await hoverIndicatorUntilPeekOpens();
+      await row(SPIKE).click();
+
+      await expect.poll(() => note().textContent(), { timeout: 3_000 }).toBe('Reading this session…');
+      expect(await note().evaluate((el) => el.classList.contains('reading'))).toBe(true);
+      expect(await steps()).toEqual([]);
+      await expect.poll(async () => (await steps()).length, { timeout: 5_000 }).toBe(5);
+      expect(await note().isHidden()).toBe(true);
+    } finally {
+      await restore();
+    }
+    await peekPage().locator('#back').click();
+  });
+
+  it('says so when a session has nothing to show yet, and when its thread cannot be read', async () => {
+    writeFileSync(join(longFolder, 'empty-thread.jsonl'), transcriptLine('empty-thread', LONG_CWD, { type: 'custom-title', customTitle: 'Empty thread' }));
+    await hoverIndicatorUntilPeekOpens();
+    await expect.poll(() => row('Empty thread').count(), { timeout: 5_000 }).toBe(1);
+
+    await row('Empty thread').click();
+
+    await expect.poll(() => note().textContent(), { timeout: 5_000 }).toBe('Nothing in this session yet');
+    expect(await steps()).toEqual([]);
+    await peekPage().locator('#back').click();
+
+    const restore = await slowThread(0, true);
+    try {
+      await row(SPIKE).click();
+      await expect.poll(() => note().textContent(), { timeout: 5_000 }).toBe('Couldn’t read this session');
+      expect(await steps()).toEqual([]);
+    } finally {
+      await restore();
+    }
+    await peekPage().locator('#back').click();
+  });
+
+  it('keeps a thread still while its reader is scrolled up, offers "New steps", and follows again from the newest step', async () => {
+    writeLong('moving-thread', 'Moving thread', 60);
+    const file = join(longFolder, 'moving-thread.jsonl');
+    const reply = (text: string) => transcriptLine('moving-thread', LONG_CWD, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+    await hoverIndicatorUntilPeekOpens();
+    await expect.poll(() => row('Moving thread').count(), { timeout: 5_000 }).toBe(1);
+    await row('Moving thread').click();
+    await expect.poll(atNewest, { timeout: 5_000 }).toBe(true);
+    const newStepsButton = peekPage().locator('#new-steps-slot button');
+    expect(await newStepsButton.count()).toBe(0);
+
+    // Scrolled up, with a mark on the first step so a redraw would show.
+    await peekPage().evaluate(() => {
+      const scroller = document.getElementById('steps')!;
+      scroller.scrollTop = 0;
+      (document.querySelector('#items > li') as HTMLElement & { seen?: boolean }).seen = true;
+    });
+    const view = () =>
+      peekPage().evaluate(() => ({
+        top: document.getElementById('steps')!.scrollTop,
+        count: document.querySelectorAll('#items > li').length,
+        kept: (document.querySelector('#items > li') as HTMLElement & { seen?: boolean }).seen === true,
+      }));
+    expect(await view()).toEqual({ top: 0, count: 60, kept: true });
+
+    appendFileSync(file, reply('A new reply'));
+
+    await expect.poll(() => newStepsButton.count(), { timeout: 5_000 }).toBe(1);
+    expect(await newStepsButton.textContent()).toBe('New steps');
+    expect(await peekPage().locator('#new-steps-slot').getAttribute('role')).toBe('status'); // Announced politely.
+    expect(await view()).toEqual({ top: 0, count: 60, kept: true }); // Nothing moved, nothing redrawn.
+
+    // The button jumps to the newest step and follows again.
+    await newStepsButton.click();
+
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 2_000 }).toBe('A new reply');
+    expect(await atNewest()).toBe(true);
+    expect(await newStepsButton.count()).toBe(0);
+    expect(await focused()).toBe('steps');
+    appendFileSync(file, reply('Another reply'));
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 5_000 }).toBe('Another reply');
+    expect(await atNewest()).toBe(true);
+
+    // Reaching the newest step by scrolling also resumes.
+    await peekPage().evaluate(() => (document.getElementById('steps')!.scrollTop = 0));
+    appendFileSync(file, reply('A third reply'));
+    await expect.poll(() => newStepsButton.count(), { timeout: 5_000 }).toBe(1);
+    await peekPage().evaluate(() => {
+      const scroller = document.getElementById('steps')!;
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 2_000 }).toBe('A third reply');
+    expect(await newStepsButton.count()).toBe(0);
+    await peekPage().locator('#back').click();
+  });
+
+  it('catches an open thread up when the Peek is shown again after steps arrived while it was hidden', async () => {
+    const file = join(projects, 'C--work-terminal-sessions', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22.jsonl');
+    const before = readFileSync(file);
+    await hoverIndicatorUntilPeekOpens();
+    await row(SPIKE).click();
+    await expect.poll(async () => (await steps()).length, { timeout: 5_000 }).toBe(5);
+    try {
+      await moveCursorAway(); // The pointer leaves: the Peek closes.
+      await expect.poll(peekVisible, { timeout: 5_000 }).toBe(false);
+      const reply = { type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'Written while hidden.' }] } };
+      appendFileSync(file, `${JSON.stringify(reply)}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 2_500)); // Long enough for the list to hear of it while closed.
+
+      await hoverIndicatorUntilPeekOpens();
+
+      await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 3_000 }).toBe('Written while hidden.');
+    } finally {
+      writeFileSync(file, before);
+    }
+    await peekPage().locator('#back').click();
+  });
+
+  it('updates the list in place: the focused row is the same node, and nothing scrolls unless the reader did', async () => {
+    await hoverIndicatorUntilPeekOpens();
+    await focusPeek();
+    await expect.poll(() => row('Filler session 23').count(), { timeout: 5_000 }).toBe(1);
+    await row('Filler session 10').focus();
+    // The reader scrolls the list away from the focused row with the wheel.
+    const marked = await peekPage().evaluate(() => {
+      const button = document.activeElement as HTMLElement & { same?: boolean };
+      button.same = true;
+      document.getElementById('list')!.scrollTop = 0;
+      return button.dataset.id!;
+    });
+
+    // The focused session gets a new title and the newest activity: its row is patched and moves to the top.
+    appendFileSync(join(longFolder, `${marked}.jsonl`), transcriptLine(marked, LONG_CWD, { type: 'custom-title', customTitle: 'Renamed in place' }));
+
+    await expect.poll(() => peekPage().locator('#sessions .row').first().textContent(), { timeout: 5_000 }).toContain('Renamed in place');
+    expect(await peekPage().evaluate(() => ({ same: (document.activeElement as HTMLElement & { same?: boolean }).same === true, scrolled: document.getElementById('list')!.scrollTop }))).toEqual({
+      same: true,
+      scrolled: 0,
+    });
+  });
+
+  it('after Back, shows the row that was opened even if the list re-sorted while the thread was open', async () => {
+    await hoverIndicatorUntilPeekOpens();
+    await expect.poll(() => row('Filler session 22').count(), { timeout: 5_000 }).toBe(1);
+    await peekPage().evaluate(() => {
+      const list = document.getElementById('list')!;
+      list.scrollTop = list.scrollHeight;
+    });
+    await row('Filler session 22').click();
+    await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe('Filler session 22');
+    // Its new activity sorts it to the top of the list, away from the scroll position Back restores.
+    appendFileSync(join(longFolder, 'filler-22.jsonl'), transcriptLine('filler-22', LONG_CWD, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'More.' }] } }));
+    await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 5_000 }).toBe('More.');
+
+    await peekPage().locator('#back').click();
+
+    expect(await focused()).toBe('filler-22');
+    const inView = await peekPage().evaluate(() => {
+      const rect = document.activeElement!.getBoundingClientRect();
+      const list = document.getElementById('list')!.getBoundingClientRect();
+      return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1;
+    });
+    expect(inView).toBe(true);
+  });
+
+  it('Open Claude opens the Claude app through its one fixed link, and says so when it cannot', async () => {
+    // Stands in for the OS: records what would open instead of opening the real Claude app.
     await app.evaluate(({ shell }) => {
       const opened: string[] = [];
       (globalThis as { opened?: string[] }).opened = opened;
@@ -471,35 +827,46 @@ describe('Thread and Open Claude IPC (#58)', () => {
         opened.push(url);
       };
     });
-  });
+    await hoverIndicatorUntilPeekOpens();
+    await row(SPIKE).click();
 
-  it("answers the Peek page a listed session's thread, newest step last", async () => {
-    const thread = await peekPage().evaluate(() => window.peek.thread('2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22'));
+    await peekPage().locator('#open-claude').click();
 
-    expect(thread.problem).toBeNull();
-    expect(thread.items.at(-1)).toEqual({ kind: 'agent', text: 'Checked 14 claims against the two logs. Two needed a fix.' });
-    expect(await peekPage().evaluate(() => window.peek.thread('not-a-listed-session'))).toMatchObject({ items: [], problem: expect.any(String) });
-  });
+    await expect.poll(() => app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual(['claude://code/new']);
+    expect(await peekPage().locator('#open-note').textContent()).toBe('Reply in the Claude app: find this session in its Code list');
 
-  it('opens the Claude app only through its one fixed link, and answers false when it cannot', async () => {
-    expect(await peekPage().evaluate(() => window.peek.openClaude())).toBe(true);
-    expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual(['claude://code/new']);
-
+    // No Claude app to open it with.
     await app.evaluate(({ shell }) => {
       shell.openExternal = async () => {
         throw new Error('Failed to open');
       };
     });
-    expect(await peekPage().evaluate(() => window.peek.openClaude())).toBe(false);
+    await peekPage().locator('#open-claude').click();
+
+    await expect.poll(() => peekPage().locator('#open-note').textContent()).toBe('Couldn’t open the Claude app. Is it installed?');
+    await peekPage().locator('#back').click();
   });
 
   it('answers only the Peek page, and only with a session id', async () => {
+    // Its own recording stand-in for the OS, so this test needs no other one to have run.
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as { opened?: string[] }).opened = opened;
+      shell.openExternal = async (url: string) => {
+        opened.push(url);
+      };
+    });
     expect(await invokeAs(app, 'peek.html', 'peek:thread', '../C--work-terminal-sessions/2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22')).toBe('refused');
     expect(await invokeAs(app, 'peek.html', 'peek:thread', { id: 'x' })).toBe('refused');
     expect(await invokeAs(app, 'indicator.html', 'peek:thread', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22')).toBe('refused');
     expect(await invokeAs(app, 'indicator.html', 'peek:open-claude', undefined)).toBe('refused');
     expect(await invokeAs(app, 'peek.html', 'peek:open-claude', 'https://example.com')).toBe('refused');
     expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([]);
+  });
+
+  it('never ran the `claude` program', async () => {
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
     expect(existsSync(fakeClaudeLog)).toBe(false);
   });
 });
@@ -714,9 +1081,9 @@ describe('Global hotkey (#5)', () => {
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(() => windowState(PEEK), { timeout: 3_000 }).toEqual({ visible: true, focused: true });
-    // The keys reach the Peek's page: Tab moves into the list, where the arrow keys scroll it.
+    // The keys reach the Peek's page: Tab moves into the list, onto a row (#58).
     await pressInPeek('Tab');
-    await expect.poll(() => peekPage().evaluate(() => document.activeElement?.id), { timeout: 2_000 }).toBe('list');
+    await expect.poll(() => peekPage().evaluate(() => document.activeElement?.classList.contains('row')), { timeout: 2_000 }).toBe(true);
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);

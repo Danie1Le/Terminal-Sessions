@@ -9,7 +9,7 @@
     <script defer src="peek.js"></script>
   </head>
   <body>
-    <!-- Framed-sheet layout (mockup A, ADR 0002): a header on the frame, the Session list on the sheet. -->
+    <!-- Framed-sheet layout (mockup A, ADR 0002): a header on the frame; on the sheet, the Session list or one session's thread. -->
     <header class="topbar">
       <h1 class="brand">
         <svg viewBox="0 0 18 18" aria-hidden="true">
@@ -21,13 +21,38 @@
       <span id="scope" class="scope">This computer</span>
     </header>
     <main class="sheet">
-      <section id="list" class="list" tabindex="0" aria-label="Code sessions on this computer">
+      <section id="list" class="list" aria-label="Code sessions on this computer">
         <!-- Filled in with text only, never markup: titles come from transcript files. -->
         <ul id="sessions"></ul>
         <div id="empty" class="empty" hidden>
           <p class="empty-title">No Code sessions on this computer yet</p>
           <p>Sessions you start with Claude Code, in the desktop app, a terminal or VS Code, show up here.</p>
         </div>
+      </section>
+      <!-- One session's thread (#58), newest at the bottom. Text only, never markup: it all comes from the transcript. -->
+      <section id="thread" class="thread" aria-labelledby="thread-title" hidden>
+        <header class="thread-head">
+          <button id="back" class="back" type="button" aria-label="Back to the sessions" title="Back (Esc)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" /></svg>
+          </button>
+          <span id="thread-mark" class="mark" aria-hidden="true"></span>
+          <div class="thread-names">
+            <h2 id="thread-title" class="thread-title"></h2>
+            <p id="thread-where" class="where"></p>
+          </div>
+        </header>
+        <div id="steps" class="steps" tabindex="0" role="region" aria-labelledby="thread-title">
+          <p id="earlier" class="earlier" hidden>Older steps aren’t shown here. The Claude app has the whole session.</p>
+          <ol id="items"></ol>
+          <p id="thread-note" class="thread-note" role="status" hidden></p>
+        </div>
+        <!-- A live region: "New steps" joins it when the thread moved on while its reader was scrolled up, and is announced politely. -->
+        <div id="new-steps-slot" class="new-steps-slot" role="status"></div>
+        <!-- The composer (#62) and Approval panel (#63) take this place where the Provider supports them; until then, Open Claude. -->
+        <footer class="thread-foot">
+          <p id="open-note" class="open-note" role="status">Reply in the Claude app: find this session in its Code list</p>
+          <button id="open-claude" class="button primary" type="button">Open Claude</button>
+        </footer>
       </section>
     </main>
   </body>

@@ -48,6 +48,11 @@ export function handleFrom<T, R>(
   });
 }
 
+/** Listens for a message with no value from one known page, such as a key it reports. */
+export function onSignalFrom(channel: string, sender: WebContents, listener: () => void) {
+  onValidFrom(channel, sender, isUndefined, () => listener());
+}
+
 /** Listens for a boolean from one known page. */
 export function onBooleanFrom(channel: string, sender: WebContents, listener: (value: boolean) => void) {
   onValidFrom(channel, sender, isBoolean, listener);

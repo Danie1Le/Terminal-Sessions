@@ -25,6 +25,8 @@ export const IPC = {
   sessions: 'peek:sessions',
   /** Peek page -> main (invoke): a session id from the list; answers that session's Thread (#58). */
   thread: 'peek:thread',
+  /** Peek page -> main: Esc on the Session list, which closes the Peek. In a thread the page takes Esc as Back (#58). */
+  escape: 'peek:escape',
   /** Peek page -> main (invoke): opens the Claude desktop app (main/claude-app.ts); answers whether it could (#58). */
   openClaude: 'peek:open-claude',
   /** claude.ai preload in the Peek -> main: `true` when the text box holds no unsent text. */
@@ -111,6 +113,8 @@ export interface PeekApi {
   onSessions(listener: (sessions: SessionSummary[]) => void): void;
   /** The newest part of session `id`'s thread; never rejects for a session that is gone (Thread.problem). */
   thread(id: string): Promise<Thread>;
+  /** Esc on the Session list: closes the Peek. */
+  escape(): void;
   /** Opens the Claude desktop app; false when it couldn't be opened. */
   openClaude(): Promise<boolean>;
 }

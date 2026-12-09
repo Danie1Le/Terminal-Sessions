@@ -1,0 +1,142 @@
+import type { SessionSummary, Thread } from '../providers/provider';
+import type { PeekApi } from '../shared/ipc';
+import { byId, element } from './element';
+import { where } from './list-state';
+import { changeText, followsNewest, threadState, type Step } from './thread-state';
+
+/**
+ * The Peek's thread view (#58): one session's header, its newest steps and the foot where the
+ * composer (#62) goes, drawn from `peek.thread` as text only, never markup. `show` opens a session on
+ * its newest step; `follow` keeps it current as the Session list changes; `hide` stops reading.
+ * A live update is drawn only while the reader is at the newest step. Scrolled up, the view stays
+ * still (text never moves under a reader) and a "New steps" button offers the jump back.
+ */
+export function createThreadView(peek: PeekApi) {
+  const view = byId('thread');
+  const scroller = byId('steps');
+  const stepList = byId('items');
+  const openNote = byId('open-note');
+  /** What the foot says while Open Claude works, as the page first draws it. */
+  const replyHint = openNote.textContent ?? '';
+  /** The session shown, or null while hidden. */
+  let shown: SessionSummary | null = null;
+  /** Counts reads, so an answer that arrives after another session was shown is dropped. */
+  let reads = 0;
+  /** The shown session's last activity when its thread was last read: a newer one means read it again. */
+  let readActivity = 0;
+  /** The thread last drawn, as JSON: an update that changes nothing the reader sees is dropped. */
+  let drawn = '';
+  /** The newest thread, read while the reader was scrolled up; drawn when they get to the newest step. */
+  let pending: Thread | null = null;
+  /** Announced politely when the button joins it, so a screen reader hears it without the reader moving. */
+  const newStepsSlot = byId('new-steps-slot');
+  const newSteps = element('button', 'button primary new-steps', 'New steps');
+  newSteps.type = 'button';
+
+  /** The header: the session's mark, full title, Provider and project. */
+  function drawHead(session: SessionSummary) {
+    byId('thread-mark').textContent = session.mark;
+    byId('thread-title').textContent = session.title;
+    byId('thread-where').textContent = where(session);
+  }
+
+  /** One step: a message under its speaker's name (once per run), or a tool's one line. */
+  function step(item: Step) {
+    if (item.kind === 'tool') {
+      const line = element('li', 'tool');
+      const target = element('code', 'target', item.target);
+      target.title = item.target;
+      line.append(element('span', 'tool-name', item.tool), target, element('span', 'change', changeText(item.change)));
+      return line;
+    }
+    const message = element('li', `msg ${item.kind}`);
+    if (item.named) message.append(element('p', 'who', item.kind === 'you' ? 'You' : shown!.provider));
+    message.append(element('p', 'text', item.text));
+    return message;
+  }
+
+  /** Draws `thread` (null: still reading) and scrolls to its newest step. */
+  function draw(thread: Thread | null) {
+    drawn = JSON.stringify(thread);
+    dropPending();
+    const state = threadState(thread);
+    stepList.replaceChildren(...state.steps.map(step));
+    byId('earlier').hidden = !state.earlier;
+    const note = byId('thread-note');
+    note.textContent = state.note ?? '';
+    note.hidden = state.note === null;
+    note.classList.toggle('reading', thread === null);
+    scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  function dropPending() {
+    pending = null;
+    newSteps.remove();
+  }
+
+  /** Draws the newest thread held back while the reader was scrolled up, and follows from here. */
+  function resume() {
+    if (pending === null) return;
+    draw(pending);
+    scroller.focus({ preventScroll: true }); // The button just left; keep the arrow keys on the thread.
+  }
+
+  /** Reads the shown session's thread: drawn at once when `opening` or the reader is at the newest step, else held behind "New steps". */
+  async function read(opening: boolean) {
+    const ticket = ++reads;
+    readActivity = shown!.lastActivity;
+    const thread = await peek.thread(shown!.id).catch((): Thread => ({ items: [], earlier: false, problem: 'Couldn’t read this session' }));
+    if (ticket !== reads) return;
+    if (JSON.stringify(thread) === drawn) return dropPending(); // Nothing the reader can see changed.
+    if (opening || followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight)) return draw(thread);
+    pending = thread;
+    newStepsSlot.append(newSteps);
+  }
+
+  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps. */
+  function show(session: SessionSummary) {
+    shown = session;
+    drawHead(session);
+    draw(null);
+    openNote.textContent = replyHint;
+    view.hidden = false;
+    scroller.focus({ preventScroll: true }); // So the arrow keys and Page Up scroll the thread.
+    void read(true);
+  }
+
+  /** Hides the view; a read still under way is for a thread no longer shown. */
+  function hide() {
+    shown = null;
+    reads++;
+    dropPending();
+    view.hidden = true;
+  }
+
+  /** Reads the shown thread again if its session has moved on since it was last read, unless the Peek is closed. */
+  function catchUp() {
+    if (shown !== null && !document.hidden && shown.lastActivity !== readActivity) void read(false);
+  }
+
+  /** Keeps the shown thread current from the latest Session list: a new title in the header, new steps read in. */
+  function follow(sessions: SessionSummary[]) {
+    const fresh = shown && sessions.find((session) => session.id === shown!.id);
+    if (!fresh) return;
+    shown = fresh;
+    drawHead(fresh);
+    catchUp();
+  }
+
+  // A working session changes every second: while the Peek is closed it isn't read, only on reopening.
+  document.addEventListener('visibilitychange', catchUp);
+  newSteps.addEventListener('click', resume);
+  // Reaching the newest step by scrolling resumes following too.
+  scroller.addEventListener('scroll', () => {
+    if (pending !== null && followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight)) resume();
+  });
+  byId('open-claude').addEventListener('click', async () => {
+    const opened = await peek.openClaude();
+    openNote.textContent = opened ? replyHint : 'Couldn’t open the Claude app. Is it installed?';
+  });
+
+  return { show, hide, follow, isShown: () => shown !== null };
+}

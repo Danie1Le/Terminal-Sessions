@@ -7,6 +7,7 @@ const api: PeekApi = {
     ipcRenderer.on(IPC.sessions, (_event, sessions) => listener(sessions));
   },
   thread: (id) => ipcRenderer.invoke(IPC.thread, id),
+  escape: () => ipcRenderer.send(IPC.escape),
   openClaude: () => ipcRenderer.invoke(IPC.openClaude),
 };
 
