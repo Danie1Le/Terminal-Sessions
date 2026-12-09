@@ -37,6 +37,11 @@ export interface Settings {
    * until the first-run consent screen gets an answer, then changed from Settings.
    */
   claudeHooks: boolean | null;
+  /**
+   * The hook events that yes covered (#62), so a version that installs more asks about only the new
+   * ones. Null when none were saved: a yes from before #62, which covered every event but SessionStart.
+   */
+  claudeHookEvents: string[] | null;
   /** The Theme the Peek, the Done card and Settings draw in, chosen in Settings (#59). */
   theme: Theme;
 }
@@ -61,12 +66,13 @@ function readSaved(file: string): Record<string, unknown> | null {
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
   // Keys an earlier version saved and nothing reads now (#8's `lastPage`, #6's `hookPort`) are
   // left in the file, unread, until a write carries them along with any other unknown key (#61).
-  const { edge, launchAtLogin, hotkey, claudeHooks, theme } = readSaved(file) ?? {};
+  const { edge, launchAtLogin, hotkey, claudeHooks, claudeHookEvents, theme } = readSaved(file) ?? {};
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     launchAtLogin: launchAtLogin !== false,
     hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
+    claudeHookEvents: Array.isArray(claudeHookEvents) && claudeHookEvents.every((event) => typeof event === 'string') ? claudeHookEvents : null,
     theme: isTheme(theme) ? theme : DEFAULT_THEME,
   };
 }
