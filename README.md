@@ -47,6 +47,8 @@ The Peek lists this computer's Code sessions, newest activity first: the title (
 
 The Peek only reads those files: it never writes, renames or deletes them, draws their text as plain text and never logs it. Nothing from them leaves the computer: the Peek's page may load nothing but its own files. A large transcript is read only at its start and end, lines it can't parse (such as one Claude Code is still writing) and entry types it doesn't know are skipped, and a file it can't read at all lists as `Untitled session` with a short note. See [ADR 0002](docs/adr/0002-peek-is-our-own-ui-over-local-agent-data.md).
 
+Earlier versions embedded claude.ai in the Peek and kept its sign-in in `Partitions/claude` in the app's userData folder; each start deletes that folder (a link there is removed, never followed) and logs it.
+
 ## Hotkey
 
 Ctrl+Shift+Space (Cmd+Shift+Space on macOS) opens the Peek from any app with the keyboard in it: Tab moves into the list and the arrow keys scroll it. Press it again, or Esc, to close it; keyboard focus goes back to the app you were in. Clicking away from a Peek the hotkey opened closes it like the mouse leaving does. On a Peek the mouse opened, the hotkey focuses it instead of closing it.

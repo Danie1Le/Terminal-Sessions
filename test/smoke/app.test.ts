@@ -40,6 +40,11 @@ const env = {
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
 const answered = { claudeHooks: false };
 writeFileSync(join(userData, 'settings.json'), JSON.stringify(answered));
+// What a build before #61 left: the embedded claude.ai's sign-in, beside another partition.
+const oldClaudeData = join(userData, 'Partitions', 'claude');
+mkdirSync(join(oldClaudeData, 'Network'), { recursive: true });
+writeFileSync(join(oldClaudeData, 'Network', 'Cookies'), 'old sign-in');
+mkdirSync(join(userData, 'Partitions', 'other'));
 
 /** The Electron executable, as the `electron` package exports it to Node. */
 const electronBinary = createRequire(import.meta.url)('electron') as string;
@@ -219,6 +224,11 @@ afterAll(async () => {
 describe('Indicator window', () => {
   it('runs in the test userData folder, not the user own', async () => {
     expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(userData);
+  });
+
+  it("deletes an earlier build's claude.ai sign-in data at start, and no other partition (#61)", async () => {
+    await expect.poll(() => existsSync(oldClaudeData), { timeout: 5_000 }).toBe(false);
+    expect(existsSync(join(userData, 'Partitions', 'other'))).toBe(true);
   });
 
   it('is created always-on-top, frameless and transparent at the primary display right edge on a fresh install', async () => {

@@ -18,6 +18,7 @@ import { createIndicatorWindow } from './indicator-window';
 import { handleFrom, isBoolean, isSessionId, isUndefined, onRectFrom, onSignalFrom } from './ipc-input';
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
+import { removeOldClaudeData } from './old-claude-data';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
 import { clickCaptureChange, pointerEvents, pointerRegions, type PointerRegions } from './pointer-regions';
@@ -56,6 +57,8 @@ if (process.argv.includes(HOOK_FLAG)) {
 else if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(() => {
   app.dock?.hide();
+  // Builds before #61 left the embedded claude.ai's sign-in on disk; nothing uses it now.
+  void removeOldClaudeData(app.getPath('userData'));
   const settingsFile = appSettingsFile();
   const settings = readSettings(settingsFile);
   syncLoginItem(settings.launchAtLogin, app);
