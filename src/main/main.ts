@@ -150,13 +150,13 @@ else app.whenReady().then(() => {
     checkStartHook();
     if (replying.running(id)) return update('failed', [], BUSY);
     if (!overlay.view().released.includes(id)) return update('failed', [], HELD);
-    replying.start(id);
+    const marker = replying.start(id);
     update('working');
     let steps: ThreadItem[] = [];
     void claudeCode
-      .send(id, text, (items) => update('working', (steps = items)))
+      .send(id, text, (items) => update('working', (steps = items)), marker)
       .then((problem) => {
-        const held = replying.end(id, problem === null);
+        const held = replying.end(id);
         update(problem === null ? 'done' : 'failed', steps, problem);
         // Its claude has exited, however it ended (done, killed, crashed, timed out): the app owned
         // it, so its Working goes, and unless another process opened the session meanwhile nothing
@@ -169,7 +169,7 @@ else app.whenReady().then(() => {
 
   /** Feeds one event to the state machine and draws the result. */
   function dispatch(event: OverlayEvent) {
-    replying.heard(event);
+    if (!replying.heard(event)) return; // A finished reply's late hook: its Working is gone already.
     overlay.dispatch(event);
     render();
   }

@@ -152,7 +152,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
    * A reply to session `id`, by the newest list: only to one it holds that a terminal ran, in the
    * folder its file names, never two at once. The id is only compared with listed file names.
    */
-  async function send(id: string, text: string, onSteps: Parameters<Provider['send']>[2]): Promise<string | null> {
+  async function send(id: string, text: string, onSteps: Parameters<Provider['send']>[2], marker?: string): Promise<string | null> {
     if (text.trim() === '') return NOTHING_TO_SEND;
     const seen = [...cache.values()].find(({ summary }) => summary.id === id);
     // Claude Code's ids are UUIDs: anything else (one reading as an option, `-p`) never reaches argv.
@@ -164,7 +164,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
       if (!(await runInTerminalThroughout(seen.file))) return TERMINAL_ONLY;
       const command = claude();
       if (command === null) return NOT_INSTALLED;
-      return await runReply({ claude: command, id, cwd: seen.cwd, text, env, timeoutMs, signal, onSteps });
+      return await runReply({ claude: command, id, cwd: seen.cwd, text, env, marker, timeoutMs, signal, onSteps });
     } finally {
       sending.delete(id);
     }

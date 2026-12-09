@@ -14,6 +14,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { parse, threadItems } from './claude-code-entries';
 import type { ThreadItem } from './provider';
+import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
 
 /** A program to run: an executable and the arguments that go before ours. */
 export interface ClaudeCommand {
@@ -91,6 +92,8 @@ export interface Run {
   cwd: string;
   text: string;
   env: NodeJS.ProcessEnv;
+  /** This send's marker (#62), set as REPLY_MARKER_ENV for claude's hooks to pass on. */
+  marker?: string;
   /** Stopped after this long, a timeout. */
   timeoutMs: number;
   /** Stops it early (the app quitting). */
@@ -100,11 +103,11 @@ export interface Run {
 }
 
 /** Runs one reply to the end. Never rejects: every way it can fail ends in a short note. */
-export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onSteps }: Run): Promise<RunEnd> {
+export function runReply({ claude, id, cwd, text, env, marker, timeoutMs, signal, onSteps }: Run): Promise<RunEnd> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(claude.command, [...claude.args, ...replyArgs(id)], { cwd, env: childEnv(env), shell: false, windowsHide: true, stdio: 'pipe', detached: process.platform !== 'win32' });
+      child = spawn(claude.command, [...claude.args, ...replyArgs(id)], { cwd, env: childEnv(env, marker), shell: false, windowsHide: true, stdio: 'pipe', detached: process.platform !== 'win32' });
     } catch {
       return resolve(NOT_STARTED); // Node refuses to start a .cmd or .bat without a shell (EINVAL).
     }
@@ -170,8 +173,10 @@ export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onStep
 }
 
 /** `env` without the variables a Claude Code session the app may have been started in passes on (inherited). */
-function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !inherited(name.toUpperCase())));
+function childEnv(env: NodeJS.ProcessEnv, marker: string | undefined): NodeJS.ProcessEnv {
+  // Only this send's own marker: one the app itself inherited would mark the wrong reply.
+  const kept = Object.entries(env).filter(([name]) => !inherited(name.toUpperCase()) && name.toUpperCase() !== REPLY_MARKER_ENV);
+  return Object.fromEntries(isReplyMarker(marker) ? [...kept, [REPLY_MARKER_ENV, marker]] : kept);
 }
 
 /**

@@ -28,7 +28,7 @@ let project: string;
 const log = () => join(scratch, 'calls.jsonl');
 const modeFile = () => join(scratch, 'mode.json');
 /** Every call the fake took, oldest first. */
-const calls = (): { args: string[]; cwd: string; stdin: string; claudeEnv: string[] }[] =>
+const calls = (): { args: string[]; cwd: string; stdin: string; claudeEnv: string[]; replyMarker: string | null }[] =>
   existsSync(log()) ? readFileSync(log(), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
 const setMode = (mode: object) => writeFileSync(modeFile(), JSON.stringify(mode));
 const transcript = () => join(configDir, 'projects', 'C--work-terminal-sessions', `${TERMINAL}.jsonl`);
@@ -58,11 +58,11 @@ function provider(options: Partial<ClaudeCodeOptions> = {}) {
 }
 
 /** Sends `text` to session `id`, keeping every set of steps the reply streamed. */
-async function send(id: string, text: string, options: Partial<ClaudeCodeOptions> = {}) {
+async function send(id: string, text: string, options: Partial<ClaudeCodeOptions> = {}, marker?: string) {
   const updates: ThreadItem[][] = [];
   const claude = provider(options);
   await claude.list(); // The Peek sends only to a session it listed.
-  const problem = await claude.send(id, text, (items) => updates.push(items));
+  const problem = await claude.send(id, text, (items) => updates.push(items), marker);
   return { problem, updates };
 }
 
@@ -95,6 +95,13 @@ describe('Claude Code Provider: send (#62)', () => {
 
   /** This test process's own environment less any CLAUDE* variable (the agent running it may set some). */
   const withoutClaude = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^CLAUDE/i.test(name)));
+
+  it("starts claude with the send's marker, which its hooks pass on, and none it inherited (#62)", async () => {
+    await send(TERMINAL, 'hi', { env: { ...withoutClaude, CLAUDE_CONFIG_DIR: configDir, FAKE_CLAUDE_LOG: log(), TERMINAL_SESSIONS_REPLY: 'ffffffffffffffff' } }, '0123456789abcdef');
+    await send(TERMINAL, 'hi', { env: { ...withoutClaude, CLAUDE_CONFIG_DIR: configDir, FAKE_CLAUDE_LOG: log(), TERMINAL_SESSIONS_REPLY: 'ffffffffffffffff' } });
+
+    expect(calls().map(({ replyMarker }) => replyMarker)).toEqual(['0123456789abcdef', null]);
+  });
 
   it('gives claude none of the variables a Claude Code host passes its children (session, messaging, child mark, entrypoint), only the user settings', async () => {
     await send(TERMINAL, 'hi', {
