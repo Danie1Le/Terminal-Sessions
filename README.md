@@ -6,122 +6,25 @@ Current state: the app starts with a tray / menu-bar icon (click it for Position
 
 ## Claude Code hooks
 
-Terminal-Sessions listens for Claude Code [http hooks](https://code.claude.com/docs/en/hooks) on `http://127.0.0.1:47615/hooks`. On first run a window lists exactly the entries it would add to your global Claude Code settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` if you set it) and asks:
+Terminal-Sessions gets Code session Status from Claude Code [command hooks](https://code.claude.com/docs/en/hooks) that run Terminal-Sessions itself for a moment (the forwarder; [ADR 0003](docs/adr/0003-hooks-run-the-app-as-a-forwarder.md)). On first run a window lists exactly the entries it would add to your global Claude Code settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` if you set it), says what they pass on, and asks:
 
-- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing; if you change `hookPort`, the next start moves the entries to the new port, and entries an older version added get the Remote Control header described after the entries below (entries you deleted by hand stay deleted; your own timeout, matcher, headers and env vars stay). Any `http` hook to `http://127.0.0.1:<port>/hooks` counts as Terminal-Sessions' own, so entries added by hand from below are taken over rather than doubled.
-- **Don't add** adds nothing (if any of Terminal-Sessions' entries are already there, say added by hand from below, it takes exactly those out), and the app works as before; Code sessions on this computer just don't color the dots. Closing the window or pressing Esc is the same as Don't add, so it isn't asked again; turn the hooks on later in Settings. Quitting the app while it is open isn't an answer: it asks again next start. Using the Settings switch while it is open answers it.
-- Settings… in the tray has a **Code session Status** switch showing whether the entries are in the file now: off removes exactly these entries (at any port) and nothing else; on adds them (also back after you deleted them by hand). If a start can't bring them up to date (a new `hookPort`, the Remote Control header), Settings says why.
+- **Add hooks** merges them in. Your other hooks under the same events, and every other setting, stay as they are, and the file as it was before Terminal-Sessions first changed it is kept beside it as `settings.json.terminal-sessions-backup`. Adding them again changes nothing. While the switch is on, each start points the entries at wherever the app now is, and turns an earlier version's `http` hooks (to `http://127.0.0.1:47615/hooks`, or to `/hooks` on another loopback port with the `X-Claude-Bridge-Session` header) into these, in place: entries you deleted by hand stay deleted, and your own timeout and matcher stay. While it is off, or before you have answered, each start takes those `http` hooks out instead (nothing listens on their port any more, so any program could take it), adds nothing, and logs it. Another program's `http` hook is left alone.
+- **Don't add** adds nothing (if any of Terminal-Sessions' entries are already there, an earlier version's included, it takes exactly those out), and the app works as before; Code sessions on this computer just don't color the dots. Closing the window or pressing Esc is the same as Don't add, so it isn't asked again; turn the hooks on later in Settings. Quitting the app while it is open isn't an answer: it asks again next start. Using the Settings switch while it is open answers it.
+- Settings… in the tray has a **Code session Status** switch showing whether the entries are in the file now: off removes exactly these entries (an earlier version's too) and nothing else; on adds them (also back after you deleted them by hand). If a start can't bring them up to date, or take an earlier version's out, Settings says why, and the tray menu and tooltip say `Code session hooks: couldn’t update your Claude Code settings (see Settings)` until it is fixed.
 - If the file isn't plain JSON (comments, trailing commas or a typo) or is read-only, nothing is written and the window or Settings says so.
-- Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries, forgets your answer so a reinstall asks again, and quits; exit code 1 with the reason if it couldn't): `npx electron . --remove-hooks` from a checkout. The packaged installers ([#11](https://github.com/Danie1Le/Terminal-Sessions/issues/11)) will run it on uninstall; until then, do it yourself. A running copy's Settings switch reads the file again when its window gains focus, so it shows Off after this.
+- Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries, forgets your answer so a reinstall asks again, and quits; exit code 1 with the reason if it couldn't): `npx electron . --remove-hooks` from a checkout. The packaged installers ([#11](https://github.com/Danie1Le/Terminal-Sessions/issues/11)) will run it on uninstall; until then, do it yourself, or Claude Code reports the hooks as failed once the app is gone. A running copy's Settings switch reads the file again when its window gains focus, so it shows Off after this.
 
-The entries, also how to add them by hand (merge into the `hooks` object; each event takes a list):
+The entries, for a packaged app on Windows (from a checkout, `command` is `node_modules\electron\dist\electron.exe` and `args` starts with the built `dist\main.js`; the consent window shows the exact ones). Each runs the program directly with its `args`, with no shell in between:
 
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "http",
-            "url": "http://127.0.0.1:47615/hooks",
-            "timeout": 5,
-            "headers": {
-              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
-            },
-            "allowedEnvVars": [
-              "CLAUDE_CODE_BRIDGE_SESSION_ID"
-            ]
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "http",
-            "url": "http://127.0.0.1:47615/hooks",
-            "timeout": 5,
-            "headers": {
-              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
-            },
-            "allowedEnvVars": [
-              "CLAUDE_CODE_BRIDGE_SESSION_ID"
-            ]
-          }
-        ]
-      }
-    ],
-    "StopFailure": [
-      {
-        "hooks": [
-          {
-            "type": "http",
-            "url": "http://127.0.0.1:47615/hooks",
-            "timeout": 5,
-            "headers": {
-              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
-            },
-            "allowedEnvVars": [
-              "CLAUDE_CODE_BRIDGE_SESSION_ID"
-            ]
-          }
-        ]
-      }
-    ],
-    "Notification": [
-      {
-        "matcher": "permission_prompt",
-        "hooks": [
-          {
-            "type": "http",
-            "url": "http://127.0.0.1:47615/hooks",
-            "timeout": 5,
-            "headers": {
-              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
-            },
-            "allowedEnvVars": [
-              "CLAUDE_CODE_BRIDGE_SESSION_ID"
-            ]
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "http",
-            "url": "http://127.0.0.1:47615/hooks",
-            "timeout": 5,
-            "headers": {
-              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
-            },
-            "allowedEnvVars": [
-              "CLAUDE_CODE_BRIDGE_SESSION_ID"
-            ]
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "http",
-            "url": "http://127.0.0.1:47615/hooks",
-            "timeout": 5,
-            "headers": {
-              "X-Claude-Bridge-Session": "$CLAUDE_CODE_BRIDGE_SESSION_ID"
-            },
-            "allowedEnvVars": [
-              "CLAUDE_CODE_BRIDGE_SESSION_ID"
-            ]
-          }
-        ]
-      }
-    ]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "C:\\…\\Terminal-Sessions.exe", "args": ["--terminal-sessions-hook", "C:\\Users\\you\\AppData\\Roaming\\terminal-sessions\\hook-channel"], "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "…same…", "args": ["…same…"], "timeout": 5 }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "…same…", "args": ["…same…"], "timeout": 5 }] }],
+    "Notification": [{ "matcher": "permission_prompt", "hooks": [{ "type": "command", "command": "…same…", "args": ["…same…"], "timeout": 5 }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "…same…", "args": ["…same…"], "timeout": 5 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "…same…", "args": ["…same…"], "timeout": 5 }] }]
   }
 }
 ```
@@ -131,12 +34,12 @@ The entries, also how to add them by hand (merge into the `hooks` object; each e
 - Pressing Esc to interrupt the Agent fires no hook, so that Code session stays Working (orange on hover) until its next prompt, reply or end.
 - A Code session that sends no hook for 30 minutes is forgotten, so one whose terminal was closed (no `SessionEnd`, e.g. while an Approval waited) stops coloring the dots.
 - A Done stays white until that Code session's next hook, its end or those 30 minutes. Opening the Peek doesn't clear it yet, and a reply that finishes while the Peek is open stays white too: the Session list doesn't show Status until [#60](https://github.com/Danie1Le/Terminal-Sessions/issues/60), which makes opening a session read it.
-- The Remote Control header: each entry sends `X-Claude-Bridge-Session`, which Claude Code fills from `CLAUDE_CODE_BRIDGE_SESSION_ID` (hence `allowedEnvVars`) with the Remote Control session id (`session_…`, the id in that Code session's claude.ai URL) while Remote Control is connected, and leaves empty otherwise (Claude Code 2.1.199 or later). It goes only to the endpoint on 127.0.0.1, and the app accepts nothing but a well-formed `session_` id. Since the Peek shows the Session list instead of claude.ai (#56) nothing uses it; it is kept for later Status work.
-- Code sessions are told apart by `session_id` and named after their title, or else the folder they run in.
-- `SessionStart` (discovery) is understood too, but Claude Code only allows command hooks there, and it changes nothing you can see yet, so it is left out.
-- While Terminal-Sessions isn't running, Claude Code reports these hooks as failed (non-blocking) and carries on.
-- The port is `hookPort` in `settings.json` in the app's userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). If another program has the port, the tray menu says so; set another `hookPort` in `settings.json` and restart; with the hooks on, the hook URLs follow (added by hand, change them too). If an edit leaves `settings.json` unreadable (not a JSON object; an empty file counts as empty and is simply written), the app runs on the defaults and never writes over it, so nothing it holds is lost; choices made meanwhile last until quit, and are saved again once the file is fixed.
-- Only this computer can reach the endpoint (it binds 127.0.0.1, so Windows Firewall has nothing to ask about). It refuses anything with a browser `Origin` header, a host name other than `127.0.0.1` / `localhost`, a non-JSON body or one over 1 MiB, so a web page can't post to it. There is no secret token in the URL: a program running as you could read one from the same settings files (see `src/main/hook-server.ts`).
+- What leaves the forwarder: Claude Code hands each hook the whole event (your prompt, each tool's input and output, the reply). The forwarder keeps only the Code session's `session_id`, the event name and `source` (how a Code session started, sent with `SessionStart`), the notification type, the reply's first line, the Code session's title and the name of its folder (not its path) and, while Remote Control is connected, the Remote Control id (`CLAUDE_CODE_BRIDGE_SESSION_ID`, Claude Code 2.1.199 or later; since the Peek shows the Session list (#56) nothing uses it yet), each cut to 500 characters. Nothing is logged.
+- Where it goes: to the running app only. On macOS and Linux that is a Unix socket in a folder only your account can enter; on Windows a named pipe, whose default ACL lets other accounts read but not write. Each message is sealed (AES-256-GCM) with a key the app makes afresh at each start and keeps in `hook-channel` in its userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). Only your account can read it: on macOS and Linux the folder is yours with mode 0700 and the key 0600 (the forwarder sends nothing from a folder that isn't); on Windows the app gives the folder an ACL of its own at each start, before it writes the key, with what it inherits from your profile folder removed and your account alone granted, and doesn't open the channel if it can't. Quit deletes the key. Another account that takes the pipe's name gets only ciphertext, and the app drops anything not sealed with its key. A program running as you can still read the key and post a fake Status, as it could read your transcripts anyway. Nothing listens on a network port, so Windows Firewall has nothing to ask about.
+- The forwarder always exits with code 0 and prints nothing but `{}` of its own (Electron on Windows prints a newline first), which Claude Code reads as no decision and no context; nothing it receives is ever passed back to Claude Code. After Quit it finds no key and ends at once. After a crash the key stays until the next start replaces it, so a hook connects to the old pipe or socket: with nothing there it ends at once; if another account has taken the pipe's name it gets ciphertext, and the hook can wait up to 2 s. Those 2 s count from when the forwarder has started and read the hook's input. Each hook adds about 0.1 s (the app's executable starting; about 0.4 s cold).
+- If the channel can't open (on Windows, also when the folder's ACL can't be set), the tray menu and tooltip say `Code session Status off: its hook channel couldn’t open` (the reason goes to the log).
+- `SessionStart` (discovery) is understood too, but it changes nothing you can see yet, so it is left out.
+- If an edit leaves the app's own `settings.json` unreadable (not a JSON object; an empty file counts as empty and is simply written), the app runs on the defaults and never writes over it, so nothing it holds is lost; choices made meanwhile last until quit, and are saved again once the file is fixed. The `hookPort` setting of earlier versions is no longer read.
 
 ## Session list
 
@@ -194,7 +97,7 @@ With the hooks set up, in a Code session on this computer:
 - Ask for something that needs an Approval and wait about 6 s: the Indicator comes back in blue, for about 4 s. Allow it: once the tool has run, touching the edge shows orange again.
 - Exit that Code session (or `/clear` it): its color no longer shows.
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
-- Start anything else on port 47615 before the app: the tray menu and tooltip say `Code session Status off: port 47615 is in use`.
+- Quit the app and send a prompt: the Code session carries on as usual, with no delay and no hook error. Start the app again: the next prompt colors the dots.
 - When a reply finishes, rest the pointer on its card: the Peek opens. Move away: the Indicator hides after about 4 s, and touching the edge still shows the dots white (opening the Peek doesn't clear a Done yet; see the hooks section).
 
 The hotkey (#5), by hand:
@@ -210,7 +113,7 @@ The hotkey (#5), by hand:
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
-- `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook endpoint (`hook-server.ts`) and adapter (`hook-adapter.ts`), the old claude.ai view (`claude-view.ts`, `claude-preload.ts`, `draft.ts`; unused since #56, removed by #61), the claude.ai page rules (`claude-policy.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
+- `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook forwarder (`hook-forwarder.ts`), channel (`hook-channel.ts`) and adapter (`hook-adapter.ts`), the old claude.ai view (`claude-view.ts`, `claude-preload.ts`, `draft.ts`; unused since #56, removed by #61), the claude.ai page rules (`claude-policy.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
 - `src/providers/` the Provider seam (`provider.ts`) and the Claude Code Provider, which reads its transcript files.
 - `src/shared/` the IPC contract between the main process and the overlay's pages.
 - `src/renderer/` the Indicator page, the Peek's Session list, the Settings page, `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the Peek's Theme tokens).
