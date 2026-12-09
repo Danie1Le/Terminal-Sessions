@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -258,12 +258,20 @@ async function peekSlideOnOpen(edge: Edge) {
   }, PEEK);
 }
 
+/** Whether the app under test has quit, as a test that restarts it can leave it if it fails midway. */
+let appClosed = true;
+
 /**
  * Starts the app, its requests and tray menus recorded (menu-entry.cjs), with the test's userData
  * folder and waits for the Indicator to show.
  */
 async function launch() {
   app = await launchCopy(userData);
+  appClosed = false;
+  const launched = app;
+  launched.once('close', () => {
+    if (app === launched) appClosed = true; // Not once a later launch has taken its place.
+  });
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
@@ -278,6 +286,22 @@ async function launch() {
 }
 
 beforeAll(() => launch());
+
+// A failed test can leave the app where no test starts from: the Peek open (or summoned by the
+// hotkey, which no pointer closes), the app's cursor on the dots, or the app closed mid-restart.
+// Put it back, so one failure fails only its own test (#97). A passing test is left as it ended:
+// a SEQUENTIAL describe's next test may go on from there.
+afterEach(async ({ task }) => {
+  if (task.result?.state !== 'fail') return;
+  if (appClosed) return launch();
+  if (await peekVisible()) {
+    await pressInPeek('Escape'); // Closes any open Peek, a summoned one too.
+    await vi.waitFor(async () => {
+      if (await peekVisible()) throw new Error('Peek still open');
+    });
+  }
+  await moveCursorAway();
+});
 
 afterAll(async () => {
   await app?.close();
