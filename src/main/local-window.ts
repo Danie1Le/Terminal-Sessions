@@ -69,5 +69,10 @@ export function createLocalWindow(spec: LocalWindowSpec, onClosed: (quitting: bo
   /** Whether `contents` is this window's page, the only page allowed on its IPC channels. */
   const isPage = isPageOf(() => win);
 
-  return { open, close, isPage };
+  /** Sends to the page while the window is open; nothing when it is closed. */
+  function send(channel: string, ...args: unknown[]) {
+    if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+  }
+
+  return { open, close, isPage, send };
 }
