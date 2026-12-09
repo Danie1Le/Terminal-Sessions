@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addHooks, claudeSettingsFile, hookEntries, removeHooks, updateHooks } from './hook-installer';
+import { addHooks, claudeSettingsFile, hasOurHook, hookEntries, removeHooks, updateHooks } from './hook-installer';
 
 /** The forwarder as a packaged app on Windows would run it (#65). */
 const FWD = { command: 'C:\\Apps\\Terminal-Sessions.exe', args: ['--terminal-sessions-hook', 'C:\\Users\\me\\AppData\\Roaming\\terminal-sessions\\hook-channel'] };
@@ -16,6 +16,7 @@ const oldHttpOurs = (port = 47615) => ({ hooks: [{ type: 'http', url: `http://12
 
 /** What install adds to an empty file (README "Claude Code hooks"). */
 const ENTRIES = {
+  SessionStart: [ours()],
   UserPromptSubmit: [ours()],
   Stop: [ours()],
   StopFailure: [ours()],
@@ -44,6 +45,9 @@ const addedText = (text: string) => changedText(addHooks(text, FWD));
 /** `hooks` without its Stop entry, as a user who opted out of Done alone would leave it. */
 const withoutStop = <T extends { Stop?: unknown }>({ Stop: _, ...rest }: T) => rest;
 
+/** `hooks` without its SessionStart entry, as every version before #62 installed them. */
+const withoutStart = <T extends { SessionStart?: unknown }>({ SessionStart: _, ...rest }: T) => rest;
+
 /** Our Notification entry as a user might tune it: wider matcher, longer timeout, a status message. */
 const TUNED = { matcher: 'permission_prompt|idle_prompt', hooks: [{ type: 'command', ...FWD, timeout: 30, statusMessage: 'Telling Terminal-Sessions' }] };
 
@@ -54,6 +58,13 @@ describe('hookEntries', () => {
 });
 
 describe('addHooks', () => {
+  it('adds only the events it is given, beside ours already there (#62: what a newer version asks about)', () => {
+    const before = { model: 'opus', hooks: withoutStart(ENTRIES) };
+
+    expect(changed(addHooks(JSON.stringify(before), FWD, ['SessionStart']))).toEqual({ model: 'opus', hooks: { ...withoutStart(ENTRIES), SessionStart: ENTRIES.SessionStart } });
+    expect(changed(addHooks(null, FWD, ['SessionStart']))).toEqual({ hooks: { SessionStart: ENTRIES.SessionStart } });
+  });
+
   it('creates the settings with just the hooks when there is no file', () => {
     expect(changed(addHooks(null, FWD))).toEqual({ hooks: ENTRIES });
   });
@@ -83,6 +94,7 @@ describe('addHooks', () => {
         Stop: [before.hooks.Stop[0], ours()],
         PreToolUse: before.hooks.PreToolUse,
         Notification: [before.hooks.Notification[0], { matcher: 'permission_prompt', ...ours() }],
+        SessionStart: [ours()],
         UserPromptSubmit: [ours()],
         StopFailure: [ours()],
         PostToolUse: [ours()],
@@ -133,7 +145,7 @@ describe('addHooks', () => {
   it('keeps the file indentation, line endings and final newline', () => {
     const text = addedText('{\r\n    "model": "opus"\r\n}\r\n');
 
-    expect(text.startsWith('{\r\n    "model": "opus",\r\n    "hooks": {\r\n        "UserPromptSubmit"')).toBe(true);
+    expect(text.startsWith('{\r\n    "model": "opus",\r\n    "hooks": {\r\n        "SessionStart"')).toBe(true);
     expect(text.endsWith('}\r\n')).toBe(true);
     expect(text.replace(/\r\n/g, '')).not.toContain('\n');
   });
@@ -282,8 +294,8 @@ describe('updateHooks (each start, with hooks on)', () => {
 });
 
 describe('upgrading the http entries of earlier versions in place (#65)', () => {
-  it('replaces each http handler of ours with the command hook, at start', () => {
-    expect(changed(updateHooks(JSON.stringify({ hooks: HTTP_ENTRIES }), FWD))).toEqual({ hooks: ENTRIES });
+  it('replaces each http handler of ours with the command hook, at start, adding no event they lacked', () => {
+    expect(changed(updateHooks(JSON.stringify({ hooks: HTTP_ENTRIES }), FWD))).toEqual({ hooks: withoutStart(ENTRIES) });
   });
 
   it('upgrades the #7 shape and any port alike', () => {
@@ -303,7 +315,7 @@ describe('upgrading the http entries of earlier versions in place (#65)', () => 
     const mine = { hooks: [{ type: 'command', command: 'say done' }] };
     const before = { hooks: { ...withoutStop(HTTP_ENTRIES), SessionEnd: [mine, httpOurs()] } };
 
-    expect(changed(updateHooks(JSON.stringify(before), FWD))).toEqual({ hooks: { ...withoutStop(ENTRIES), SessionEnd: [mine, ours()] } });
+    expect(changed(updateHooks(JSON.stringify(before), FWD))).toEqual({ hooks: { ...withoutStop(withoutStart(ENTRIES)), SessionEnd: [mine, ours()] } });
   });
 
   it('keeps the matcher and timeout the user set; the http-only headers and env vars go', () => {
@@ -331,5 +343,21 @@ describe('claudeSettingsFile', () => {
 
   it('follows CLAUDE_CONFIG_DIR, as Claude Code does', () => {
     expect(claudeSettingsFile({ CLAUDE_CONFIG_DIR: '/tmp/cc' }, '/home/dan')).toMatch(/^[\\/]tmp[\\/]cc[\\/]settings\.json$/);
+  });
+});
+
+describe('hasOurHook (#62)', () => {
+  it('finds our handler on an event, where install or an upgrade left it', () => {
+    expect(hasOurHook(addedText('{}'), 'SessionStart')).toBe(true);
+    expect(hasOurHook(JSON.stringify({ hooks: { SessionStart: [TUNED] } }), 'SessionStart')).toBe(true);
+  });
+
+  it('finds none where the event is missing, holds only the user hooks, or the file is no settings', () => {
+    expect(hasOurHook(JSON.stringify({ hooks: withoutStart(ENTRIES) }), 'SessionStart')).toBe(false);
+    expect(hasOurHook(JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'say hi' }] }] } }), 'SessionStart')).toBe(false);
+    expect(hasOurHook(JSON.stringify({ hooks: { SessionStart: [httpOurs()] } }), 'SessionStart')).toBe(false);
+    for (const text of [null, '', 'not json', '[]', '{"hooks": 3}', '{"hooks": {"SessionStart": 3}}', '{"hooks": {"SessionStart": [null, 1]}}']) {
+      expect(hasOurHook(text, 'SessionStart'), String(text)).toBe(false);
+    }
   });
 });

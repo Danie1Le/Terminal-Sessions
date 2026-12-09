@@ -78,17 +78,34 @@ const holdsOurs = (group: unknown) => holds(group, isOurs);
  * Adds our hooks for `forwarder` to the settings `text` (null: no file), keeping everything else.
  * Idempotent. An event that already holds one of ours keeps it where it is, as the user may have
  * tuned it (timeout, matcher, a group shared with their own hooks); it is only brought up to date
- * (updatedTo).
+ * (updatedTo). Only the `events` given, if any: a newer version adds just the events the user
+ * agreed to since (#62), and leaves the rest as they are.
  */
-export function addHooks(text: string | null, forwarder: ForwarderCommand): SettingsChange {
+export function addHooks(text: string | null, forwarder: ForwarderCommand, events: readonly string[] = INSTALLED_HOOK_EVENTS): SettingsChange {
   return change(text, (settings, hooks) => {
     for (const [event, [wanted]] of Object.entries(hookEntries(forwarder))) {
+      if (!events.includes(event)) continue;
       const groups = hooks[event] ?? [];
       if (!Array.isArray(groups)) return `hooks.${event} is not a list`;
       hooks[event] = groups.some(holdsOurs) ? updatedTo(groups, forwarder) : [...groups, wanted];
     }
     settings.hooks = hooks;
   });
+}
+
+/**
+ * Whether the settings `text` (null: no file) runs our forwarder on `event`, as install or an
+ * upgrade leaves it. False for anything that isn't settings JSON. The Peek replies only while our
+ * SessionStart hook is there (#62): without it, a session opened again would go unheard.
+ */
+export function hasOurHook(text: string | null, event: string): boolean {
+  try {
+    const settings: unknown = JSON.parse(text?.replace(/^﻿/, '') ?? 'null');
+    const groups = isObject(settings) && isObject(settings.hooks) ? settings.hooks[event] : null;
+    return Array.isArray(groups) && groups.some((group) => holds(group, (handler) => isObject(handler) && isCurrent(handler)));
+  } catch {
+    return false;
+  }
 }
 
 /** Takes our hooks, of this version or an earlier one, out of the settings `text`, and nothing else. */

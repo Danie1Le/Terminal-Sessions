@@ -2263,7 +2263,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     expect(edges.map(([status]) => status)).toContain('done');
     expect(edges.filter(([, shadow]) => shadow !== 'none')).toEqual([]);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
-    expect(Object.keys(entries.hooks)).toEqual(['UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
+    expect(Object.keys(entries.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
     // This executable as the forwarder, in exec form; from a checkout, Electron runs the built main.js.
     expect(entries.hooks.Notification).toEqual([
       {
@@ -2515,6 +2515,106 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     } finally {
       chmodSync(claudeFile, 0o644);
     }
+  });
+});
+
+// Sequential: one install from before #62 is asked, put off, quit on, asked again, then says yes.
+describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
+  // An install of its own whose yes came before SessionStart was installed, in the temp Claude config.
+  const oldData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+  let old: ElectronApplication | undefined;
+  let claudeBefore: string | null;
+  const hook = (extra: object = {}) => ({
+    ...extra,
+    hooks: [{ type: 'command', command: electronBinary, args: [join(import.meta.dirname, '..', '..', 'dist', 'main.js'), '--terminal-sessions-hook', join(oldData, 'hook-channel')], timeout: 5 }],
+  });
+  /** The Claude Code settings as a yes from before #62 left them, beside a hook of the user's own. */
+  const before62 = `${JSON.stringify(
+    {
+      model: 'opus',
+      hooks: {
+        UserPromptSubmit: [hook()],
+        Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }, hook()],
+        StopFailure: [hook()],
+        Notification: [hook({ matcher: 'permission_prompt' })],
+        PostToolUse: [hook()],
+        SessionEnd: [hook()],
+      },
+    },
+    null,
+    2,
+  )}\n`;
+  const consentOpen = () => old!.windows().some((p) => p.url().endsWith('consent.html'));
+  const saved = () => JSON.parse(readFileSync(join(oldData, 'settings.json'), 'utf8'));
+  /** Clicks a consent button that closes the window, in page (Playwright's click fails if the page closes under it). */
+  const answer = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
+
+  beforeAll(() => {
+    claudeBefore = existsSync(claudeFile) ? readFileSync(claudeFile, 'utf8') : null;
+    writeFileSync(claudeFile, before62);
+    writeFileSync(join(oldData, 'settings.json'), JSON.stringify({ claudeHooks: true }));
+  });
+  afterAll(async () => {
+    await old?.close();
+    rmSync(oldData, { recursive: true, force: true });
+    if (claudeBefore === null) rmSync(claudeFile, { force: true });
+    else writeFileSync(claudeFile, claudeBefore);
+  });
+
+  it('asks about only the new SessionStart entry, writing nothing; Not now changes nothing', async () => {
+    old = await launchCopy(oldData);
+    const consent = await windowOf(old, 'consent.html');
+
+    await expect.poll(() => consent.locator('#title').textContent()).toBe('Add the new Code session hooks?');
+    expect(Object.keys(JSON.parse((await consent.locator('#json').textContent())!).hooks)).toEqual(['SessionStart']);
+    expect(await consent.locator('.entry .event').allTextContents()).toEqual(['SessionStart']);
+    expect(await consent.locator('#decline').textContent()).toBe('Not now');
+    expect(await consent.locator('#accept').textContent()).toBe('Add');
+    expect(await consent.locator('#closing').textContent()).toMatch(/same as Not now: nothing changes, and Terminal-Sessions asks again next start/);
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
+
+    await answer(consent, '#decline');
+
+    await expect.poll(consentOpen).toBe(false);
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
+    expect(saved()).toEqual({ claudeHooks: true });
+  });
+
+  it('asks again next start; quitting while it asks is no answer, and closing it is Not now', async () => {
+    await old!.close();
+    old = await launchCopy(oldData);
+    await windowOf(old, 'consent.html');
+    await old.close(); // Quit with it open.
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
+
+    old = await launchCopy(oldData);
+    const consent = await windowOf(old, 'consent.html');
+    await consent.evaluate(() => window.close());
+    await expect.poll(consentOpen).toBe(false);
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
+    expect(saved()).toEqual({ claudeHooks: true });
+  });
+
+  it('Add adds just SessionStart, leaves every other hook as it was, and is not asked again', async () => {
+    await old!.close();
+    old = await launchCopy(oldData);
+    const consent = await windowOf(old, 'consent.html');
+    await expect.poll(() => consent.locator('#accept').isEnabled()).toBe(true);
+
+    await answer(consent, '#accept');
+
+    await expect.poll(consentOpen).toBe(false);
+    const { SessionStart, ...rest } = JSON.parse(readFileSync(claudeFile, 'utf8')).hooks;
+    expect(SessionStart).toEqual([hook()]);
+    expect(rest).toEqual(JSON.parse(before62).hooks);
+    expect(existsSync(`${claudeFile}.terminal-sessions-backup`)).toBe(true);
+    expect(saved().claudeHookEvents).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
+
+    await old.close();
+    old = await launchCopy(oldData);
+    await windowOf(old, 'indicator.html');
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(consentOpen()).toBe(false);
   });
 });
 

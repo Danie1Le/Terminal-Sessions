@@ -36,11 +36,11 @@ const MOVED = { command: '/moved/terminal-sessions', args: ['--terminal-sessions
 /** An http hook as earlier versions added it (#6-#8). */
 const OLD_HTTP = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47615/hooks', timeout: 5 }] }] } });
 
-const choice = (saved: boolean | null, forwarder = FWD, saves = true) => {
+const choice = (saved: boolean | null, forwarder = FWD, saves = true, savedEvents: string[] | null = null) => {
   const save = vi.fn(() => saves);
   const log = vi.fn();
   const onStartupProblem = vi.fn();
-  return { save, log, onStartupProblem, hooks: createHookChoice({ file, forwarder, saved, save, log, onStartupProblem }) };
+  return { save, log, onStartupProblem, hooks: createHookChoice({ file, forwarder, saved, savedEvents, save, log, onStartupProblem }) };
 };
 /** The command each of our handlers in the file runs. */
 const ourHandlers = () => JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(/"command":"[^"]*","args":\["--terminal-sessions-hook"/g) ?? [];
@@ -61,8 +61,8 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourHandlers()).toHaveLength(6);
-    expect(save).toHaveBeenCalledWith({ claudeHooks: true });
+    expect(ourHandlers()).toHaveLength(7);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ claudeHooks: true }));
   });
 
   it('declining with none of ours there writes nothing, and saves the choice', () => {
@@ -267,8 +267,8 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourHandlers()).toHaveLength(6);
-    expect(save).toHaveBeenCalledWith({ claudeHooks: true });
+    expect(ourHandlers()).toHaveLength(7);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ claudeHooks: true }));
   });
 
   it('shows on when our entries are in the file, whatever the saved choice', () => {
@@ -384,5 +384,106 @@ describe('removeHooksAndForget (--remove-hooks)', () => {
     expect(result.code).toBe(1);
     expect(result.message).toMatch(/couldn't clear the saved choice/);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+  });
+});
+
+describe('startHooked (#62)', () => {
+  it('says whether our SessionStart hook is in the file now, read afresh each time', () => {
+    const { hooks } = choice(null);
+    expect(hooks.startHooked()).toBe(false);
+
+    hooks.turn(true);
+    expect(hooks.startHooked()).toBe(true);
+
+    // Taken out by hand, the rest of ours left: an install from before #62 looks the same.
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    delete settings.hooks.SessionStart;
+    writeFileSync(file, JSON.stringify(settings));
+    expect(hooks.startHooked()).toBe(false);
+
+    hooks.turn(false);
+    expect(hooks.startHooked()).toBe(false);
+  });
+
+  it('is false for a file it cannot read', () => {
+    writeFileSync(file, '{ "hooks": { "SessionStart": [ // a comment');
+    expect(choice(true).hooks.startHooked()).toBe(false);
+  });
+});
+
+describe('a newer version that installs more hook events (#62)', () => {
+  const ALL = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'];
+  /** The file as a yes from before #62 left it: every one of ours but SessionStart. */
+  function installedBefore62() {
+    choice(null).hooks.turn(true);
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    delete settings.hooks.SessionStart;
+    writeFileSync(file, JSON.stringify(settings));
+    return readFileSync(file, 'utf8');
+  }
+
+  it('asks about only the events the yes did not cover, without writing anything', () => {
+    const before = installedBefore62();
+    const { hooks } = choice(true);
+
+    expect(hooks.newEvents()).toEqual(['SessionStart']);
+    expect(Object.keys(hooks.status().newEntries ?? {})).toEqual(['SessionStart']);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('adds just those on yes, beside the rest as they are, and saves that the yes now covers every event', () => {
+    installedBefore62();
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    settings.hooks.Stop[0].hooks[0].timeout = 9; // Tuned by the user: stays.
+    writeFileSync(file, JSON.stringify(settings));
+    const { hooks, save } = choice(true);
+
+    expect(hooks.addNew()).toMatchObject({ on: true, problem: null, newEntries: null });
+
+    const after = JSON.parse(readFileSync(file, 'utf8'));
+    expect(Object.keys(after.hooks)).toEqual([...Object.keys(settings.hooks), 'SessionStart']);
+    expect(after.hooks.Stop[0].hooks[0].timeout).toBe(9);
+    expect(ourHandlers()).toHaveLength(7);
+    expect(save).toHaveBeenCalledWith({ claudeHookEvents: ALL });
+    expect(hooks.startHooked()).toBe(true);
+  });
+
+  it('asks nothing with the choice off or not made, once the yes covers every event, or with the new ones there already', () => {
+    installedBefore62();
+    expect(choice(false).hooks.newEvents()).toEqual([]);
+    expect(choice(null).hooks.newEvents()).toEqual([]);
+    expect(choice(true, FWD, true, ALL).hooks.newEvents()).toEqual([]);
+    expect(choice(true, FWD, true, ALL).hooks.status().newEntries).toBeNull();
+
+    choice(null).hooks.turn(true); // Every one of ours there, SessionStart too (turned off and on).
+    expect(choice(true).hooks.newEvents()).toEqual([]);
+  });
+
+  it('asks nothing when the user took every one of ours out by hand: those stay out (#7)', () => {
+    installedBefore62();
+    writeFileSync(file, JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }));
+    expect(choice(true).hooks.newEvents()).toEqual([]);
+  });
+
+  it('asks nothing when the file cannot be read: nothing would be added to it', () => {
+    writeFileSync(file, '{ "hooks": { "Stop": [ // a comment');
+    expect(choice(true).hooks.newEvents()).toEqual([]);
+  });
+
+  it('a yes covers every event: later versions ask only about what they add', () => {
+    const { hooks, save } = choice(null);
+    hooks.turn(true);
+    expect(save).toHaveBeenCalledWith({ claudeHooks: true, claudeHookEvents: ALL });
+  });
+
+  it('says why, and saves nothing, when the new ones cannot be added', () => {
+    const before = installedBefore62();
+    const { hooks, save } = choice(true);
+    rename.blocked = file;
+
+    expect(hooks.addNew().problem).toMatch(/EPERM/);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(save).not.toHaveBeenCalled();
+    expect(hooks.newEvents()).toEqual(['SessionStart']);
   });
 });

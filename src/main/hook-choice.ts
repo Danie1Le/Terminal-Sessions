@@ -1,6 +1,7 @@
 import type { HooksStatus } from '../shared/ipc';
 import type { ForwarderCommand } from './hook-forwarder';
-import { addHooks, hookEntries, removeHooks, removeOldHooks, updateHooks } from './hook-installer';
+import { INSTALLED_HOOK_EVENTS } from './hook-adapter';
+import { addHooks, hasOurHook, hookEntries, removeHooks, removeOldHooks, updateHooks } from './hook-installer';
 import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
 import { clearSetting, type Settings } from './settings';
 
@@ -12,8 +13,10 @@ export interface HookChoiceDeps {
   forwarder: ForwarderCommand;
   /** The choice saved so far; null until the consent screen is answered. */
   saved: boolean | null;
+  /** The hook events the saved yes covered (Settings.claudeHookEvents); null: a yes from before #62. */
+  savedEvents?: string[] | null;
   /** Saves a new choice to the app's settings; false if it couldn't. */
-  save(changes: Pick<Settings, 'claudeHooks'>): boolean;
+  save(changes: Partial<Pick<Settings, 'claudeHooks' | 'claudeHookEvents'>>): boolean;
   /** Told each time a failed start-up update starts or stops standing (null), so the tray can say so. */
   onStartupProblem?(problem: string | null): void;
   /** Where a start-up change worth knowing about is logged. */
@@ -23,6 +26,9 @@ export interface HookChoiceDeps {
 /** Shown when the Claude Code settings agree with a choice the app's own settings couldn't keep. */
 const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it applies until the app quits.";
 
+/** The events a yes from before #62 covered: every one installed then (SessionStart came with #62). */
+const EVENTS_BEFORE_62: readonly string[] = INSTALLED_HOOK_EVENTS.filter((event) => event !== 'SessionStart');
+
 /**
  * The user's yes or no to Terminal-Sessions' Claude Code hooks (#7), shared by the first-run consent
  * screen and Settings. The choice is saved only once the Claude Code settings file agrees with it,
@@ -30,8 +36,9 @@ const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it ap
  * Its status shows what the file holds, read afresh each time, so Settings is right after entries
  * were taken out by hand or by `--remove-hooks` (#47 review).
  */
-export function createHookChoice({ file, forwarder, saved, save, onStartupProblem, log = console.info }: HookChoiceDeps) {
+export function createHookChoice({ file, forwarder, saved, savedEvents = null, save, onStartupProblem, log = console.info }: HookChoiceDeps) {
   let on = saved;
+  let agreed = savedEvents ?? EVENTS_BEFORE_62;
   /**
    * Why the start-up update (where the app is; an earlier version's http hooks upgraded, or taken
    * out while off) failed, shown in Settings and the tray until a change goes through or the file
@@ -67,13 +74,29 @@ export function createHookChoice({ file, forwarder, saved, save, onStartupProble
    */
   function status(problem: string | null = null): HooksStatus {
     const seen = inFile();
-    return { on: seen.on ?? on, file, entries, problem: problem ?? standing ?? seen.problem };
+    const added = newEvents();
+    const newEntries = added.length > 0 ? Object.fromEntries(added.map((event) => [event, entries[event]])) : null;
+    return { on: seen.on ?? on, file, entries, newEntries, problem: problem ?? standing ?? seen.problem };
+  }
+
+  /**
+   * With hooks on, the events this version installs that the saved yes didn't cover and the file
+   * doesn't hold already (#62), in install order: what the consent screen asks about on its own.
+   * None when the file can't be read, as nothing could be added to it.
+   */
+  function newEvents(): string[] {
+    if (on !== true) return [];
+    const read = readSettingsFile(file);
+    // None of ours left (taken out by hand, #7): those stay out, so nothing is asked either.
+    if (!read.ok || removeHooks(read.text).kind !== 'changed') return [];
+    return INSTALLED_HOOK_EVENTS.filter((event) => !agreed.includes(event) && !hasOurHook(read.text, event));
   }
 
   /** Notes the choice and saves it; the status says so if it couldn't be saved. */
   function record(next: boolean): HooksStatus {
     on = next;
-    return status(save({ claudeHooks: next }) ? null : UNSAVED);
+    if (next) agreed = [...INSTALLED_HOOK_EVENTS];
+    return status(save(next ? { claudeHooks: true, claudeHookEvents: [...INSTALLED_HOOK_EVENTS] } : { claudeHooks: false }) ? null : UNSAVED);
   }
 
   /** Adds (true) or removes (false) exactly our entries, then saves the choice. */
@@ -86,7 +109,28 @@ export function createHookChoice({ file, forwarder, saved, save, onStartupProble
 
   return {
     status: () => status(),
+    /**
+     * Whether our SessionStart hook is in the file now (#62): the Peek replies to a session only
+     * while it is, so a session opened again in a terminal is heard. Installs from before #62 lack it
+     * until the user adds it when asked at start (or turns hooks off and on).
+     */
+    startHooked(): boolean {
+      const read = readSettingsFile(file);
+      return read.ok && hasOurHook(read.text, 'SessionStart');
+    },
     turn,
+    newEvents,
+    /**
+     * Yes to a newer version's events (#62): adds just those (the rest stay as they are), the same
+     * way and with the same backup as a first yes, then saves that the yes covers every event.
+     */
+    addNew(): HooksStatus {
+      const adding = newEvents();
+      const result = changeSettingsFile(file, (text) => addHooks(text, forwarder, adding));
+      if (!result.ok) return status(result.problem);
+      agreed = [...INSTALLED_HOOK_EVENTS];
+      return status(save({ claudeHookEvents: [...INSTALLED_HOOK_EVENTS] }) ? null : UNSAVED);
+    },
     /**
      * No on the consent screen, or closing it unanswered: takes out any of our entries first (a yes
      * whose choice couldn't be saved, or entries added by hand), so a saved no always means none are
