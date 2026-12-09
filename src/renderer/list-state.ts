@@ -25,12 +25,15 @@ export function moveSelection(key: string, index: number, count: number): number
 /** Each Status as a row says it in words, so it never rests on colour alone; Idle says nothing. */
 const STATUS_LABEL: Record<Status, string> = { idle: '', working: 'Working', 'needs-approval': 'Needs approval', done: 'Done' };
 
+/** Session `id`'s Status in `statuses` (OverlayView.statuses), Idle when it isn't there. */
+export const statusOf = (id: string, statuses: OverlayView['statuses']): Status => (Object.hasOwn(statuses, id) ? statuses[id] : 'idle');
+
 /**
  * What a session's row says of its Status (#60): the Status from `statuses` (OverlayView.statuses;
  * Idle when it isn't there), its label, and for a Done row the reply's preview, so it reads from the list.
  */
 export function rowStatus(session: Pick<SessionSummary, 'id' | 'preview'>, statuses: OverlayView['statuses']) {
-  const status: Status = Object.hasOwn(statuses, session.id) ? statuses[session.id] : 'idle';
+  const status = statusOf(session.id, statuses);
   return { status, label: STATUS_LABEL[status], preview: status === 'done' ? session.preview : null };
 }
 
@@ -40,7 +43,7 @@ export function rowStatus(session: Pick<SessionSummary, 'id' | 'preview'>, statu
  * and its newest reply is on screen: a reply held back behind "New steps" isn't read until it is shown.
  */
 export function doneToRead(shownId: string | null, replyOnScreen: boolean, peekOpen: boolean, statuses: OverlayView['statuses']): string | null {
-  return shownId !== null && replyOnScreen && peekOpen && Object.hasOwn(statuses, shownId) && statuses[shownId] === 'done' ? shownId : null;
+  return shownId !== null && replyOnScreen && peekOpen && statusOf(shownId, statuses) === 'done' ? shownId : null;
 }
 
 /** Where a session lives, as its row and its thread's header say it: "Claude Code · portfolio-site". */
