@@ -222,7 +222,7 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
 
   it('when claude crashes midway', async () => {
     setMode({ mode: 'crash' });
-    expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code stopped before the reply was done (exit code 3)');
+    expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code stopped before it was done (exit code 3)');
   });
 
   it('when claude exits with an error: the first line it wrote to stderr says why', async () => {
@@ -230,12 +230,12 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
     expect((await send(TERMINAL, 'hi')).problem).toBe('Error: something went wrong');
 
     setMode({ mode: 'exit', stderr: '' });
-    expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code stopped before the reply was done (exit code 2)');
+    expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code stopped before it was done (exit code 2)');
   });
 
   it('when claude gives an error it does not know: the first line of its stderr, at most 200 characters, else a short note', async () => {
     setMode({ mode: 'error' });
-    expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code couldn’t finish the reply');
+    expect((await send(TERMINAL, 'hi')).problem).toBe('Claude Code couldn’t finish');
 
     setMode({ mode: 'error', stderr: '\n  \r\n  Rate limited: try again in 5 minutes  \r\nat line 2\n' });
     expect((await send(TERMINAL, 'hi')).problem).toBe('Rate limited: try again in 5 minutes');
@@ -249,7 +249,7 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
     const claude = provider({ timeoutMs: 500 });
     await claude.list();
 
-    expect(await claude.send(TERMINAL, 'hi', () => {})).toBe('No answer in time, so the reply was stopped');
+    expect(await claude.send(TERMINAL, 'hi', () => {})).toBe('No answer in time, so Claude Code was stopped');
     setMode({ reply: 'Back.' });
     expect(await claude.send(TERMINAL, 'again', () => {})).toBeNull();
   });
@@ -260,7 +260,7 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
     const claude = provider({ timeoutMs: 1_000 });
     await claude.list();
 
-    expect(await claude.send(TERMINAL, 'hi', () => {})).toBe('No answer in time, so the reply was stopped');
+    expect(await claude.send(TERMINAL, 'hi', () => {})).toBe('No answer in time, so Claude Code was stopped');
     const tool = Number(readFileSync(toolPidFile, 'utf8'));
     const running = () => {
       try {
@@ -286,7 +286,7 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
     const sent = claude.send(TERMINAL, 'hi', () => {});
     setTimeout(() => quit.abort(), 300);
 
-    expect(await sent).toBe('The reply was stopped');
+    expect(await sent).toBe('Claude Code was stopped');
   });
 });
 

@@ -2130,7 +2130,7 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
 
     await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 5_000 }).toBe('idle');
     await row(REPLY.title).click();
-    expect(await replyNote()).toBe('Claude Code stopped before the reply was done (exit code 3)');
+    expect(await replyNote()).toBe('Claude Code stopped before it was done (exit code 3)');
     expect(await composerVisible()).toBe(true);
     expect(await peekPage().locator('#reply').inputValue()).toBe('Try once more');
   });

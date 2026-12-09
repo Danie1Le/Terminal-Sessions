@@ -9,13 +9,14 @@
 // on stdout, as FAKE_CLAUDE_MODE_FILE (a JSON file, read at each call) says; without one it replies
 // "OK". A new session's transcript is written as the real one writes it: the prompt at once, then
 // each step as it streams, in projects/<the folder, each character not a letter or digit made `-`>;
-// only under CLAUDE_CONFIG_DIR, never a real ~/.claude, and never in the modes that end before a
-// prompt is taken (signed-out, error, exit). The modes:
+// only under CLAUDE_CONFIG_DIR, never a real ~/.claude. Signed out, the prompt is still written, as
+// the real one writes it (#64 real check); error and exit write nothing. The modes:
 //   { "mode": "reply", "reply": "text", "delayMs": 300 }  streams the reply in two parts, `delayMs`
 //       apart, and appends the prompt and the reply to the session's transcript, but only under
 //       CLAUDE_CONFIG_DIR: never a real ~/.claude
 //   { "mode": "signed-out" }  ends with an error result asking to log in, exit code 1
-//   { "mode": "crash", "delayMs": 0 }  streams a start, then dies after `delayMs` with exit code 3 and no result
+//   { "mode": "crash", "delayMs": 0 }  streams a start (a new session writes one step), then dies after `delayMs`
+//       with exit code 3 and no result
 //   { "mode": "exit", "stderr": "text" }  writes `stderr` (default "Error: something went wrong") and exits with code 2
 //   { "mode": "error", "stderr": "text" }  ends with an error result that is no sign-in problem, writes `stderr`
 //       (default none), exit code 1
@@ -80,7 +81,8 @@ async function run() {
   }
   out({ type: 'system', subtype: 'init', session_id: id, cwd: process.cwd(), tools: [] });
   if (mode === 'signed-out') {
-    out({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login', session_id: id });
+    writeNew({ type: 'user', message: { role: 'user', content: stdin } });
+    out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: id });
     process.exit(1);
   }
   if (mode === 'error') {
@@ -90,6 +92,7 @@ async function run() {
   }
   writeNew({ type: 'user', message: { role: 'user', content: stdin } });
   if (mode === 'crash') {
+    newAnswer('On it.', false);
     await later(delayMs);
     process.exit(3);
   }
