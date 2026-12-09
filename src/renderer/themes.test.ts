@@ -6,7 +6,20 @@ import { THEMES } from '../shared/themes';
 // Every Theme's text and controls meet WCAG 2.2 AA (#59): 4.5:1 for text (1.4.3), 3:1 for the
 // edges of controls and the keyboard focus ring (1.4.11). The ratios are computed from themes.css
 // itself, so a token changed there is checked here; the pairs say which token is drawn on which.
+// Each pair is checked in both contrast modes: as is, and with the `prefers-contrast: more` overrides.
 const css = readFileSync(join(import.meta.dirname, 'themes.css'), 'utf8');
+const settingsCss = readFileSync(join(import.meta.dirname, 'settings.css'), 'utf8');
+
+const MORE_CONTRAST = /@media \(prefers-contrast: more\) \{([\s\S]*?)\n\}/g;
+
+/** `--<prefix><name>: <value>;` declarations in `text`, by name. */
+function declarations(text: string, prefix: string): Record<string, string> {
+  const pattern = new RegExp(`--${prefix}([a-z-]+):\\s*([^;]+);`, 'g');
+  return Object.fromEntries([...text.matchAll(pattern)].map(([, name, value]) => [name!, value!.trim()]));
+}
+
+/** The declarations inside a stylesheet's `@media (prefers-contrast: more)` blocks. */
+const moreContrast = (text: string, prefix: string) => declarations([...text.matchAll(MORE_CONTRAST)].map(([, body]) => body).join('\n'), prefix);
 
 /** Each Theme's `--ts-theme-*` tokens, from its `[data-theme='…']` block. */
 function themeTokens(): Map<string, Record<string, string>> {
@@ -14,10 +27,28 @@ function themeTokens(): Map<string, Record<string, string>> {
   for (const [, selectors, body] of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
     const id = /\[data-theme='([a-z-]+)'\]/.exec(selectors!)?.[1];
     if (!id) continue;
-    const tokens = Object.fromEntries([...body!.matchAll(/--ts-theme-([a-z-]+):\s*([^;]+);/g)].map(([, name, value]) => [name!, value!.trim()]));
-    themes.set(id, tokens);
+    themes.set(id, declarations(body!, 'ts-theme-'));
   }
   return themes;
+}
+
+/** A value that names another Theme token, `var(--ts-theme-x)`, as that token's colour. */
+const resolve = (value: string, tokens: Record<string, string>) => {
+  const name = /^var\(--ts-theme-([a-z-]+)\)$/.exec(value)?.[1];
+  return name ? tokens[name]! : value;
+};
+
+/**
+ * A Theme's colours as drawn in one contrast mode: its tokens, the `prefers-contrast: more`
+ * overrides when `more`, and the fill Settings puts behind the hotkey field under the pointer
+ * (`field-hover`, settings.css).
+ */
+function drawn(tokens: Record<string, string>, more: boolean): Record<string, string> {
+  const colours = { ...tokens };
+  if (more) for (const [name, value] of Object.entries(moreContrast(css, 'ts-theme-'))) colours[name] = resolve(value, tokens);
+  const fieldHover = (more ? moreContrast(settingsCss, 'ts-')['field-hover'] : undefined) ?? declarations(settingsCss.replace(MORE_CONTRAST, ''), 'ts-')['field-hover']!;
+  colours['field-hover'] = resolve(fieldHover, colours);
+  return colours;
 }
 
 /** Relative luminance of a `#rrggbb` colour (WCAG 2.2 definition). */
@@ -64,9 +95,15 @@ const PAIRS: [string, string, number, string][] = [
   ['accent', 'ground', CONTROL, 'the focus ring on the frame'],
   ['accent', 'hover', CONTROL, 'the focus ring on a row under the pointer'],
   ['accent', 'raised', CONTROL, 'the focus ring on the hotkey field'],
+  ['muted', 'field-hover', TEXT, 'the hotkey field’s text under the pointer'],
+  ['accent', 'field-hover', CONTROL, 'the focus and recording ring on the hotkey field under the pointer'],
 ];
 
 const themes = themeTokens();
+const cases = [...themes].flatMap(([id, tokens]) => [
+  [id, 'as set', drawn(tokens, false)] as const,
+  [id, 'more contrast', drawn(tokens, true)] as const,
+]);
 
 describe('Themes (#59)', () => {
   it('has one token block for every Theme, and none for anything else', () => {
@@ -78,11 +115,15 @@ describe('Themes (#59)', () => {
     for (const names of rest) expect(names).toEqual(first);
   });
 
-  describe.each([...themes])('%s', (_id, tokens) => {
+  it('reads the increased-contrast overrides, so the second mode is a real one', () => {
+    expect(Object.keys(moreContrast(css, 'ts-theme-'))).toEqual(expect.arrayContaining(['border', 'muted']));
+  });
+
+  describe.each(cases)('%s, %s', (_id, _mode, colours) => {
     it.each(PAIRS)('%s on %s meets %s:1 (%s)', (fg, bg, minimum) => {
-      expect(tokens[fg], `--ts-theme-${fg}`).toBeDefined();
-      expect(tokens[bg], `--ts-theme-${bg}`).toBeDefined();
-      expect(contrast(tokens[fg]!, tokens[bg]!)).toBeGreaterThanOrEqual(minimum);
+      expect(colours[fg], `--ts-theme-${fg}`).toBeDefined();
+      expect(colours[bg], `--ts-theme-${bg}`).toBeDefined();
+      expect(contrast(colours[fg]!, colours[bg]!)).toBeGreaterThanOrEqual(minimum);
     });
   });
 });
