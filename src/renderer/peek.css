@@ -84,10 +84,59 @@ body {
   border-radius: 10px;
 }
 
+/* The Session list: tabs and the scrolling rows (#57). */
+.list-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  outline: none; /* Focus only rests here between opens (peek.ts); nothing to show. */
+}
+
+/* Underline tabs, mockup A: the open one in text colour over an accent rule; counts quieter. */
+.tabs {
+  flex: none;
+  display: flex;
+  gap: 20px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--ts-theme-rule);
+}
+
+.tab {
+  padding: 12px 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-weight: 500;
+  color: var(--ts-theme-muted);
+  transition: color var(--ts-duration-fast) var(--ts-ease);
+}
+
+.tab:hover,
+.tab[aria-selected='true'] {
+  color: var(--ts-theme-text);
+}
+
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--ts-theme-accent);
+}
+
+.tab:focus-visible {
+  outline-offset: 2px;
+}
+
+.count {
+  margin-left: 2px;
+  font-weight: 400;
+  color: var(--ts-theme-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 4px 0 8px;
+  padding: 4px 0 12px;
   scrollbar-width: thin;
   scrollbar-color: var(--ts-theme-border) transparent;
 }
@@ -95,6 +144,46 @@ body {
 #sessions {
   list-style: none;
   padding: 0;
+}
+
+/* A group's heading on All: Needs you, Working, Last 48 hours. */
+.group-title {
+  padding: 12px 16px 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ts-theme-muted);
+}
+
+.group-title .count {
+  margin-left: 4px;
+}
+
+/* Why a tab shows no rows. */
+.nothing {
+  padding: 24px 16px;
+  color: var(--ts-theme-muted);
+}
+
+/* How many older sessions the 48-hour rule hides. */
+.hidden-note {
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  border-radius: var(--ts-theme-control-radius);
+  background: var(--ts-theme-raised);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ts-theme-muted);
+}
+
+/* Read by a screen reader, never seen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .row {
@@ -112,7 +201,8 @@ body {
   background: var(--ts-theme-hover);
 }
 
-#sessions li + li {
+/* A hairline between rows of one group; a heading starts a group afresh. */
+#sessions li:not(.group) + li:not(.group) {
   border-top: 1px solid var(--ts-theme-rule);
 }
 
