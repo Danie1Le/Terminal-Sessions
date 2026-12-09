@@ -4,7 +4,7 @@
  * Themes (spec #54, #59): one set of colours and type each, over the one Framed-sheet layout of
  * mockup A (peek.css). The Peek, the Done card (indicator.css) and Settings draw with these tokens.
  * main sets `<html data-theme>` to the Theme chosen in Settings (shared/themes.ts); with none,
- * Ink ledger. A block on any element re-themes its subtree.
+ * Ink ledger. A block on any element re-themes its subtree (Settings' previews use that).
  * Status colours are not Theme tokens: they live in tokens.css, the same in every Theme.
  * Every block sets every token; themes.test.ts checks that, and each text and control pair's
  * WCAG AA contrast, from this file.

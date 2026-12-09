@@ -68,7 +68,7 @@ else app.whenReady().then(() => {
   let theme = settings.theme;
   // Closing Settings mid-recording gives the hotkey back its chord.
   const settingsWindow = createLocalWindow(
-    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 400, theme: () => theme },
+    { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 680, theme: () => theme },
     () => endRecording(),
   );
   handleFrom(IPC.chooseTheme, settingsWindow.isPage, isTheme, (chosen) => {

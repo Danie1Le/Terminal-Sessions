@@ -2337,10 +2337,10 @@ describe('Claude Code hooks consent (#7)', () => {
 describe('Themes (#59)', () => {
   type ThemeId = 'ink-ledger' | 'framed-sheet' | 'terminal-dark';
   /** Each Theme as the mockups draw it: the Peek's frame and sheet, the Done card, and its faces. */
-  const LOOK: Record<ThemeId, { ground: string; surface: string; card: string; font: string; mono: string }> = {
-    'ink-ledger': { ground: 'rgb(236, 239, 243)', surface: 'rgb(255, 255, 255)', card: 'rgb(10, 10, 10)', font: 'Geist', mono: 'Geist Mono' },
-    'framed-sheet': { ground: 'rgb(238, 242, 245)', surface: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', font: 'IBM Plex Sans', mono: 'IBM Plex Mono' },
-    'terminal-dark': { ground: 'rgb(14, 14, 16)', surface: 'rgb(19, 18, 23)', card: 'rgb(19, 18, 23)', font: 'Public Sans', mono: 'JetBrains Mono' },
+  const LOOK: Record<ThemeId, { ground: string; surface: string; card: string; font: string; mono: string; label: string }> = {
+    'ink-ledger': { ground: 'rgb(236, 239, 243)', surface: 'rgb(255, 255, 255)', card: 'rgb(10, 10, 10)', font: 'Geist', mono: 'Geist Mono', label: 'Ink ledger' },
+    'framed-sheet': { ground: 'rgb(238, 242, 245)', surface: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', font: 'IBM Plex Sans', mono: 'IBM Plex Mono', label: 'Framed sheet' },
+    'terminal-dark': { ground: 'rgb(14, 14, 16)', surface: 'rgb(19, 18, 23)', card: 'rgb(19, 18, 23)', font: 'Public Sans', mono: 'JetBrains Mono', label: 'Terminal dark' },
   };
   /** The fixture sessions' ids. */
   const FIXTURE = { spike: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22', portfolio: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', dotfiles: '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33' };
@@ -2396,9 +2396,9 @@ describe('Themes (#59)', () => {
     return shot;
   }
 
-  /** Picks `theme` through the Settings page's bridge, then waits for the Peek to draw in it. */
+  /** Picks `theme` in Settings as a user does, then waits for the Peek to draw in it. */
   async function pick(theme: ThemeId) {
-    await settingsPage().evaluate((theme) => (window as unknown as { settings: { chooseTheme(theme: string): Promise<void> } }).settings.chooseTheme(theme), theme);
+    await settingsPage().getByLabel(LOOK[theme].label).check();
     await expect.poll(() => themeOf(peekPage()), { timeout: 2_000 }).toBe(theme);
   }
 
@@ -2419,11 +2419,23 @@ describe('Themes (#59)', () => {
     await peekPage().emulateMedia({ colorScheme: null });
   });
 
-  it('opens Settings in the Theme in use, in its face', async () => {
+  it('offers the three Themes in Settings, each previewed in its own colours and face, the one in use checked', async () => {
     await openSettings(app);
-    await expect.poll(() => settingsPage()?.evaluate(() => document.documentElement.dataset.theme), { timeout: 5_000 }).toBe('ink-ledger');
-    expect(await groundOf(settingsPage())).toBe(LOOK['ink-ledger'].surface);
-    expect(await settingsPage().evaluate(() => getComputedStyle(document.body).fontFamily)).toMatch(/^Geist,/);
+    await expect.poll(() => settingsPage()?.locator('input[name="theme"]').count(), { timeout: 5_000 }).toBe(3);
+    const settings = settingsPage();
+
+    expect(await themeOf(settings)).toBe('ink-ledger');
+    expect(await settings.locator('input[name="theme"]').evaluateAll((inputs) => inputs.map((i) => (i as HTMLInputElement).value))).toEqual(['ink-ledger', 'framed-sheet', 'terminal-dark']);
+    expect(await settings.getByRole('radio', { name: 'Ink ledger' }).isChecked()).toBe(true);
+    expect(await settings.getByRole('radiogroup', { name: 'Theme' }).count()).toBe(1);
+    const previews = await settings.locator('.preview .sample').evaluateAll((samples) =>
+      samples.map((sample) => ({ background: getComputedStyle(sample).backgroundColor, font: getComputedStyle(sample).fontFamily.split(',')[0] })),
+    );
+    expect(previews).toEqual([
+      { background: LOOK['ink-ledger'].surface, font: 'Geist' },
+      { background: LOOK['framed-sheet'].surface, font: '"IBM Plex Sans"' },
+      { background: LOOK['terminal-dark'].surface, font: '"Public Sans"' },
+    ]);
   });
 
   it.each(['framed-sheet', 'terminal-dark', 'ink-ledger'] as const)(
@@ -2437,6 +2449,7 @@ describe('Themes (#59)', () => {
       // Every themed page, at once.
       expect(await themeOf(page)).toBe(theme);
       expect(await themeOf(settingsPage())).toBe(theme);
+      expect(await settingsPage().getByRole('radio', { name: look.label }).isChecked()).toBe(true);
       expect(await groundOf(peekPage())).toBe(look.ground);
       expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(look.card);
       await settingsPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
@@ -2488,8 +2501,17 @@ describe('Themes (#59)', () => {
     },
   );
 
+  it('moves between Themes with the arrow keys, as in any radio group, applying each at once', async () => {
+    const settings = settingsPage();
+    await settings.getByRole('radio', { name: 'Ink ledger' }).focus();
+    await settings.keyboard.press('ArrowRight');
+    await expect.poll(() => themeOf(peekPage()), { timeout: 2_000 }).toBe('framed-sheet');
+    await settings.keyboard.press('ArrowRight');
+    await expect.poll(() => themeOf(peekPage()), { timeout: 2_000 }).toBe('terminal-dark');
+    expect(await settings.getByRole('radio', { name: 'Terminal dark' }).isChecked()).toBe(true);
+  });
+
   it('takes a Theme only from the Settings page, and only a Theme id', async () => {
-    await pick('terminal-dark');
     expect(await invokeAs(app, 'peek.html', 'settings:choose-theme', 'ink-ledger')).toBe('refused');
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', 'Ink ledger')).toBe('refused');
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', { theme: 'ink-ledger' })).toBe('refused');

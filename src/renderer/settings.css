@@ -112,7 +112,8 @@ kbd {
   transform: translateX(16px);
 }
 
-.switch:focus-visible {
+.switch:focus-visible,
+.theme:has(:focus-visible) {
   outline: 2px solid var(--ts-focus);
   outline-offset: 2px;
 }
@@ -126,4 +127,91 @@ kbd {
   .switch::after {
     transition: none;
   }
+}
+
+/* The Theme choice (#59): three tiles in a radio group, each previewing its Theme. The arrow keys
+   move between them as in any radio group, and the choice applies at once. */
+.themes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.theme {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 4px 8px;
+  border-radius: var(--ts-radius-control);
+  /* The field-edge grey, 3:1 on the surface, so each tile reads as a control. */
+  box-shadow: inset 0 0 0 1px var(--ts-ring);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: box-shadow var(--ts-duration-fast) var(--ts-ease);
+}
+
+.theme:hover {
+  box-shadow: inset 0 0 0 1px var(--ts-text);
+}
+
+/* The chosen one: a heavier edge in the text colour, so it never rests on hue alone. */
+.theme:has(:checked) {
+  box-shadow: inset 0 0 0 2px var(--ts-text);
+}
+
+/* The real radio stays for the keyboard and screen readers; the tile is what is seen. */
+.theme input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Drawn with the previewed Theme's own tokens (its data-theme): frame, sheet, text and face. */
+.preview {
+  display: block;
+  padding: 8px 0 0 8px;
+  /* Nested in the tile: its radius less the tile's 4 px padding. */
+  border-radius: calc(var(--ts-radius-control) - 4px);
+  background: var(--ts-theme-ground);
+  overflow: hidden;
+}
+
+.sample {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 6px 0 0;
+  background: var(--ts-theme-surface);
+  box-shadow: inset 0 0 0 1px var(--ts-theme-border);
+  color: var(--ts-theme-text);
+  font: 500 18px/1 var(--ts-theme-font);
+}
+
+/* The Status colours, the same in every Theme. */
+.sample .dots {
+  display: flex;
+  gap: 4px;
+}
+
+.sample i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ts-status-working);
+}
+
+.sample i:nth-child(2) {
+  background: var(--ts-status-needs-approval);
+}
+
+.sample i:nth-child(3) {
+  background: var(--ts-status-done);
+  box-shadow: inset 0 0 0 1px var(--ts-dot-edge);
 }

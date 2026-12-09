@@ -78,6 +78,12 @@ describe('Themes (#59)', () => {
     for (const names of rest) expect(names).toEqual(first);
   });
 
+  it('offers every Theme in Settings, in order, and nothing else', () => {
+    const settings = readFileSync(join(import.meta.dirname, 'settings.html'), 'utf8');
+    const offered = [...settings.matchAll(/name="theme" value="([^"]+)"/g)].map(([, id]) => id);
+    expect(offered).toEqual([...THEMES]);
+  });
+
   describe.each([...themes])('%s', (_id, tokens) => {
     it.each(PAIRS)('%s on %s meets %s:1 (%s)', (fg, bg, minimum) => {
       expect(tokens[fg], `--ts-theme-${fg}`).toBeDefined();
