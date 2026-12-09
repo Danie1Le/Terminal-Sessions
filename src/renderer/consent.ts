@@ -15,6 +15,11 @@ declare global {
 const buttons = [byId('decline'), byId('accept')] as HTMLButtonElement[];
 const status = byId('status');
 let drawn = false;
+/**
+ * The new events' entries the page first drew, if it asks about only those (#62): kept, so a failed
+ * Add redraws the same list with the problem under it, never every entry under this title.
+ */
+let asked: HooksStatus['newEntries'] = null;
 
 /**
  * Asks about only the events a newer version adds (#62) when there are any: the hooks already there
@@ -30,8 +35,11 @@ function askAboutNew() {
 }
 
 function draw(next: HooksStatus) {
-  if (next.newEntries) askAboutNew();
-  const hooks = next.newEntries ?? next.entries;
+  if (!drawn && next.newEntries) {
+    asked = next.newEntries;
+    askAboutNew();
+  }
+  const hooks = asked ?? next.entries;
   byId('file').textContent = next.file;
   byId('json').textContent = JSON.stringify({ hooks }, null, 2);
   byId('entries').replaceChildren(

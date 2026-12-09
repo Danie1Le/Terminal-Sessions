@@ -58,6 +58,8 @@ export interface StatusEvent {
   status: Status;
   /** The first sentences of a Done reply, or null when the hook carries none. */
   preview: string | null;
+  /** Set by a SessionStart: a process just opened this session (#62). */
+  opened?: boolean;
 }
 
 /** Where a session's tracked Status came from: its hooks win over its file while they're heard. */
@@ -135,6 +137,11 @@ export type OverlayEvent =
    * again in a terminal goes unheard until its first prompt, so no session counts as released.
    */
   | { type: 'sessionStartHook'; installed: boolean }
+  /**
+   * The app's own reply process for this session exited, however it ended (#62): the Working it
+   * left goes, and unless another process opened the session meanwhile (`held`), none holds it.
+   */
+  | { type: 'replyEnded'; id: string; held: boolean }
   | { type: 'tick' };
 
 /** Statuses from least to most important: the Indicator shows the most important one (spec #1). */
@@ -162,9 +169,13 @@ export interface OverlayView {
    */
   peekSession: string | null;
   /**
-   * The Code sessions no process holds (#62, research 0003): their newest hook event was SessionEnd,
-   * and their file shows no turn under way since. Only these may be sent a reply from the Peek:
+   * The Code sessions no process holds (#62, research 0003): their newest hook event was a SessionEnd
+   * that followed a SessionStart heard under the current hooks (or the app's own reply ended), and
+   * their file shows no turn under way since. Only these may be sent a reply from the Peek:
    * resuming a session another process holds forks its transcript. Oldest released first.
+   * Known limits, as the hooks can't tell: one id open in two processes is released when the first
+   * exits; and a Claude Code started before our SessionStart hook was written keeps its old hook
+   * set, so it can open a released session unheard.
    */
   released: string[];
 }
@@ -210,11 +221,18 @@ export function createOverlay(clock: Clock): Overlay {
   const released = new Set<string>();
   /** Whether a session going held again would be heard (the SessionStart hook is installed). */
   let startHeard = false;
+  /** The sessions whose SessionStart was heard under the current hooks and no SessionEnd since: only their end releases them. */
+  const opened = new Set<string>();
 
   function release(id: string) {
     released.delete(id); // Re-insert: the oldest released goes first.
     released.add(id);
     if (released.size > MAX_CODE_SESSIONS) released.delete(released.values().next().value!);
+  }
+
+  /** Drops the Status a session's hooks left, unless it is an unread Done (#60). */
+  function forgetStatus(id: string) {
+    if (statuses.get(id)?.status !== 'done') statuses.delete(id);
   }
 
   function rankStatuses() {
@@ -389,6 +407,11 @@ export function createOverlay(clock: Clock): Overlay {
           break;
         case 'status':
           released.delete(event.id); // Any hook event but SessionEnd comes from a process holding it.
+          if (event.opened && startHeard) {
+            opened.delete(event.id);
+            opened.add(event.id);
+            if (opened.size > MAX_CODE_SESSIONS) opened.delete(opened.values().next().value!);
+          }
           track(event.id, event.status, 'hook', now);
           announce(event.id, event.status, { name: event.name, preview: event.preview }, now);
           break;
@@ -407,10 +430,22 @@ export function createOverlay(clock: Clock): Overlay {
         case 'codeSessionEnded':
           // A card already up for it stays its ~5 s: the reply it announces is still there to read.
           // A Done lasts until it is opened (#60), so /clear or exit doesn't drop an unread one.
-          if (statuses.get(event.id)?.status !== 'done') statuses.delete(event.id);
-          release(event.id);
+          forgetStatus(event.id);
+          // Only an end whose start was heard: else whatever opened it, unheard, may still hold it.
+          if (opened.delete(event.id)) release(event.id);
+          break;
+        case 'replyEnded':
+          // The app's own child: it has exited, whatever hooks it did or didn't send.
+          forgetStatus(event.id);
+          opened.delete(event.id);
+          if (!event.held) release(event.id);
           break;
         case 'sessionStartHook':
+          // What was heard under other hooks can't be trusted: a session may have been opened unheard.
+          if (event.installed !== startHeard) {
+            released.clear();
+            opened.clear();
+          }
           startHeard = event.installed;
           break;
         case 'tick':
