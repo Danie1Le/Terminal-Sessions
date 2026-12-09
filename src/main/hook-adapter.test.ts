@@ -99,10 +99,19 @@ describe('hook adapter', () => {
     expect(eventFromHook({ ...common, hook_event_name: 'Notification', message: 'hi', notification_type })).toBeNull();
   });
 
-  it.each(['startup', 'resume', 'clear', 'fork'])('discovers a Code session on SessionStart (%s) as Idle', (source) => {
+  it.each(['startup', 'resume', 'clear', 'fork'])('discovers a Code session on SessionStart (%s) as Idle, opened by a process (#62)', (source) => {
     const payload = { ...common, hook_event_name: 'SessionStart', source, model: 'claude-opus-5' };
 
-    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'idle', preview: null });
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'idle', preview: null, opened: true });
+  });
+
+  it("passes on the marker of a reply the app started (#62), on any event, and drops one that isn't 16 hex digits", () => {
+    const marker = '0123456789abcdef';
+    expect(eventFromHook({ ...common, hook_event_name: 'SessionStart', source: 'resume', reply_marker: marker })).toMatchObject({ opened: true, marker });
+    expect(eventFromHook({ ...common, hook_event_name: 'SessionEnd', reply_marker: marker })).toEqual({ type: 'codeSessionEnded', id: 'abc123', marker });
+    for (const bad of ['0123456789ABCDEF', '0123', 'x'.repeat(16), 42]) {
+      expect(eventFromHook({ ...common, hook_event_name: 'SessionEnd', reply_marker: bad })).toEqual({ type: 'codeSessionEnded', id: 'abc123' });
+    }
   });
 
   it('ignores SessionStart after a compaction, which happens mid-turn and changes nothing', () => {

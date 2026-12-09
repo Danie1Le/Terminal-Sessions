@@ -9,6 +9,7 @@ import type { OverlayEvent, Status } from '../overlay/overlay';
 import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
 import { isObject } from '../shared/is-object';
+import { isReplyMarker } from '../shared/reply-marker';
 import { isSessionId } from '../shared/session-id';
 
 /** What a hook can tell the overlay. */
@@ -37,7 +38,9 @@ export function eventFromHook(hook: unknown): HookEvent | null {
   if (!isSessionId(hook.session_id)) return null;
   const id = hook.session_id;
 
-  const report = (status: Status, preview: string | null = null): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, preview });
+  // Set only by a reply the app started (REPLY_MARKER_ENV).
+  const marker = isReplyMarker(hook.reply_marker) ? { marker: hook.reply_marker } : {};
+  const report = (status: Status, preview: string | null = null, opened = false): HookEvent => ({ type: 'status', id, name: nameOf(hook), status, preview, ...(opened && { opened }), ...marker });
 
   switch (hook.hook_event_name) {
     case 'UserPromptSubmit':
@@ -55,10 +58,11 @@ export function eventFromHook(hook: unknown): HookEvent | null {
       return hook.notification_type === APPROVAL_NOTIFICATION ? report('needs-approval') : null;
     case 'SessionStart':
       // Discovery. A compaction restarts the Code session mid-turn, so it says nothing about Status.
-      return hook.source === 'compact' ? null : report('idle');
+      // It also says a process opened the session (#62): the Peek replies only to one none holds.
+      return hook.source === 'compact' ? null : report('idle', null, true);
     case 'SessionEnd':
       // Every reason (exit, /clear, /resume, logout) means this session_id is done reporting.
-      return { type: 'codeSessionEnded', id };
+      return { type: 'codeSessionEnded', id, ...marker };
     default:
       return null;
   }

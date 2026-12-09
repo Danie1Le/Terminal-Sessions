@@ -149,6 +149,15 @@ describe('what leaves the forwarder', () => {
     });
   });
 
+  it("adds the marker of a reply the app started, from its own environment (#62), only as 16 hex digits", () => {
+    const hook = { session_id: 's', hook_event_name: 'SessionStart', source: 'resume' };
+    expect(statusFields(hook, { TERMINAL_SESSIONS_REPLY: '0123456789abcdef' })).toEqual({ ...hook, reply_marker: '0123456789abcdef' });
+    expect(statusFields(hook, { TERMINAL_SESSIONS_REPLY: 'not-a-marker' })).toEqual(hook);
+    expect(statusFields(hook, {})).toEqual(hook);
+    // A payload can't carry one of its own: only the forwarder's environment does.
+    expect(statusFields({ ...hook, reply_marker: '0123456789abcdef' }, {})).toEqual(hook);
+  });
+
   it("keeps a SessionStart's source, which tells a compaction from a new Code session", () => {
     expect(statusFields({ session_id: 's', hook_event_name: 'SessionStart', source: 'compact', model: 'x' })).toEqual({
       session_id: 's',
