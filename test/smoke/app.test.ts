@@ -12,6 +12,11 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 // the network: every copy starts through network-log.cjs, which writes each request it makes to
 // networkLog, checked last (#61). Runs as a fresh install, in a userData folder of its own, so it
 // starts on the right edge (#18) and never touches the user's settings.
+//
+// Every describe passes on its own (`-t "^<describe name> "`), so none may rely on another (#91
+// ruling): each reads the edge from the saved settings (currentEdge) or sets it, writes the
+// transcript files it reads, and takes back the Statuses its hooks set. Tests inside one describe
+// may build on each other only in a SEQUENTIAL describe that says why in one line.
 let app: ElectronApplication;
 let page: Page;
 const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
@@ -56,7 +61,10 @@ const env = {
 };
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
 const answered = { claudeHooks: false };
-writeFileSync(join(userData, 'settings.json'), JSON.stringify(answered));
+/** The settings.json of the app under test, and what it holds now. */
+const settingsFile = join(userData, 'settings.json');
+const readSettings = () => JSON.parse(readFileSync(settingsFile, 'utf8'));
+writeFileSync(settingsFile, JSON.stringify(answered));
 // What a build before #61 left: the embedded claude.ai's sign-in, beside another partition.
 const oldClaudeData = join(userData, 'Partitions', 'claude');
 mkdirSync(join(oldClaudeData, 'Network'), { recursive: true });
@@ -69,15 +77,32 @@ const electronBinary = createRequire(import.meta.url)('electron') as string;
 const INDICATOR = 'Terminal-Sessions Indicator';
 const PEEK = 'Terminal-Sessions Peek';
 
-type MenuItem = { label?: string; click?(): void };
+type MenuItem = { label?: string; click?(): void; submenu?: MenuItem[] };
 /** Launches another copy, in userData folder `dir`, that keeps each tray menu it builds (menu-entry.cjs). */
 const launchCopy = (dir: string) => electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${dir}`], env });
+/** Clicks the item at `labels` (a submenu's label, then its item's) in the latest tray menu `copy` built. */
+const clickTrayItem = (copy: ElectronApplication, ...labels: string[]) =>
+  copy.evaluate((_electron, labels) => {
+    let items = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
+    let item: MenuItem | undefined;
+    for (const label of labels) {
+      item = items.find((each) => each.label === label)!;
+      items = item.submenu ?? [];
+    }
+    item!.click!();
+  }, labels);
 /** Clicks Settings… in the latest tray menu `copy` built. */
-const openSettings = (copy: ElectronApplication) =>
-  copy.evaluate(() => {
-    const menu = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
-    menu.find((item) => item.label === 'Settings…')!.click!();
-  });
+const openSettings = (copy: ElectronApplication) => clickTrayItem(copy, 'Settings…');
+/** The open window of `copy` whose page URL ends with `name`, once it is there. */
+const windowOf = (copy: ElectronApplication, name: string, timeout = 5_000) =>
+  vi.waitFor(
+    () => {
+      const page = copy.windows().find((p) => p.url().endsWith(name));
+      if (!page) throw new Error(`${name} not open yet`);
+      return page;
+    },
+    { timeout },
+  );
 
 /** State of the window whose page has this title, read in the main process. */
 function windowState(title: string) {
@@ -141,8 +166,25 @@ async function moveCursorAway() {
 
 type Edge = 'left' | 'right';
 
-/** Touches a screen edge; a fresh install puts the hot zone on the right. */
-const touchEdge = (edge: Edge) =>
+/** A describe's tests one at a time, in file order: vitest 5's spelling of describe.sequential (#91 ruling). */
+const SEQUENTIAL = { concurrent: false, shuffle: false } as const;
+
+/** The edge the app under test draws on, as its settings.json says: right without one (#18). */
+function currentEdge(): Edge {
+  return existsSync(settingsFile) && readSettings().edge === 'left' ? 'left' : 'right';
+}
+
+/** Moves the app under test to `edge` from its tray menu, as a user does, and waits until it is saved. */
+async function useEdge(edge: Edge) {
+  if (currentEdge() === edge) return;
+  await clickTrayItem(app, 'Position', edge === 'left' ? 'Left' : 'Right');
+  await vi.waitFor(() => {
+    if (currentEdge() !== edge) throw new Error(`not on the ${edge} edge yet`);
+  });
+}
+
+/** Touches the screen edge the app draws on (or `edge`). */
+const touchEdge = (edge: Edge = currentEdge()) =>
   app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea.width - 1).then((x) => moveCursor(edge === 'left' ? 0 : x, 100));
 
 /** Rests the cursor on the middle of the Indicator's hit area, or of another element of its page. */
@@ -157,7 +199,7 @@ async function moveCursorOntoIndicator(selector = '#indicator') {
 }
 
 /** Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. */
-async function hoverIndicatorUntilPeekOpens(edge: Edge = 'right') {
+async function hoverIndicatorUntilPeekOpens(edge: Edge = currentEdge()) {
   await moveCursorAway();
   await touchEdge(edge);
   // Wait for a pointer sample to see the edge: the hidden Indicator can't be rested on.
@@ -245,6 +287,8 @@ afterAll(async () => {
 });
 
 describe('Indicator window', () => {
+  beforeAll(() => useEdge('right')); // A fresh install's edge; a no-op on one.
+
   it('runs in the test userData folder, not the user own', async () => {
     expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(userData);
   });
@@ -300,6 +344,8 @@ describe('Indicator window', () => {
 });
 
 describe('Peek window', () => {
+  beforeAll(() => useEdge('right'));
+
   it('is created hidden, frameless and always-on-top, large, just left of the right-edge Indicator', async () => {
     const win = await app.evaluate(({ BrowserWindow, screen }, title) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
@@ -371,7 +417,8 @@ describe('Peek window', () => {
   });
 });
 
-describe('Session list (#56)', () => {
+// Sequential: the new-app session one test writes is what the next three change and read.
+describe('Session list (#56)', SEQUENTIAL, () => {
   const projects = join(claudeDir, 'projects');
   /** Each row as the user reads it: Provider mark, title, where, age, and any note. */
   const rows = () =>
@@ -396,6 +443,7 @@ describe('Session list (#56)', () => {
     );
   let before: Record<string, string>;
   beforeAll(() => (before = snapshot()));
+  afterAll(() => rmSync(join(projects, 'C--work-new-app'), { recursive: true, force: true }));
 
   it("opens on this computer's Code sessions, newest first, each with its title, project, Provider and age", async () => {
     await hoverIndicatorUntilPeekOpens();
@@ -502,7 +550,8 @@ describe('Session list (#56)', () => {
   });
 });
 
-describe('Thread view (#58)', () => {
+// Sequential: a test may go on from the thread or list the one before left open.
+describe('Thread view (#58)', SEQUENTIAL, () => {
   const projects = join(claudeDir, 'projects');
   const longFolder = join(projects, 'C--work-long-threads');
   const LONG_CWD = 'C:\\work\\long-threads';
@@ -582,7 +631,9 @@ describe('Thread view (#58)', () => {
     // The row opened with the mouse is now the list's one tab stop, so Tab returns to it.
     expect(await peekPage().locator('#sessions .row[tabindex="0"] .title').allTextContents()).toEqual([SPIKE]);
 
-    // Garbage written by the Session list tests: listed with a note, and its thread says the same.
+    // A file with nothing readable in it: listed with a note, and its thread says the same.
+    writeFileSync(join(longFolder, 'unreadable-thread.jsonl'), '\u0000\u0001 not json\n{"type": "user", "message"');
+    await expect.poll(() => row('Untitled session').count(), { timeout: 5_000 }).toBe(1);
     await row('Untitled session').click();
     await expect.poll(() => peekPage().locator('#thread-note').textContent(), { timeout: 5_000 }).toBe('Couldn’t read this session’s file');
     expect(await steps()).toEqual([]);
@@ -930,10 +981,15 @@ describe('Thread view (#58)', () => {
   });
 });
 
-describe('Position across restarts', () => {
+// Sequential: the slides are checked on the left edge the first test starts on.
+describe('Position across restarts', SEQUENTIAL, () => {
+  let found: Edge;
+  beforeAll(() => (found = currentEdge()));
+  afterAll(() => useEdge(found));
+
   it('starts on the left edge when left was saved, with the Peek just right of the Indicator', async () => {
     await app.close();
-    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ ...answered, edge: 'left' }));
+    writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), edge: 'left' }));
     await launch();
 
     const placed = await app.evaluate(({ BrowserWindow, screen }, titles) => {
@@ -994,9 +1050,23 @@ const card = () => page.locator('#card');
 /** How the Indicator's first dot is drawn: a Done is a hollow ring, scaled up; every other Status a small filled dot. */
 const dotLook = () => page.$eval('#indicator .dot', (dot) => ({ hollow: getComputedStyle(dot).backgroundColor === 'rgba(0, 0, 0, 0)', scaled: getComputedStyle(dot).transform !== 'none' }));
 
-describe('Status from Claude Code hooks (#6, #65)', () => {
+/** Takes back the Statuses hooks set for `ids`: reads any Done (which outlives its session's end), then ends each Code session. */
+async function forgetStatuses(...ids: string[]) {
+  await Promise.all(ids.map((id) => invokeAs(app, 'peek.html', 'peek:read', id)));
+  await Promise.all(ids.map((id) => runHook({ session_id: id, hook_event_name: 'SessionEnd' })));
+}
+
+// Sequential: the second test waits out the card the first one brought up.
+describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
+  let found: Edge;
+  beforeAll(() => (found = currentEdge()));
+  afterAll(async () => {
+    await forgetStatuses('s1', 's2', 'side-left', 'side-right');
+    await useEdge(found);
+  }, 30_000);
+
   it('shows the Done card beside the Indicator with the Code session name and a preview of the reply', async () => {
-    // The test before leaves the cursor on the dots, which holds the Indicator up.
+    // A pointer resting on the dots would hold the Indicator up.
     await moveCursorAway();
     await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
@@ -1013,14 +1083,6 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
     expect(await dotLook()).toEqual({ hollow: true, scaled: true });
     expect(await card().locator('.card-name').textContent()).toBe('overlay');
     expect(await card().locator('.card-line').textContent()).toBe('All 42 tests pass. More.');
-    // The card sits beside the dots on the screen's side (right of them on the left edge, left of
-    // them on the right edge), inside the click-through window, whichever edge earlier tests left.
-    const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
-    const width = await page.evaluate(() => window.innerWidth);
-    if (dots.x < width / 2) expect(box.x).toBeGreaterThan(dots.x + dots.width);
-    else expect(box.x + box.width).toBeLessThan(dots.x);
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
   });
 
   it('hides the card after about 5 s, and turns the dots blue when another Code session Needs approval', async () => {
@@ -1030,6 +1092,23 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
 
     await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
     expect(await indicator().getAttribute('data-state')).toBe('visible');
+  });
+
+  // The card sits beside the dots on the screen's side (right of them on the left edge, left of them
+  // on the right edge), inside the click-through window: on each edge, whichever the app was left on.
+  it.each(['left', 'right'] as const)('puts the Done card on the screen side of the dots on the %s edge', async (edge) => {
+    await moveCursorAway();
+    await useEdge(edge);
+    await runHook({ session_id: `side-${edge}`, hook_event_name: 'Stop', last_assistant_message: 'Placed.' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+
+    const [dots, box] = [(await page.locator('#indicator .dots').boundingBox())!, (await card().boundingBox())!];
+    const width = await page.evaluate(() => window.innerWidth);
+    if (edge === 'left') expect(box.x).toBeGreaterThan(dots.x + dots.width);
+    else expect(box.x + box.width).toBeLessThan(dots.x);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
   });
 
   it('when the app is not running, the forwarder passes nothing on and exits 0 at once', async () => {
@@ -1051,7 +1130,8 @@ describe('Status from Claude Code hooks (#6, #65)', () => {
   });
 });
 
-describe('Status and the Done card on the Peek (#60)', () => {
+// Sequential: the Statuses its hooks and files set carry from one test to the next.
+describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
   const projects = join(claudeDir, 'projects');
   const statusFolder = join(projects, 'C--work-status-app');
   const SPIKE = { id: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22', title: 'Review the spike #2 write-up' };
@@ -1108,7 +1188,10 @@ describe('Status and the Done card on the Peek (#60)', () => {
   }
 
   beforeAll(() => mkdirSync(statusFolder, { recursive: true }));
-  afterAll(() => rmSync(statusFolder, { recursive: true, force: true }));
+  afterAll(async () => {
+    rmSync(statusFolder, { recursive: true, force: true });
+    await forgetStatuses(SPIKE.id, PORTFOLIO.id, DOTFILES.id, 'not-listed');
+  }, 30_000);
 
   it("shows the Done card for about 5 s, with Done in words and the reply's first sentences in about 3 lines", async () => {
     await moveCursorAway();
@@ -1132,7 +1215,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     writeFileSync(fileOnly, fileLine({ type: 'user', message: { role: 'user', content: FILE_ONLY.title } }));
     await runHook({ session_id: PORTFOLIO.id, hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: 'C:\\work\\portfolio-site' });
 
-    await hoverIndicatorUntilPeekOpens('left'); // The card has gone: the Peek opens on the list.
+    await hoverIndicatorUntilPeekOpens(); // The card has gone: the Peek opens on the list.
     expect(await showing()).toEqual({ list: true, thread: false });
 
     await expect.poll(rowStatuses, { timeout: 5_000 }).toMatchObject({
@@ -1161,7 +1244,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
   it('reads a reply that finishes while its thread is on screen, and not one that finishes while the Peek is closed', async () => {
     const spike = async () => (await rowStatuses())[SPIKE.title].status;
     const stop = (text: string) => runHook({ session_id: SPIKE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\terminal-sessions', last_assistant_message: text });
-    await hoverIndicatorUntilPeekOpens('left');
+    await hoverIndicatorUntilPeekOpens();
     await peekPage().locator('#sessions .row', { hasText: SPIKE.title }).click();
     await expect.poll(showing).toEqual({ list: false, thread: true });
 
@@ -1177,7 +1260,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     await peekPage().waitForTimeout(1_000);
     expect(await spike()).toBe('done'); // Still: nothing reads a Done while the Peek is closed.
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 6_000 }).toBe('hidden');
-    await hoverIndicatorUntilPeekOpens('left');
+    await hoverIndicatorUntilPeekOpens();
 
     // Closing went back to the list, so opening again shows it and reads nothing: the Done waits to be opened (#91 ruling).
     expect(await showing()).toEqual({ list: true, thread: false });
@@ -1248,7 +1331,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     const newSteps = peekPage().locator('#new-steps-slot button');
     try {
       await moveCursorAway();
-      await hoverIndicatorUntilPeekOpens('left');
+      await hoverIndicatorUntilPeekOpens();
       await expect.poll(heldStatus, { timeout: 5_000 }).toBe('idle');
       await peekPage().locator('#sessions .row', { hasText: HELD.title }).click();
       await expect.poll(showing).toEqual({ list: false, thread: true });
@@ -1293,7 +1376,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
       await runHook({ session_id: UNOPENED.id, hook_event_name: 'Stop', cwd: 'C:\\work\\status-app', last_assistant_message: 'Finished while you were away.' });
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
-      await hoverIndicatorUntilPeekOpens('left');
+      await hoverIndicatorUntilPeekOpens();
       await expect.poll(async () => (await titles())[0], { timeout: 5_000 }).toBe(UNOPENED.title);
       await peekPage().locator('#sessions .row', { hasText: SHOWN.title }).click();
       await expect.poll(showing).toEqual({ list: false, thread: true });
@@ -1361,7 +1444,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     expect(await card().locator('.card-line').textContent()).toBe('Wired it up. The status app builds.');
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
-    await hoverIndicatorUntilPeekOpens('left');
+    await hoverIndicatorUntilPeekOpens();
     await expect.poll(async () => (await rowStatuses())[FILE_ONLY.title]).toMatchObject({ status: 'done', label: 'Done', preview: 'Wired it up. The status app builds.' });
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
@@ -1390,15 +1473,13 @@ describe('Status and the Done card on the Peek (#60)', () => {
   });
 
   it('shows Working as a still orange mark under reduced motion: no pulse, the dots told apart by more than colour', async () => {
-    // Only Working left: the Approval was allowed and a tool ran; the sessions earlier tests left Done or waiting ended.
+    // Only Working left: the Approval was allowed and a tool ran; the card's unlisted session, left Done, is read and ends.
     await runHook({ session_id: PORTFOLIO.id, hook_event_name: 'PostToolUse', cwd: 'C:\\work\\portfolio-site' });
-    // An unread Done survives its session ending, so the ones left unread are read first (the Peek page's own read), then all end.
-    for (const id of ['not-listed', 's1', 's2']) await invokeAs(app, 'peek.html', 'peek:read', id);
-    for (const id of ['not-listed', 's1', 's2']) await runHook({ session_id: id, hook_event_name: 'SessionEnd' });
+    await forgetStatuses('not-listed');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     try {
       await moveCursorAway();
-      await touchEdge('left');
+      await touchEdge();
       await expect.poll(() => indicator().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
       expect(await indicator().getAttribute('data-status')).toBe('working');
 
@@ -1422,7 +1503,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     unanswered('stale-turn-session', 'Unanswered for 31 minutes', 31);
     unanswered('recent-turn-session', 'Unanswered for 29 minutes', 29);
     try {
-      await hoverIndicatorUntilPeekOpens('left');
+      await hoverIndicatorUntilPeekOpens();
       // The file's wall-clock times reach the overlay's own clock unchanged in age (transcriptStatus).
       await expect.poll(async () => (await rowStatuses())['Unanswered for 29 minutes']?.status, { timeout: 5_000 }).toBe('working');
       expect((await rowStatuses())['Unanswered for 31 minutes']?.status).toBe('idle');
@@ -1438,7 +1519,8 @@ describe('Status and the Done card on the Peek (#60)', () => {
   });
 });
 
-describe('Tabs, the 48-hour rule and search (#57)', () => {
+// Sequential: the old-work sessions the first tests write, and the Peek they open, are what the rest search, open and count.
+describe('Tabs, the 48-hour rule and search (#57)', SEQUENTIAL, () => {
   const folder = join(claudeDir, 'projects', 'C--work-old-work');
   const MINUTE = 60_000;
   /** Sessions of the old-work project, by how long ago they last did anything. */
@@ -1476,7 +1558,7 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
 
   it('says nothing of hidden sessions while none are, and counts every listed row under All', async () => {
     await moveCursorAway();
-    await hoverIndicatorUntilPeekOpens('left');
+    await hoverIndicatorUntilPeekOpens();
     await expect.poll(async () => (await titles()).length, { timeout: 5_000 }).toBeGreaterThan(0);
     expect(await note().isHidden()).toBe(true);
     expect((await counts())[0]).toBe((await titles()).length);
@@ -1615,7 +1697,7 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
   });
 
   it('finds hidden sessions by project, the arrow keys move from the box through the results, and Enter opens one', async () => {
-    await hoverIndicatorUntilPeekOpens('left');
+    await hoverIndicatorUntilPeekOpens();
     await focusPeekWindow();
     await openTab('Working');
     await peek().locator('#search').fill('old-work');
@@ -1709,7 +1791,7 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
 
     await peek().evaluate(() => window.peek.escape()); // Closes the Peek with a query still in the box.
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-    await hoverIndicatorUntilPeekOpens('left');
+    await hoverIndicatorUntilPeekOpens();
 
     expect(await peek().locator('#search').inputValue()).toBe('');
     expect(await titles()).not.toContain(OLD.title);
@@ -1737,7 +1819,7 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
     await moveCursorAway();
-    await hoverIndicatorUntilPeekOpens('left');
+    await hoverIndicatorUntilPeekOpens();
   }
 
   it('keeps an old Done opened from All in its row until the Peek closes, and Back lands on it (#57 ruling)', async () => {
@@ -1804,16 +1886,10 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
   });
 
   it('says so when a tab lists nothing, and drops the hidden note once nothing is hidden', async () => {
-    // Nothing Working is left: the Code sessions earlier tests left Working end.
-    for (const id of [NEEDS.id, BUSY.id, '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11']) await runHook({ session_id: id, hook_event_name: 'SessionEnd' });
-    // The new-app session an earlier test left mid-turn in its file (#60) ends its turn, and is read.
-    const NEW_APP = '4d0a6b32-0e5b-4c7d-9f80-1b2c3d4e5f44';
-    appendFileSync(
-      join(claudeDir, 'projects', 'C--work-new-app', `${NEW_APP}.jsonl`),
-      `\n${transcriptLine('4d0a6b32', 'C:\\work\\new-app', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Scaffolded.' }], stop_reason: 'end_turn' } })}`,
-    );
+    // Nothing Working is left: the Code sessions this describe made Working end.
+    for (const id of [NEEDS.id, BUSY.id]) await runHook({ session_id: id, hook_event_name: 'SessionEnd' });
     await expect.poll(statusesOf, { timeout: 5_000 }).not.toContain('working');
-    for (const id of [EDGE_IN.id, NEW_APP]) await invokeAs(app, 'peek.html', 'peek:read', id);
+    await invokeAs(app, 'peek.html', 'peek:read', EDGE_IN.id);
     rmSync(join(folder, `${EDGE_OUT.id}.jsonl`));
     rmSync(join(folder, `${OLD.id}.jsonl`));
 
@@ -1860,8 +1936,15 @@ describe('Tabs, the 48-hour rule and search (#57)', () => {
 });
 
 describe('Background behaviour (#10)', () => {
-  it('re-places the overlay on the chosen edge when the primary display changes', async () => {
-    // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the edge (left) stays.
+  let found: Edge;
+  beforeAll(() => (found = currentEdge()));
+  afterAll(() => useEdge(found));
+
+  it.each(['left', 'right'] as const)('re-places the overlay on the %s edge when the primary display changes', async (edge) => {
+    // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the saved edge stays.
+    await useEdge(edge);
+    /** Where the Indicator window's outer side is: the work area's left on the left edge, its right on the right. */
+    const side = ({ x, width }: Electron.Rectangle) => (edge === 'left' ? x : x + width);
     const moved = await app.evaluate(({ BrowserWindow, screen }, titles) => {
       const real = screen.getPrimaryDisplay.bind(screen);
       const { workArea } = real();
@@ -1873,8 +1956,9 @@ describe('Background behaviour (#10)', () => {
       return { shifted, indicator: bounds(titles[0]), peek: bounds(titles[1]) };
     }, [INDICATOR, PEEK]);
 
-    expect(moved.indicator).toMatchObject({ x: moved.shifted.x, y: moved.shifted.y, height: moved.shifted.height });
-    expect(moved.peek).toEqual(peekOn('left', moved.shifted));
+    expect(moved.indicator).toMatchObject({ y: moved.shifted.y, height: moved.shifted.height });
+    expect(side(moved.indicator)).toBe(side(moved.shifted));
+    expect(moved.peek).toEqual(peekOn(edge, moved.shifted));
 
     // And back when the display returns.
     const restored = await app.evaluate(({ BrowserWindow, screen }, title) => {
@@ -1882,7 +1966,8 @@ describe('Background behaviour (#10)', () => {
       const indicator = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getBounds();
       return { indicator, workArea: screen.getPrimaryDisplay().workArea };
     }, INDICATOR);
-    expect(restored.indicator).toMatchObject({ x: restored.workArea.x, y: restored.workArea.y, height: restored.workArea.height });
+    expect(restored.indicator).toMatchObject({ y: restored.workArea.y, height: restored.workArea.height });
+    expect(side(restored.indicator)).toBe(side(restored.workArea));
   });
 
   it('quits a second launch at once, leaving the running copy alone', async () => {
@@ -2013,7 +2098,8 @@ function invokeAs(app: ElectronApplication, page: string, channel: string, value
   );
 }
 
-describe('Hotkey in Settings (#5)', () => {
+// Sequential: one second copy is launched, changed and restarted across the three tests.
+describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
   // A second copy with a userData folder of its own runs beside the first, which holds the default
   // hotkey, so this copy finds it taken, as if another app held it.
   const otherUserData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
@@ -2043,14 +2129,7 @@ describe('Hotkey in Settings (#5)', () => {
 
   it('changes the hotkey from Settings, saves it, and drops the tray note', async () => {
     await openSettings(other);
-    const settings = await vi.waitFor(
-      () => {
-        const page = other.windows().find((p) => p.url().endsWith('settings.html'));
-        if (!page) throw new Error('Settings window not open yet');
-        return page;
-      },
-      { timeout: 5_000 },
-    );
+    const settings = await windowOf(other, 'settings.html');
     await expect.poll(() => settings.locator('#hotkey').textContent()).toBe('None');
 
     // The first copy holds this one: refused, with the reason, and nothing saved.
@@ -2110,23 +2189,16 @@ describe('Hotkey in Settings (#5)', () => {
   });
 });
 
-describe('Claude Code hooks consent (#7)', () => {
+// Sequential: each test goes on from the fresh copy, and the answer, the test before left.
+describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   // A fresh install of its own beside the first copy; both point at the temp Claude Code settings.
   const freshData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
   let fresh: ElectronApplication;
   const before = `${JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }, null, 2)}\n`;
 
   const launchFresh = () => launchCopy(freshData);
-  /** The open window whose page URL ends with `name`. */
-  const windowOf = (name: string) =>
-    vi.waitFor(
-      () => {
-        const page = fresh.windows().find((p) => p.url().endsWith(name));
-        if (!page) throw new Error(`${name} not open yet`);
-        return page;
-      },
-      { timeout: 5_000 },
-    );
+  /** The fresh copy's open window whose page URL ends with `name`. */
+  const freshWindow = (name: string) => windowOf(fresh, name);
   const consentOpen = () => fresh.windows().some((p) => p.url().endsWith('consent.html'));
   const savedChoice = () => JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')).claudeHooks;
   /** Our handlers in the Claude Code settings: each runs the forwarder (#65). */
@@ -2142,7 +2214,7 @@ describe('Claude Code hooks consent (#7)', () => {
   it('asks on first run with the exact entries, before writing anything; declining writes nothing and the app runs', async () => {
     rmSync(claudeFile, { force: true });
     fresh = await launchFresh();
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
 
     await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
     // Its Status dots (the Done one too) carry no hairline: the page never drew one.
@@ -2189,7 +2261,7 @@ describe('Claude Code hooks consent (#7)', () => {
   it('turns the hooks on beside the user hooks from Settings, and off again leaving the file as it was', async () => {
     writeFileSync(claudeFile, before);
     await openSettings(fresh);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
     const toggle = settings.locator('#hooks');
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
 
@@ -2219,7 +2291,7 @@ describe('Claude Code hooks consent (#7)', () => {
     writeFileSync(claudeFile, commented);
     rmSync(`${claudeFile}.terminal-sessions-backup`, { force: true });
     fresh = await launchFresh();
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
 
     await consent.locator('#accept').click();
 
@@ -2232,7 +2304,7 @@ describe('Claude Code hooks consent (#7)', () => {
 
   it('adds them on yes, and --remove-hooks takes exactly them out again, forgets the answer and quits', async () => {
     writeFileSync(claudeFile, before);
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
 
     await answer(consent, '#accept');
 
@@ -2254,7 +2326,7 @@ describe('Claude Code hooks consent (#7)', () => {
     const parsed = JSON.parse(before);
     writeFileSync(claudeFile, JSON.stringify({ ...parsed, hooks: { Stop: [...parsed.hooks.Stop, ours] } }, null, 2));
     fresh = await launchFresh();
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
     await expect.poll(() => consent.evaluate(() => document.activeElement?.id)).toBe('decline'); // Answerable once drawn.
 
     await consent.keyboard.press('Escape').catch(() => {}); // The page closes under Playwright.
@@ -2275,22 +2347,22 @@ describe('Claude Code hooks consent (#7)', () => {
     rmSync(join(freshData, 'settings.json'));
     writeFileSync(claudeFile, before);
     fresh = await launchFresh();
-    await windowOf('consent.html');
+    await freshWindow('consent.html');
 
     await fresh.close();
 
     expect(existsSync(join(freshData, 'settings.json')) ? savedChoice() : undefined).toBeUndefined();
     expect(readFileSync(claudeFile, 'utf8')).toBe(before);
     fresh = await launchFresh();
-    await windowOf('consent.html');
+    await freshWindow('consent.html');
   });
 
   it('using the Settings switch while it is open answers it, even when the change fails', async () => {
     const commented = '{\n  // mine\n}\n';
     writeFileSync(claudeFile, commented);
-    await windowOf('consent.html');
+    await freshWindow('consent.html');
     await openSettings(fresh);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
 
     await settings.locator('#hooks').click();
 
@@ -2303,7 +2375,7 @@ describe('Claude Code hooks consent (#7)', () => {
 
   it('Settings shows what the file holds: after --remove-hooks it reads Off on focus, and one click adds them back', async () => {
     writeFileSync(claudeFile, before);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
     const toggle = settings.locator('#hooks');
     await toggle.click();
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true');
@@ -2340,7 +2412,7 @@ describe('Claude Code hooks consent (#7)', () => {
     const forwarder = spawn(command, args, { env: hookEnv });
     forwarder.stdin.end(JSON.stringify({ session_id: 'up1', hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: '/code/upgraded' }));
     expect(await new Promise((resolve) => forwarder.on('close', resolve))).toBe(0);
-    const dots = (await windowOf('indicator.html')).locator('#indicator');
+    const dots = (await freshWindow('indicator.html')).locator('#indicator');
     await expect.poll(() => dots.getAttribute('data-status'), { timeout: 3_000 }).toBe('needs-approval');
   });
 
@@ -2359,7 +2431,7 @@ describe('Claude Code hooks consent (#7)', () => {
 
     await expect.poll(() => JSON.parse(readFileSync(claudeFile, 'utf8'))).toEqual(parsed);
     await openSettings(fresh);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
     await expect.poll(() => settings.locator('#hooks').getAttribute('aria-checked')).toBe('false');
     expect(consentOpen()).toBe(false);
   });
@@ -2376,7 +2448,7 @@ describe('Claude Code hooks consent (#7)', () => {
       const labels = () => fresh.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!.map((item) => item.label));
       await expect.poll(labels).toContain('Code session hooks: couldn’t update your Claude Code settings (see Settings)');
       await openSettings(fresh);
-      const settings = await windowOf('settings.html');
+      const settings = await freshWindow('settings.html');
       await expect.poll(() => settings.locator('#hooks-status').textContent()).toMatch(/earlier version's hooks.*read-only/);
       expect(readFileSync(claudeFile, 'utf8')).toBe(legacy);
     } finally {
@@ -2385,21 +2457,31 @@ describe('Claude Code hooks consent (#7)', () => {
   });
 });
 
-describe('Themes (#59)', () => {
-  type ThemeId = 'ink-ledger' | 'framed-sheet' | 'terminal-dark';
-  /** Each Theme as the mockups draw it: the Peek's frame and sheet, the Done card, and its faces. */
-  const LOOK: Record<ThemeId, { ground: string; surface: string; card: string; font: string; mono: string; label: string }> = {
-    'ink-ledger': { ground: 'rgb(236, 239, 243)', surface: 'rgb(255, 255, 255)', card: 'rgb(10, 10, 10)', font: 'Geist', mono: 'Geist Mono', label: 'Ink ledger' },
-    'framed-sheet': { ground: 'rgb(238, 242, 245)', surface: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', font: 'IBM Plex Sans', mono: 'IBM Plex Mono', label: 'Framed sheet' },
-    'terminal-dark': { ground: 'rgb(14, 14, 16)', surface: 'rgb(19, 18, 23)', card: 'rgb(19, 18, 23)', font: 'Public Sans', mono: 'JetBrains Mono', label: 'Terminal dark' },
-  };
+type ThemeId = 'ink-ledger' | 'framed-sheet' | 'terminal-dark';
+/** Each Theme as the mockups draw it: the Peek's frame and sheet, the Done card, and its faces. */
+const LOOK: Record<ThemeId, { ground: string; surface: string; card: string; font: string; mono: string; label: string }> = {
+  'ink-ledger': { ground: 'rgb(236, 239, 243)', surface: 'rgb(255, 255, 255)', card: 'rgb(10, 10, 10)', font: 'Geist', mono: 'Geist Mono', label: 'Ink ledger' },
+  'framed-sheet': { ground: 'rgb(238, 242, 245)', surface: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', font: 'IBM Plex Sans', mono: 'IBM Plex Mono', label: 'Framed sheet' },
+  'terminal-dark': { ground: 'rgb(14, 14, 16)', surface: 'rgb(19, 18, 23)', card: 'rgb(19, 18, 23)', font: 'Public Sans', mono: 'JetBrains Mono', label: 'Terminal dark' },
+};
+
+// Sequential: a fresh install's Theme is checked first; each pick after goes on from the last.
+describe('Themes (#59)', SEQUENTIAL, () => {
   /** The fixture sessions' ids. */
   const FIXTURE = { spike: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22', portfolio: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', dotfiles: '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33' };
   /** The fixed Status colours (tokens.css): the same in every Theme. */
   const STATUS = { working: 'rgb(255, 159, 10)', 'needs-approval': 'rgb(10, 132, 255)', done: 'rgb(245, 245, 247)' };
   /** Where the screenshots go when SMOKE_SHOTS_DIR is set (fixture sessions only); otherwise only checked. */
   const shotsDir = process.env.SMOKE_SHOTS_DIR;
-  const settingsFile = join(userData, 'settings.json');
+
+  /** An old session of its own, so the 48-hour rule hides one and search finds it, in each Theme. */
+  const oldFolder = join(claudeDir, 'projects', 'C--work-themes');
+  const OLD_TITLE = 'An old session in every Theme';
+  beforeAll(() => {
+    mkdirSync(oldFolder, { recursive: true });
+    writeFileSync(join(oldFolder, 'themes-old.jsonl'), transcriptLine('themes-old', 'C:\\work\\themes', { type: 'custom-title', customTitle: OLD_TITLE }, new Date(Date.now() - 5 * 24 * HOUR_MS).toISOString()));
+  });
+  afterAll(() => rmSync(oldFolder, { recursive: true, force: true }));
 
   const settingsPage = () => app.windows().find((p) => p.url().endsWith('settings.html'))!;
   const themeOf = (p: Page) => p.evaluate(() => document.documentElement.dataset.theme);
@@ -2459,7 +2541,7 @@ describe('Themes (#59)', () => {
   }
 
   it('starts a fresh install in Ink ledger: the Peek, the Done card, the type and the bundled faces', async () => {
-    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).theme).toBeUndefined();
+    expect(readSettings().theme).toBeUndefined();
     expect(await themeOf(peekPage())).toBe('ink-ledger');
     expect(await themeOf(page)).toBe('ink-ledger');
     expect(await groundOf(peekPage())).toBe(LOOK['ink-ledger'].ground);
@@ -2510,7 +2592,7 @@ describe('Themes (#59)', () => {
       expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(look.card);
       await settingsPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
       expect((await capture('Terminal-Sessions Settings', `${theme}-settings`, { x: 3, y: 3 })).pixel).toBe(look.surface);
-      await expect.poll(() => JSON.parse(readFileSync(settingsFile, 'utf8')), { timeout: 2_000 }).toMatchObject({ ...answered, theme });
+      await expect.poll(readSettings, { timeout: 2_000 }).toMatchObject({ ...answered, theme });
 
       // Its faces, loaded from the app's own files (the network log, last, shows where from).
       expect((await peekPage().evaluate(() => getComputedStyle(document.body).fontFamily)).replaceAll('"', '')).toMatch(new RegExp(`^${look.font},`));
@@ -2545,13 +2627,24 @@ describe('Themes (#59)', () => {
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
       // The list and a thread, in the open Peek.
-      // On the edge the earlier tests left it (Position across restarts moves it left).
-      await hoverIndicatorUntilPeekOpens(JSON.parse(readFileSync(settingsFile, 'utf8')).edge ?? 'right');
+      await hoverIndicatorUntilPeekOpens();
       await peekPage().waitForTimeout(400); // The slide-in.
       const width = await peekPage().evaluate(() => window.innerWidth);
       const list = await capture(PEEK, `${theme}-list`, { x: 3, y: 22 });
       expect(list.pixel).toBe(look.ground);
       expect((await capture(PEEK, null, { x: width - 20, y: 60 })).pixel).toBe(look.surface);
+      // The tabs with their counts, the 48-hour rule's note, and a search that finds the hidden session (spec #54).
+      // The three fixture sessions are the rows: the 48-hour rule hides the old one, and the note and counts say so.
+      const listed = () => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
+      expect(await listed()).toHaveLength(3);
+      expect(await listed()).not.toContain(OLD_TITLE);
+      expect(await peekPage().locator('[role="tab"] .count').allTextContents()).toEqual(['3', '2', '1']); // All, Needs you (the Approval and the Done), Working.
+      await expect.poll(() => peekPage().locator('#hidden-note').textContent(), { timeout: 5_000 }).toBe('1 older session is hidden here. Search finds it.');
+      await peekPage().locator('#search').fill('old session in every');
+      await expect.poll(() => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent))).toEqual([OLD_TITLE]);
+      await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      expect((await capture(PEEK, `${theme}-search`, { x: 3, y: 22 })).pixel).toBe(look.ground);
+      await peekPage().locator('#search').fill('');
       // The session that Needs approval leads the list; its thread.
       await peekPage().locator('#sessions .row').first().click();
       await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 3_000 }).toBe('Review the spike #2 write-up');
@@ -2612,7 +2705,7 @@ describe('Themes (#59)', () => {
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', 'Ink ledger')).toBe('refused');
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', { theme: 'ink-ledger' })).toBe('refused');
     expect(await themeOf(peekPage())).toBe('terminal-dark');
-    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).theme).toBe('terminal-dark');
+    expect(readSettings().theme).toBe('terminal-dark');
   });
 
   it('starts in the saved Theme after a restart, and in Ink ledger when the saved value is not a Theme', async () => {
@@ -2624,7 +2717,7 @@ describe('Themes (#59)', () => {
     expect(await themeOf(page)).toBe('terminal-dark');
 
     await app.close();
-    writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), theme: 'Terminal dark' }));
+    writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), theme: 'Terminal dark' }));
     await launch();
     await expect.poll(() => peekPage()?.evaluate(() => document.documentElement.dataset.theme), { timeout: 5_000 }).toBe('ink-ledger');
     expect(await groundOf(peekPage())).toBe(LOOK['ink-ledger'].ground);
@@ -2635,10 +2728,25 @@ describe('Themes (#59)', () => {
   });
 });
 
-// Last, so it covers the whole run above, in this copy and every one launchCopy starts: the Peek
-// opened by hover, hotkey and Done card, threads opened, Settings and the consent window shown,
-// and every Theme picked (#59).
+// Last, so in a full run it covers everything above, in this copy and every one launchCopy starts:
+// the Peek opened by hover, hotkey and Done card, threads opened, Settings and the consent window
+// shown, and every Theme picked (#59). So that it passes on its own too, it first shows each page and
+// loads each Theme's faces itself.
 describe('No request to claude.ai (#61)', () => {
+  beforeAll(async () => {
+    // The consent window: a fresh install of its own asks on start. Quitting it is no answer.
+    const freshData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+    const fresh = await launchCopy(freshData);
+    await windowOf(fresh, 'consent.html', 10_000);
+    await fresh.close();
+    rmSync(freshData, { recursive: true, force: true });
+    // Settings, where every Theme's faces are declared: each loads from the app's own files.
+    if (!app.windows().some((p) => p.url().endsWith('settings.html'))) await openSettings(app);
+    const settings = await windowOf(app, 'settings.html');
+    const families = Object.values(LOOK).flatMap(({ font, mono }) => [font, mono]);
+    await settings.evaluate((families) => Promise.all(families.map((family) => document.fonts.load(`500 14px "${family}"`))), families);
+  }, 30_000);
+
   const isClaudeHost = (request: string) => {
     const host = request.startsWith('dns:') ? request.slice('dns:'.length) : (URL.parse(request)?.hostname ?? '');
     return /(^|\.)(claude\.ai|anthropic\.com)\.?$/i.test(host);
@@ -2664,7 +2772,7 @@ describe('No request to claude.ai (#61)', () => {
     const requests = readFileSync(networkLog, 'utf8').split('\n').filter(Boolean);
     const fonts = requests.filter((url) => url.endsWith('.woff2')).map((url) => url.split('/').at(-2));
 
-    // Each Theme picked above drew in its own faces, from dist/assets/fonts.
+    // Every face the Themes declare loads from dist/assets/fonts (this describe's beforeAll loads each).
     expect(new Set(fonts)).toEqual(new Set(['geist', 'geist-mono', 'ibm-plex-sans', 'ibm-plex-mono', 'public-sans', 'jetbrains-mono']));
     expect(requests.filter((url) => url.endsWith('.woff2') || url.endsWith('.css')).every((url) => url.startsWith('file:'))).toBe(true);
     // No font, style or anything else came from anywhere but the app's own files: no host was even looked up.
