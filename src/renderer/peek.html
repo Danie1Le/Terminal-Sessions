@@ -59,12 +59,21 @@
         <div id="steps" class="steps" tabindex="0" role="region" aria-labelledby="thread-title">
           <p id="earlier" class="earlier" hidden>Older steps aren’t shown here. The Claude app has the whole session.</p>
           <ol id="items"></ol>
+          <!-- A reply sent from here and its answer as it streams, until the session's file shows them (#62). -->
+          <ol id="pending" class="pending" hidden></ol>
           <p id="thread-note" class="thread-note" role="status" hidden></p>
         </div>
         <!-- A live region: "New steps" joins it when the thread moved on while its reader was scrolled up, and is announced politely. -->
         <div id="new-steps-slot" class="new-steps-slot" role="status"></div>
-        <!-- The composer (#62) and Approval panel (#63) take this place where the Provider supports them; until then, Open Claude. -->
-        <footer class="thread-foot">
+        <!-- The composer (#62) for a session run in a terminal that no process holds; Open Claude everywhere else. The Approval panel (#63) joins it. -->
+        <form id="composer" class="composer" hidden>
+          <textarea id="reply" class="reply" rows="2" placeholder="Reply to Claude Code…" aria-label="Reply to this session" aria-describedby="reply-note" spellcheck="true"></textarea>
+          <div class="composer-meta">
+            <p id="reply-note" class="reply-note" role="status"><span class="status-dot" aria-hidden="true"></span><span id="reply-text">Sent with claude on your own account</span></p>
+            <button id="send" class="button primary" type="submit" title="Send (Enter). New line: Shift+Enter">Send</button>
+          </div>
+        </form>
+        <footer id="open-foot" class="thread-foot">
           <p id="open-note" class="open-note" role="status">Reply in the Claude app: find this session in its Code list</p>
           <button id="open-claude" class="button primary" type="button">Open Claude</button>
         </footer>

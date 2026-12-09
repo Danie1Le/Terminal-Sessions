@@ -1,12 +1,13 @@
 import type { SessionSummary, Thread } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
+import { createComposer } from './composer';
 import { byId, element } from './element';
 import { where } from './list-state';
 import { changeText, followsNewest, threadState, type Step } from './thread-state';
 
 /**
- * The Peek's thread view (#58): one session's header, its newest steps and the foot where the
- * composer (#62) goes, drawn from `peek.thread` as text only, never markup. `show` opens a session on
+ * The Peek's thread view (#58): one session's header, its newest steps and its foot, the composer
+ * (#62, composer.ts) or Open Claude, drawn from `peek.thread` as text only, never markup. `show` opens a session on
  * its newest step; `follow` keeps it current as the Session list changes; `hide` stops reading.
  * A live update is drawn only while the reader is at the newest step. Scrolled up, the view stays
  * still (text never moves under a reader) and a "New steps" button offers the jump back.
@@ -69,6 +70,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     note.hidden = state.note === null;
     note.classList.toggle('reading', thread === null);
     scroller.scrollTop = scroller.scrollHeight;
+    if (thread !== null) composer.threadDrawn(thread);
   }
 
   function dropPending() {
@@ -88,6 +90,11 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
   }
 
   const atNewest = () => followsNewest(scroller.scrollHeight, scroller.scrollTop, scroller.clientHeight);
+  const composer = createComposer(peek, {
+    render: (items) => threadState({ items, earlier: false, problem: null }).steps.map(step),
+    atNewest,
+    toNewest: () => (scroller.scrollTop = scroller.scrollHeight),
+  });
 
   /**
    * Whether the newest reply is on screen: the shown thread is read as far as the session's last
@@ -123,6 +130,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     drawHead(session);
     draw(null);
     openNote.textContent = replyHint;
+    composer.show(session);
     view.hidden = false;
     if (focusSteps) focus();
     void read(true);
@@ -134,6 +142,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     reads++;
     reading = false;
     dropPending();
+    composer.hide();
     view.hidden = true;
   }
 
@@ -147,6 +156,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     if (!fresh) return;
     shown = fresh;
     drawHead(fresh);
+    composer.follow(fresh);
     if (fresh.lastActivity !== readActivity) void read(false);
   }
 
@@ -162,5 +172,5 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     openNote.textContent = opened ? replyHint : 'Couldn’t open the Claude app. Is it installed?';
   });
 
-  return { show, hide, follow, focus, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
+  return { show, hide, follow, focus, setReleased: composer.setReleased, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
 }

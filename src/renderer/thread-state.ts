@@ -1,4 +1,5 @@
-import type { LineChange, Thread, ThreadItem } from '../providers/provider';
+import type { LineChange, SessionSummary, Thread, ThreadItem } from '../providers/provider';
+import type { ReplyUpdate } from '../shared/ipc';
 
 /** A thread step as the view draws it; `named` when its speaker's name goes above it. */
 export type Step = ThreadItem & { named: boolean };
@@ -31,3 +32,23 @@ const FOLLOW_PX = 24;
  * (#58 ruling: text never moves under a reader who has scrolled up). A thread that fits is always there.
  */
 export const followsNewest = (scrollHeight: number, scrollTop: number, clientHeight: number) => scrollHeight - scrollTop - clientHeight <= FOLLOW_PX;
+
+/**
+ * Whether the thread shows the composer rather than Open Claude (#62 ruling): for a session the
+ * Provider can reply to that no process holds (`released`, from the hooks), and while its own reply
+ * from here runs, which holds the session itself.
+ */
+export function composerShown(session: Pick<SessionSummary, 'id' | 'canReply'>, released: readonly string[], reply: ReplyUpdate | null): boolean {
+  return reply?.state === 'working' || (session.canReply && released.includes(session.id));
+}
+
+/**
+ * Whether the thread read from the session's file already holds the reply `sent` from here, as its
+ * newest message from the user (#62): from then on the file shows the answer, so the steps streamed
+ * meanwhile go. A long reply is matched by the start the thread keeps of it.
+ */
+export function sentShown(thread: Thread | null, sent: string): boolean {
+  const newest = thread?.items.findLast((item) => item.kind === 'you');
+  if (newest?.kind !== 'you') return false;
+  return newest.text === sent || (newest.text.endsWith('…') && sent.startsWith(newest.text.slice(0, -1)));
+}

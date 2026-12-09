@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../providers/provider';
-import { changeText, followsNewest, threadState } from './thread-state';
+import { changeText, composerShown, followsNewest, sentShown, threadState } from './thread-state';
 
 const thread = (items: Thread['items'], extra: Partial<Thread> = {}): Thread => ({ items, earlier: false, problem: null, ...extra });
 const you = (text: string) => ({ kind: 'you' as const, text });
@@ -60,5 +60,43 @@ describe('followsNewest', () => {
 
   it('follows a thread that fits without scrolling', () => {
     expect(followsNewest(300, 0, 300)).toBe(true);
+  });
+});
+
+describe('composerShown (#62)', () => {
+  const session = { id: 's', canReply: true };
+  const working = { id: 's', state: 'working' as const, items: [], problem: null };
+
+  it('shows the composer for a terminal-run session no process holds', () => {
+    expect(composerShown(session, ['x', 's'], null)).toBe(true);
+  });
+
+  it('shows Open Claude instead for a session held, unheard of, or not run in a terminal', () => {
+    expect(composerShown(session, [], null)).toBe(false);
+    expect(composerShown(session, ['x'], null)).toBe(false);
+    expect(composerShown({ id: 's', canReply: false }, ['s'], null)).toBe(false);
+  });
+
+  it('keeps the composer while its own reply runs, as that reply holds the session', () => {
+    expect(composerShown(session, [], working)).toBe(true);
+    expect(composerShown(session, [], { ...working, state: 'done' })).toBe(false);
+    expect(composerShown(session, [], { ...working, state: 'failed' })).toBe(false);
+  });
+});
+
+describe('sentShown (#62)', () => {
+  it('is true once the thread read from the file holds the reply sent, as its newest message from the user', () => {
+    expect(sentShown(thread([you('old'), agent('a'), you('Run it'), agent('Running')]), 'Run it')).toBe(true);
+  });
+
+  it('is false before then: not there yet, an older message, or no thread', () => {
+    expect(sentShown(thread([you('Run it'), agent('a'), you('later')]), 'Run it')).toBe(false);
+    expect(sentShown(thread([agent('a')]), 'Run it')).toBe(false);
+    expect(sentShown(null, 'Run it')).toBe(false);
+  });
+
+  it('matches a long reply by the start the thread keeps of it', () => {
+    const long = 'x'.repeat(20_000);
+    expect(sentShown(thread([you(`${'x'.repeat(9_999)}…`)]), long)).toBe(true);
   });
 });

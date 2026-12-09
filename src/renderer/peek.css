@@ -442,6 +442,10 @@ body {
 
 #items {
   margin-top: auto;
+}
+
+#items,
+.pending {
   list-style: none;
   padding: 0;
   display: flex;
@@ -581,4 +585,105 @@ body {
   transform: translateX(-50%);
   border-radius: var(--ts-radius-round);
   box-shadow: var(--ts-shadow);
+}
+
+/* The composer (#62, mockup A): a framed box under the thread, the reply above, its note and Send below. */
+.composer {
+  flex: none;
+  margin: 8px 12px 12px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--ts-theme-control-border);
+  border-radius: var(--ts-theme-card-radius);
+  background: var(--ts-theme-surface);
+  transition: border-color var(--ts-duration-fast) var(--ts-ease);
+}
+
+.composer:focus-within {
+  border-color: var(--ts-theme-accent);
+}
+
+.reply {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  max-height: 160px;
+  field-sizing: content;
+  padding: 0;
+  border: 0;
+  background: none;
+  resize: none;
+  font: inherit;
+  color: var(--ts-theme-text);
+}
+
+/* The box's frame shows its focus; the textarea itself needs no second ring. */
+.reply:focus-visible {
+  outline: none;
+}
+
+.reply::placeholder {
+  color: var(--ts-theme-muted);
+}
+
+.composer-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.reply-note {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ts-theme-muted);
+}
+
+#reply-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-note .status-dot {
+  width: 8px;
+  height: 8px;
+  box-shadow: inset 0 0 0 1px var(--ts-dot-edge);
+}
+
+/* The dot shows only while a reply runs or once it is done; a failure says why in words, in full colour. */
+.reply-note:not([data-status='working']):not([data-status='done']) .status-dot {
+  display: none;
+}
+
+.reply-note[data-status='problem'] {
+  color: var(--ts-theme-text);
+}
+
+.reply-note[data-status='working'] .status-dot {
+  animation: pulse 1.6s var(--ts-ease) infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-note[data-status='working'] .status-dot {
+    animation: none;
+  }
+}
+
+.button:disabled {
+  opacity: 0.5;
+}
+
+/* The reply sent from here and its answer as it streams, until the file shows them. */
+.pending:not([hidden]) {
+  margin-top: 12px;
 }
