@@ -33,7 +33,7 @@ The entries, for a packaged app on Windows (from a checkout, `command` is `node_
 - `PostToolUse` → Working again, so a Code session whose Approval you answered goes from blue back to orange once the tool has run. `SessionEnd` (exit, `/clear`, `/resume`) forgets the Code session, so a closed one no longer colors the dots, unless its Done is unread: that stays until it is opened.
 - Pressing Esc to interrupt the Agent fires no hook, so that Code session stays Working (orange on hover) until its next prompt, reply or end.
 - A Code session that sends no hook for 30 minutes is forgotten, so one whose terminal was closed (no `SessionEnd`, e.g. while an Approval waited) stops coloring the dots.
-- A Done stays white until you open that Code session in the Peek (or read its reply there as it finishes) or its next hook. A Done for a Code session the Session list doesn't hold (another config folder) is forgotten after 30 minutes, since it can't be opened.
+- A Done stays white until you open that Code session in the Peek (or read its reply there as it finishes) or its next hook. A Done for a Code session the Session list doesn't hold (another config folder) is forgotten after 30 minutes, since it can't be opened. The app follows at most 64 Code sessions; past that it forgets the oldest one that isn't an unread Done, and a hook whose `session_id` isn't 1 to 128 letters, digits, `-` or `_` is dropped.
 - What leaves the forwarder: Claude Code hands each hook the whole event (your prompt, each tool's input and output, the reply). The forwarder keeps only the Code session's `session_id`, the event name and `source` (how a Code session started, sent with `SessionStart`), the notification type, the reply's first sentences, 240 characters at most, the Code session's title and the name of its folder (not its path), each cut to 500 characters. Nothing is logged.
 - Where it goes: to the running app only. On macOS and Linux that is a Unix socket in a folder only your account can enter; on Windows a named pipe, whose default ACL lets other accounts read but not write. Each message is sealed (AES-256-GCM) with a key the app makes afresh at each start and keeps in `hook-channel` in its userData folder (`%APPDATA%\terminal-sessions` on Windows, `~/Library/Application Support/terminal-sessions` on macOS). Only your account can read it: on macOS and Linux the folder is yours with mode 0700 and the key 0600 (the forwarder sends nothing from a folder that isn't); on Windows the app gives the folder an ACL of its own at each start, before it writes the key, with what it inherits from your profile folder removed and your account alone granted, and doesn't open the channel if it can't. Quit deletes the key. Another account that takes the pipe's name gets only ciphertext, and the app drops anything not sealed with its key. A program running as you can still read the key and post a fake Status, as it could read your transcripts anyway. Nothing listens on a network port, so Windows Firewall has nothing to ask about.
 - The forwarder always exits with code 0 and prints nothing but `{}` of its own (Electron on Windows prints a newline first), which Claude Code reads as no decision and no context; nothing it receives is ever passed back to Claude Code. After Quit it finds no key and ends at once. After a crash the key stays until the next start replaces it, so a hook connects to the old pipe or socket: with nothing there it ends at once; if another account has taken the pipe's name it gets ciphertext, and the hook can wait up to 2 s. Those 2 s count from when the forwarder has started and read the hook's input. Each hook adds about 0.1 s (the app's executable starting; about 0.4 s cold).
@@ -45,7 +45,7 @@ The entries, for a packaged app on Windows (from a checkout, `command` is `node_
 
 The Peek lists this computer's Code sessions, newest activity first: the title (your rename, else Claude's own title, else your first prompt), the Provider (Claude Code), the project folder and how long ago. Sessions started in the Claude desktop app, a terminal or VS Code all appear, since Claude Code keeps every session's transcript in its config folder (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR` if set). A new session, or new lines in one, shows within about a second, with no restart.
 
-The list shows what matters now: every Code session that is Working, Needs approval or Done (unread), however old, and any other with activity in the last 48 hours (exactly 48 h still counts). They are grouped under Needs you, Working and Last 48 hours, and the tabs **All · Needs you · Working** filter them, each with its count (Needs you = Needs approval + Done). A line under All says how many older sessions are hidden; nothing is deleted. A session you open keeps its row while the Peek stays open, even once read. Search (Ctrl+F, Cmd+F on macOS) finds any session by its title or project, older ones included: a new search starts on All, a tab narrows it, Enter opens the first result, Esc clears it.
+The list shows what matters now: every Code session that is Working, Needs approval or Done (unread), however old, and any other with activity in the last 48 hours (exactly 48 h still counts). They are grouped under Needs you, Working and Last 48 hours, and the tabs **All · Needs you · Working** filter them, each with its count (Needs you = Needs approval + Done). A line under All says how many older sessions are hidden; nothing is deleted. A session you open keeps its row while the Peek stays open, even once read, and each count (the tabs' and the group headings') counts the rows shown, that row included, until the Peek closes. Closing the Peek goes back to the list and clears the search, so it always opens on the normal list; no thread is read while it is closed. Search (Ctrl+F, Cmd+F on macOS) finds any session by its title or project, older ones included: a new search starts on All, a tab narrows it, Enter opens the first result, Esc clears it.
 
 The Peek only reads those files: it never writes, renames or deletes them, draws their text as plain text and never logs it. Nothing from them leaves the computer: the Peek's page may load nothing but its own files. A large transcript is read only at its start and end, lines it can't parse (such as one Claude Code is still writing) and entry types it doesn't know are skipped, and a file it can't read at all lists as `Untitled session` with a short note. See [ADR 0002](docs/adr/0002-peek-is-our-own-ui-over-local-agent-data.md).
 
@@ -76,8 +76,9 @@ npm start
 
 ```sh
 npm run typecheck   # TypeScript, no emit
-npm test            # unit tests (the Overlay state machine); runs in CI
+npm test            # unit tests (the Overlay state machine, the Providers, the Session list's rules, Themes and fonts, the hooks and their channel); runs in CI
 npm run test:smoke  # builds, launches the real app and checks the Indicator and Peek windows; needs a display; runs on the fixture Claude config folder (`test/fixtures/claude-config`) with a fake `claude` first on PATH, so no network and no tokens; it logs every request the run makes and checks none went to claude.ai or anthropic.com
+npx vitest run --project smoke -t "^Themes \(#59\) "  # one describe alone (after npm run build): each passes on its own
 ```
 
 The main process polls the cursor position for hover; the smoke test feeds it a fake cursor, so it can't see OS-level pointer behaviour. Check these by hand after `npm start` (Windows 11 and macOS):
@@ -95,7 +96,7 @@ The main process polls the cursor position for hover; the smoke test feeds it a 
 - Clicking into the Peek focuses it; the Peek turns fully opaque while hovered or focused.
 - Moving the mouse out of the Peek closes it.
 - The Peek lists your Code sessions from this computer, with title, Claude Code, project and age; start a new one in a terminal and it appears within a second or two.
-- After the Peek closes, by any route (including Alt+F4 / Cmd+W, which hide it like Esc), resting on the dots opens it again.
+- After the Peek closes, by any route (including Alt+F4 / Cmd+W, which hide it like Esc), resting on the dots opens it again, on the list even if a thread was open.
 - When the Peek closes, keyboard focus goes back to the app you were in.
 
 With the hooks set up, in a Code session on this computer:
@@ -106,7 +107,7 @@ With the hooks set up, in a Code session on this computer:
 - Exit that Code session (or `/clear` it): its color no longer shows.
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
 - Quit the app and send a prompt: the Code session carries on as usual, with no delay and no hook error. Start the app again: the next prompt colors the dots.
-- When a reply finishes, rest the pointer on its card: the Peek opens. Move away: the Indicator hides after about 4 s, and touching the edge still shows the dots white (opening the Peek doesn't clear a Done yet; see the hooks section).
+- When a reply finishes, rest the pointer on its card: the Peek opens on that Code session's thread, which reads its Done. Move away: the Peek closes, the Indicator hides after about 4 s, and touching the edge shows the dots without white; resting on them opens the Peek on the list, not the thread.
 
 The hotkey (#5), by hand:
 
@@ -125,10 +126,10 @@ The Theme (#59), by hand:
 
 ## Layout
 
-- `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Most tests live here.
+- `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Unit tests sit beside each module they test (`*.test.ts`).
 - `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook forwarder (`hook-forwarder.ts`), channel (`hook-channel.ts`) and adapter (`hook-adapter.ts`), Open Claude's one fixed link (`claude-app.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
 - `src/providers/` the Provider seam (`provider.ts`) and the Claude Code Provider, which reads its transcript files.
-- `src/shared/` the IPC contract between the main process and the overlay's pages.
-- `src/renderer/` the Indicator page, the Peek's Session list, the Settings page, `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the three Themes' tokens for the Peek, the Done card and Settings; their fonts are bundled in `assets/fonts`, each with its upstream licence; `SOURCES.md` there says where each came from).
+- `src/shared/` what the main process and the pages share: the IPC contract (`ipc.ts`), the Theme ids (`themes.ts`), the session-id rule (`session-id.ts`), and two small checks (`is-object.ts`, `folder-name.ts`).
+- `src/renderer/` the Indicator page, the Peek's Session list, the Settings page; the list's 48-hour rule and counts (`listing.ts`) and the Done-read rule (`list-state.ts`), which live here on the wall clock, beside what they draw (#60); `status-dot.css` (every Status dot beside words), `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the three Themes' tokens for the Peek, the Done card and Settings; their fonts are bundled in `assets/fonts`, each with its upstream licence; `SOURCES.md` there says where each came from).
 - `test/smoke/` the one end-to-end test that launches the app.
 - `test/fixtures/` the pretend Claude: a fixture Claude config folder and a fake `claude` program.
