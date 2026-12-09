@@ -9,6 +9,7 @@ import { isSessionId } from '../shared/session-id';
 import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
 import { watchDisplays } from './display-events';
+import { quitOnStopSignal } from './stop-signals';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
@@ -107,6 +108,8 @@ else app.whenReady().then(() => {
     clearInterval(pointerPoll);
     clearTimeout(wakeTimer);
   });
+  // Ctrl-C or a kill is a quit, so an open consent window counts it as no answer (#53).
+  quitOnStopSignal(process, () => app.quit());
 
   // The Session list (#56): this computer's Code sessions, from Claude Code's transcript files
   // (read-only), redrawn whenever they change, and the Status their files show for sessions no

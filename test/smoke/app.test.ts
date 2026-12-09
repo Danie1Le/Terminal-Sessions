@@ -2398,6 +2398,26 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await freshWindow('consent.html');
   });
 
+  // Windows gives a child no real SIGINT/SIGTERM (kill ends it outright), so there the signal
+  // reaches the handler as an emitted event; ubuntu/macOS get the real one from the OS.
+  it.each(['SIGINT', 'SIGTERM'] as const)('being stopped by %s while it is open is no answer too (#53)', async (signal) => {
+    await fresh.close();
+    rmSync(join(freshData, 'settings.json'), { force: true });
+    writeFileSync(claudeFile, before);
+    fresh = await launchFresh();
+    await freshWindow('consent.html');
+    const exited = new Promise<void>((resolve) => fresh.process().once('exit', () => resolve()));
+
+    if (process.platform === 'win32') await fresh.evaluate((_, signal) => void process.emit(signal as 'SIGINT'), signal).catch(() => {});
+    else process.kill(fresh.process().pid!, signal);
+    await exited;
+
+    expect(existsSync(join(freshData, 'settings.json')) ? savedChoice() : undefined).toBeUndefined();
+    expect(readFileSync(claudeFile, 'utf8')).toBe(before);
+    fresh = await launchFresh();
+    await freshWindow('consent.html');
+  });
+
   it('using the Settings switch while it is open answers it, even when the change fails', async () => {
     const commented = '{\n  // mine\n}\n';
     writeFileSync(claudeFile, commented);
