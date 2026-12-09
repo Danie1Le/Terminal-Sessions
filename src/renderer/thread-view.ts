@@ -117,7 +117,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     onCurrent();
   }
 
-  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps unless not to `focusSteps`. */
+  /** Shows `session`'s thread, opening on its newest step, with keyboard focus on the steps if `focusSteps`. */
   function show(session: SessionSummary, focusSteps = true) {
     shown = session;
     drawHead(session);
@@ -139,7 +139,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
 
   /**
    * Keeps the shown thread current from the latest Session list: a new title in the header, new
-   * steps read in if its session has moved on since it was last read. Closing the Peek hides the
+   * steps read in if its Code session has moved on since it was last read. Closing the Peek hides the
    * thread (peek.ts), so nothing is read while it is closed (#91 ruling).
    */
   function follow(sessions: SessionSummary[]) {

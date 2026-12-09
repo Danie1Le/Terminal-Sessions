@@ -113,7 +113,10 @@ function patchRow(item: HTMLLIElement, session: SessionSummary, now: number) {
   when.dateTime = new Date(session.lastActivity).toISOString();
   when.title = new Date(session.lastActivity).toLocaleString();
   const { status, label, preview } = rowStatus(session, statuses);
-  if (item.dataset.status !== status) item.dataset.status = q<HTMLElement>('.status-dot').dataset.status = status;
+  if (item.dataset.status !== status) {
+    item.dataset.status = status; // peek.css keys the row on it too.
+    q<HTMLElement>('.status-dot').dataset.status = status;
+  }
   const previewLine = q<HTMLElement>('.preview');
   previewLine.hidden = preview === null;
   setText(previewLine, preview ?? '');

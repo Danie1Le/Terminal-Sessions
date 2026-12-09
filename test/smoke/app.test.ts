@@ -1058,7 +1058,9 @@ describe('Status and the Done card on the Peek (#60)', () => {
   /** A session no hook reports: its Status comes from its file alone. */
   const FILE_ONLY = { id: '5e2b7c43-1f6c-4d8e-a091-2c3d4e5f6a55', title: 'Wire the status app' };
   const fileOnly = join(statusFolder, `${FILE_ONLY.id}.jsonl`);
-  const fileLine = (entry: object) => transcriptLine(FILE_ONLY.id, 'C:\\work\\status-app', entry);
+  /** A transcript line of Code session `id` in this describe's project, `minutesAgo` old. */
+  const statusLine = (id: string, entry: object, minutesAgo = 0) => transcriptLine(id, 'C:\\work\\status-app', entry, new Date(Date.now() - minutesAgo * 60_000).toISOString());
+  const fileLine = (entry: object) => statusLine(FILE_ONLY.id, entry);
   const REPLY =
     'The contact form now lives at /contact with its own validation. All 38 tests pass; one warning is left about the unused mailer import. ' +
     'I also moved the success message into the form component so the page stays small, and checked the route in both themes.';
@@ -1280,8 +1282,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     const SHOWN = { id: 'shown-then-gone-session', title: 'Shown then gone' };
     const UNOPENED = { id: 'unopened-done-session', title: 'Unopened Done session' };
     const file = (id: string) => join(statusFolder, `${id}.jsonl`);
-    const title = (id: string, name: string, minutesAgo: number) =>
-      transcriptLine(id, 'C:\\work\\status-app', { type: 'custom-title', customTitle: name }, new Date(Date.now() - minutesAgo * 60_000).toISOString());
+    const title = (id: string, name: string, minutesAgo: number) => statusLine(id, { type: 'custom-title', customTitle: name }, minutesAgo);
     writeFileSync(file(SHOWN.id), title(SHOWN.id, SHOWN.title, 10));
     writeFileSync(file(UNOPENED.id), title(UNOPENED.id, UNOPENED.title, 0)); // The newest: the list's first row.
     const titles = () => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
@@ -1415,10 +1416,8 @@ describe('Status and the Done card on the Peek (#60)', () => {
 
   it('reads a turn its file shows unanswered for over 30 minutes as Idle, and one under as Working', async () => {
     /** A session whose newest line, `minutesAgo` old, is a prompt with no reply after it. */
-    const unanswered = (id: string, title: string, minutesAgo: number) => {
-      const line = (entry: object) => transcriptLine(id, 'C:\work\status-app', entry, new Date(Date.now() - minutesAgo * 60_000).toISOString());
-      writeFileSync(join(statusFolder, `${id}.jsonl`), line({ type: 'custom-title', customTitle: title }) + line({ type: 'user', message: { role: 'user', content: 'Still going?' } }));
-    };
+    const unanswered = (id: string, title: string, minutesAgo: number) =>
+      writeFileSync(join(statusFolder, `${id}.jsonl`), statusLine(id, { type: 'custom-title', customTitle: title }, minutesAgo) + statusLine(id, { type: 'user', message: { role: 'user', content: 'Still going?' } }, minutesAgo));
     unanswered('stale-turn-session', 'Unanswered for 31 minutes', 31);
     unanswered('recent-turn-session', 'Unanswered for 29 minutes', 29);
     try {

@@ -86,7 +86,7 @@ export interface TranscriptStatus {
  * What `session`'s transcript file says for the overlay (#60), its times moved from the wall clock
  * (`wallNow`) to the overlay's monotonic one (`clockNow`), so how long ago it was stays the same:
  * that age decides when a mid-turn file stops reading as Working. The Done card names it by its
- * project (its folder's name), as it names a hook's session that sends no title.
+ * project (its folder's name), as it names a hook's Code session that sends no title.
  */
 export function transcriptStatus(session: Pick<SessionSummary, 'id' | 'project' | 'title' | 'replying' | 'preview' | 'lastActivity'>, wallNow: number, clockNow: number): TranscriptStatus {
   const { id, project, title, replying, preview, lastActivity } = session;

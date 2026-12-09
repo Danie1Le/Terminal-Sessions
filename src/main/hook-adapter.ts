@@ -30,10 +30,9 @@ const NAME_MAX = 200;
 /** Name for a Code session with neither a title nor a folder to go by. */
 const FALLBACK_NAME = 'Code session';
 
-/** The event `payload` reports, or null if it reports none (unknown, irrelevant or malformed). */
-export function eventFromHook(payload: unknown): HookEvent | null {
-  if (!isObject(payload)) return null;
-  const hook = payload;
+/** The event a `hook`'s payload reports, or null if it reports none (unknown, irrelevant or malformed). */
+export function eventFromHook(hook: unknown): HookEvent | null {
+  if (!isObject(hook)) return null;
   // Claude Code's are UUIDs. The Peek's IPC takes the same ids only, and a local poster can't pin memory (#6).
   if (!isSessionId(hook.session_id)) return null;
   const id = hook.session_id;
