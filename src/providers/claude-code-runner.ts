@@ -1,0 +1,173 @@
+/**
+ * The Claude Code runner (spec #54, #62): sends a reply to a Code session through the unmodified
+ * `claude` CLI on the user's own subscription, `claude -p --resume <id>`, and reads its stream-json
+ * answer. Never the Agent SDK, never an endpoint of its own.
+ *
+ * Started from an argument list with a fixed executable path, never through a shell: `shell: false`,
+ * so nothing in a reply or an id is ever parsed as a command. The reply itself goes on stdin, not in
+ * the arguments: it can't be read as an option whatever it starts with, it isn't capped by the
+ * command line's length (32 767 characters on Windows), and other programs listing processes don't
+ * see it.
+ */
+import { spawn } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse, threadItems } from './claude-code-entries';
+import type { ThreadItem } from './provider';
+
+/** A program to run: an executable and the arguments that go before ours. */
+export interface ClaudeCommand {
+  command: string;
+  args: string[];
+}
+
+/** The arguments of a reply to session `id`: print mode, streamed as JSON (which -p needs --verbose for). */
+export const replyArgs = (id: string) => ['-p', '--resume', id, '--output-format', 'stream-json', '--verbose'];
+
+/**
+ * Variables a `claude` started from inside another Claude Code session inherits, which would change
+ * what it does: mark it a child (transcript saving off), refuse to nest, or stamp its lines as run by
+ * another host (the desktop app). The reply is the user's own, from a terminal-run session.
+ */
+const INHERITED = new Set(['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_CHILD_SESSION']);
+
+/** The longest stdout line kept while waiting for its end; Claude Code's lines are far shorter. */
+const LINE_MAX = 8 * 1024 * 1024;
+
+/** What a run came to: null when the reply went through, else a short note saying why not. */
+export type RunEnd = string | null;
+
+export const NOT_INSTALLED = 'Claude Code isn’t installed here: no claude program found';
+const NOT_STARTED = 'Couldn’t start Claude Code';
+const SIGNED_OUT = 'Claude Code isn’t signed in. Run claude in a terminal to sign in.';
+const FAILED = 'Claude Code couldn’t finish the reply';
+const TIMED_OUT = 'No answer in time, so the reply was stopped';
+const STOPPED = 'The reply was stopped';
+/** A result Claude Code ends with when it can't reach the API as the user: no sign-in, or one that expired. */
+const AUTH = /\/login|log ?in|sign ?in|api key|oauth|authenticat/i;
+
+/** One reply's run. */
+export interface Run {
+  claude: ClaudeCommand;
+  /** The session's id, already matched against a listed transcript. */
+  id: string;
+  /** The session's own project folder, where Claude Code looks it up. */
+  cwd: string;
+  text: string;
+  env: NodeJS.ProcessEnv;
+  /** Stopped after this long, a timeout. */
+  timeoutMs: number;
+  /** Stops it early (the app quitting). */
+  signal?: AbortSignal;
+  /** Called with every step the reply has streamed so far, each time one arrives. */
+  onSteps(items: ThreadItem[]): void;
+}
+
+/** Runs one reply to the end. Never rejects: every way it can fail ends in a short note. */
+export function runReply({ claude, id, cwd, text, env, timeoutMs, signal, onSteps }: Run): Promise<RunEnd> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(claude.command, [...claude.args, ...replyArgs(id)], { cwd, env: childEnv(env), shell: false, windowsHide: true, stdio: 'pipe' });
+    } catch {
+      return resolve(NOT_STARTED); // Node refuses to start a .cmd or .bat without a shell (EINVAL).
+    }
+    const steps: ThreadItem[] = [];
+    let result: { error: boolean; text: string } | null = null;
+    let stoppedBy: string | null = null;
+    let pending = '';
+    const stop = (why: string) => {
+      stoppedBy ??= why;
+      child.kill();
+    };
+    const timer = setTimeout(() => stop(TIMED_OUT), timeoutMs);
+    const onAbort = () => stop(STOPPED);
+    signal?.addEventListener('abort', onAbort);
+
+    const take = (line: string) => {
+      const [entry] = parse([line]);
+      if (!entry) return;
+      if (entry.type === 'result') result = { error: entry.is_error === true, text: typeof entry.result === 'string' ? entry.result : '' };
+      // A subagent's messages carry the tool call they answer: only the session's own are its thread.
+      if (entry.type !== 'assistant' || (entry.parent_tool_use_id ?? null) !== null) return;
+      const items = threadItems([entry]);
+      if (items.length === 0) return;
+      steps.push(...items);
+      onSteps([...steps]);
+    };
+    child.stdout!.setEncoding('utf8');
+    child.stdout!.on('data', (chunk: string) => {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop()!;
+      if (pending.length > LINE_MAX) pending = ''; // Not a line worth keeping: dropped, not buffered without end.
+      lines.forEach(take);
+    });
+    child.stderr!.resume(); // Never shown: it may hold the user's paths. Drained so claude never blocks on it.
+    child.stdin!.on('error', () => {}); // claude gone before reading it all: its exit says why.
+    child.stdin!.end(text, 'utf8');
+
+    let ended = false;
+    const end = (outcome: RunEnd) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(outcome);
+    };
+    child.on('error', (error: NodeJS.ErrnoException) => end(error.code === 'ENOENT' ? NOT_INSTALLED : NOT_STARTED));
+    child.on('close', (code) => {
+      take(pending);
+      if (stoppedBy) return end(stoppedBy);
+      const done = result as { error: boolean; text: string } | null;
+      if (done?.error) return end(AUTH.test(done.text) ? SIGNED_OUT : FAILED);
+      if (done && code === 0) return end(null);
+      end(`Claude Code stopped before the reply was done (exit code ${code ?? 'none'})`);
+    });
+    if (signal?.aborted) onAbort();
+  });
+}
+
+/** `env` without the variables INHERITED from a Claude Code session the app may have been started in. */
+function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !INHERITED.has(name.toUpperCase())));
+}
+
+/**
+ * The `claude` a shell would run, from `env`'s PATH: the first folder holding one, on Windows by
+ * PATHEXT order (claude.exe; a claude.cmd npm made, which can't be started without a shell, still
+ * stops the search, so the search never runs a claude further on than the one the user's own
+ * terminal finds), elsewhere an executable `claude`. Null when there is none.
+ */
+export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
+  const windows = platform === 'win32';
+  // Windows names it Path; a copied environment is no longer case-blind.
+  const value = (name: string) => Object.entries(env).find(([key]) => (windows ? key.toUpperCase() === name : key === name))?.[1];
+  const names = windows ? (value('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((ext) => `claude${ext.toLowerCase()}`) : ['claude'];
+  for (const dir of (value('PATH') ?? '').split(windows ? ';' : ':').filter(Boolean)) {
+    for (const name of names) {
+      const file = join(dir, name);
+      if (isProgram(file, windows)) return file;
+    }
+  }
+  return null;
+}
+
+/** A regular file, executable by this user off Windows. */
+function isProgram(file: string, windows: boolean): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    if (!windows) accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `value` names a folder that is there now. */
+export function isFolder(value: string): boolean {
+  try {
+    return statSync(value).isDirectory();
+  } catch {
+    return false;
+  }
+}

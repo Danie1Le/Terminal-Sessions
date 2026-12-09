@@ -15,7 +15,10 @@ import { open, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
+import { findClaude, isFolder, NOT_INSTALLED, runReply, type ClaudeCommand } from './claude-code-runner';
 import type { Provider, SessionSummary, Thread } from './provider';
+
+export { findClaude };
 
 const NAME = 'Claude Code';
 const MARK = 'CC';
@@ -39,6 +42,28 @@ const TOO_BIG = 'The newest step is too big to show here';
 const GONE = 'This session’s file is gone';
 /** A row's title when its file names none. */
 const UNTITLED = 'Untitled session';
+/** How long a reply may run before it is stopped: long enough for real work, never for ever (#62). */
+const REPLY_TIMEOUT_MS = 30 * 60_000;
+/** What a send says when it is refused before anything runs. */
+const NOTHING_TO_SEND = 'Nothing to send';
+const TERMINAL_ONLY = 'Replies from here go only to sessions run in a terminal';
+const BUSY = 'A reply to this session is still running';
+const FOLDER_GONE = 'This session’s folder isn’t there any more';
+
+/** Where sends run, for createClaudeCodeProvider; every field has a default for the real app. */
+export interface ClaudeCodeOptions {
+  /**
+   * The `claude` to run, or null when there is none: by default the one on PATH (findClaude). The
+   * seam that runs the fake `claude` with node in tests, as Node can't start a .cmd without a shell.
+   */
+  claude(): ClaudeCommand | null;
+  /** The environment it runs in (PATH, CLAUDE_CONFIG_DIR): the app's own by default. */
+  env: NodeJS.ProcessEnv;
+  /** How long a reply may run before it is stopped. */
+  timeoutMs: number;
+  /** Stops every reply still running (the app quitting). */
+  signal?: AbortSignal;
+}
 
 /**
  * Claude Code's config folder: CLAUDE_CONFIG_DIR if set, else ~/.claude, as Claude Code reads it.
@@ -49,12 +74,18 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv, home: string): string {
 }
 
 /** A transcript file as last read, so an unchanged one isn't read again. */
-interface Seen extends TranscriptFile {
-  summary: SessionSummary;
-}
+interface Seen extends TranscriptFile, Summarized {}
 
-/** The Claude Code Provider over the config folder `configDir` (claudeConfigDir). */
-export function createClaudeCodeProvider(configDir: string): Provider {
+/** The Claude Code Provider over the config folder `configDir` (claudeConfigDir), sending replies as `options` say. */
+export function createClaudeCodeProvider(configDir: string, options: Partial<ClaudeCodeOptions> = {}): Provider {
+  const env = options.env ?? process.env;
+  const { timeoutMs = REPLY_TIMEOUT_MS, signal } = options;
+  const claude =
+    options.claude ??
+    (() => {
+      const found = findClaude(env, process.platform);
+      return found === null ? null : { command: found, args: [] };
+    });
   const projects = join(configDir, 'projects');
   /** By file path. */
   const cache = new Map<string, Seen>();
@@ -65,7 +96,7 @@ export function createClaudeCodeProvider(configDir: string): Provider {
     for (const found of files) {
       let seen = cache.get(found.file);
       if (!seen || seen.size !== found.size || seen.mtimeMs !== found.mtimeMs) {
-        seen = { ...found, summary: await summarize(found) };
+        seen = { ...found, ...(await summarize(found)) };
         cache.set(found.file, seen);
       }
       sessions.push(seen.summary);
@@ -114,7 +145,30 @@ export function createClaudeCodeProvider(configDir: string): Provider {
     return readThread(found).catch(() => noThread(UNREADABLE));
   }
 
-  return { list, thread, watch };
+  /** The sessions a reply runs for now, by id. */
+  const sending = new Set<string>();
+
+  /**
+   * A reply to session `id`, by the newest list: only to one it holds that a terminal ran, in the
+   * folder its file names, never two at once. The id is only compared with listed file names.
+   */
+  async function send(id: string, text: string, onSteps: Parameters<Provider['send']>[2]): Promise<string | null> {
+    if (text.trim() === '') return NOTHING_TO_SEND;
+    const seen = [...cache.values()].find(({ summary }) => summary.id === id);
+    if (!seen?.summary.canReply || seen.cwd === null) return TERMINAL_ONLY;
+    if (sending.has(id)) return BUSY;
+    sending.add(id);
+    try {
+      if (!isFolder(seen.cwd)) return FOLDER_GONE;
+      const command = claude();
+      if (command === null) return NOT_INSTALLED;
+      return await runReply({ claude: command, id, cwd: seen.cwd, text, env, timeoutMs, signal, onSteps });
+    } finally {
+      sending.delete(id);
+    }
+  }
+
+  return { list, thread, watch, send };
 }
 
 /** A transcript file and what its stat said. */
@@ -145,10 +199,16 @@ async function transcriptFiles(projects: string): Promise<TranscriptFile[]> {
   return files;
 }
 
+/** A transcript's row, and the folder its session runs in (null when its file names none). */
+interface Summarized {
+  summary: SessionSummary;
+  cwd: string | null;
+}
+
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
-async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<SessionSummary> {
+async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summarized> {
   const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK };
-  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE };
+  const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false } };
   let ends: Ends;
   try {
     ends = await readEnds(file, size);
@@ -163,7 +223,7 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Sessi
   const times = ends.tail.map((e) => (typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN)).filter((t) => !Number.isNaN(t));
   /** The newest `field` of the entries of `type`. */
   const newest = (type: string, field: string) => last(entries, (e) => (e.type === type ? text(e[field]) : null));
-  return {
+  const summary: SessionSummary = {
     ...row,
     title: oneLine(
       newest('custom-title', 'customTitle') ??
@@ -179,7 +239,27 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Sessi
     replying: ends.newestCut ? null : replying(ends.tail),
     preview: newestReply(entries),
     problem: null,
+    canReply: cwd !== null && runInTerminal(entries),
   };
+  return { summary, cwd };
+}
+
+/**
+ * What a Claude Code process run in a terminal stamps its lines with (CLAUDE_CODE_ENTRYPOINT):
+ * `cli` interactive, `sdk-cli` for `claude -p`, as a reply from the Peek runs. The desktop app
+ * stamps `claude-desktop` (or `-3p`, `remote_desktop`), VS Code `claude-vscode`, apps on the SDK
+ * `sdk-ts` or `sdk-py` (Claude Code 2.1.302).
+ */
+const TERMINAL = new Set(['cli', 'sdk-cli']);
+
+/**
+ * Whether only a terminal ever ran this session, as far as the lines read say: at least one line
+ * names who ran it, and every one that does is a terminal. Replies go only to those (#62 ruling):
+ * whether a reply into a session the desktop app runs is safe is still open (research 0003).
+ */
+function runInTerminal(entries: Entry[]): boolean {
+  const hosts = entries.flatMap((entry) => (typeof entry.entrypoint === 'string' ? [entry.entrypoint] : []));
+  return hosts.length > 0 && hosts.every((host) => TERMINAL.has(host));
 }
 
 /** A file's entries from its start and from its end, each in file order. */

@@ -1,9 +1,76 @@
 // The pretend `claude` for tests and hands-on runs (spec #54, Testing Decisions): put this folder
 // first on PATH and the app finds it instead of the real Claude Code, so no test spends tokens.
-// Each call appends its arguments and working folder, as one JSON line, to FAKE_CLAUDE_LOG.
-// Later tickets make it replay recorded stream-json; for now it only records and exits.
-const { appendFileSync } = require('node:fs');
+//
+// Each call appends one JSON line to FAKE_CLAUDE_LOG: its arguments, working folder, everything it
+// read on stdin, and the names of the CLAUDE* variables it was given.
+//
+// It answers `-p --resume <id> --output-format stream-json` the way Claude Code 2.1.302 does, in
+// stream-json on stdout, as FAKE_CLAUDE_MODE_FILE (a JSON file, read at each call) says; without one
+// it replies "OK":
+//   { "mode": "reply", "reply": "text", "delayMs": 300 }  streams the reply in two parts, `delayMs`
+//       apart, and appends the prompt and the reply to the session's transcript, but only under
+//       CLAUDE_CONFIG_DIR: never a real ~/.claude
+//   { "mode": "signed-out" }  ends with an error result asking to log in, exit code 1
+//   { "mode": "crash" }       streams a start, then dies with exit code 3 and no result
+//   { "mode": "exit" }        writes to stderr only and exits with code 2
+//   { "mode": "hang" }        streams a start, then never ends
+const { appendFileSync, existsSync, readFileSync, readdirSync } = require('node:fs');
+const { join } = require('node:path');
+
+const args = process.argv.slice(2);
+const read = () => {
+  try {
+    return readFileSync(0, 'utf8');
+  } catch {
+    return ''; // No stdin (a hand run from a terminal).
+  }
+};
+const stdin = args.includes('-p') ? read() : '';
 
 if (process.env.FAKE_CLAUDE_LOG) {
-  appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() })}\n`);
+  const claudeEnv = Object.keys(process.env).filter((name) => /^CLAUDE/i.test(name));
+  appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ args, cwd: process.cwd(), stdin, claudeEnv })}\n`);
 }
+
+const modeFile = process.env.FAKE_CLAUDE_MODE_FILE;
+const { mode = 'reply', reply = 'OK', delayMs = 0 } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
+const id = args[args.indexOf('--resume') + 1];
+const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+const assistant = (text) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, parent_tool_use_id: null, session_id: id });
+const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Appends the prompt and the reply to session `id`'s transcript, as Claude Code does, only under CLAUDE_CONFIG_DIR. */
+function appendTranscript(text) {
+  const projects = process.env.CLAUDE_CONFIG_DIR && join(process.env.CLAUDE_CONFIG_DIR, 'projects');
+  if (!projects || !existsSync(projects)) return;
+  const folder = readdirSync(projects).find((name) => existsSync(join(projects, name, `${id}.jsonl`)));
+  if (!folder) return;
+  const line = (entry) => `${JSON.stringify({ sessionId: id, cwd: process.cwd(), entrypoint: 'sdk-cli', timestamp: new Date().toISOString(), ...entry })}\n`;
+  appendFileSync(
+    join(projects, folder, `${id}.jsonl`),
+    line({ type: 'user', message: { role: 'user', content: stdin } }) + line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } }),
+  );
+}
+
+async function run() {
+  if (mode === 'exit') {
+    process.stderr.write('Error: something went wrong\n');
+    process.exit(2);
+  }
+  out({ type: 'system', subtype: 'init', session_id: id, cwd: process.cwd(), tools: [] });
+  if (mode === 'signed-out') {
+    out({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login', session_id: id });
+    process.exit(1);
+  }
+  if (mode === 'crash') process.exit(3);
+  if (mode === 'hang') return setInterval(() => {}, 60_000);
+  const half = Math.ceil(reply.length / 2);
+  out(assistant(reply.slice(0, half)));
+  await later(delayMs);
+  out(assistant(reply.slice(half)));
+  await later(delayMs);
+  appendTranscript(reply);
+  out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: id });
+}
+
+void run();
