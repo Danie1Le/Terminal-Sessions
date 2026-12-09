@@ -61,7 +61,10 @@ const env = {
 };
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
 const answered = { claudeHooks: false };
-writeFileSync(join(userData, 'settings.json'), JSON.stringify(answered));
+/** The settings.json of the app under test, and what it holds now. */
+const settingsFile = join(userData, 'settings.json');
+const readSettings = () => JSON.parse(readFileSync(settingsFile, 'utf8'));
+writeFileSync(settingsFile, JSON.stringify(answered));
 // What a build before #61 left: the embedded claude.ai's sign-in, beside another partition.
 const oldClaudeData = join(userData, 'Partitions', 'claude');
 mkdirSync(join(oldClaudeData, 'Network'), { recursive: true });
@@ -74,15 +77,32 @@ const electronBinary = createRequire(import.meta.url)('electron') as string;
 const INDICATOR = 'Terminal-Sessions Indicator';
 const PEEK = 'Terminal-Sessions Peek';
 
-type MenuItem = { label?: string; click?(): void };
+type MenuItem = { label?: string; click?(): void; submenu?: MenuItem[] };
 /** Launches another copy, in userData folder `dir`, that keeps each tray menu it builds (menu-entry.cjs). */
 const launchCopy = (dir: string) => electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${dir}`], env });
+/** Clicks the item at `labels` (a submenu's label, then its item's) in the latest tray menu `copy` built. */
+const clickTrayItem = (copy: ElectronApplication, ...labels: string[]) =>
+  copy.evaluate((_electron, labels) => {
+    let items = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
+    let item: MenuItem | undefined;
+    for (const label of labels) {
+      item = items.find((each) => each.label === label)!;
+      items = item.submenu ?? [];
+    }
+    item!.click!();
+  }, labels);
 /** Clicks Settings… in the latest tray menu `copy` built. */
-const openSettings = (copy: ElectronApplication) =>
-  copy.evaluate(() => {
-    const menu = (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!;
-    menu.find((item) => item.label === 'Settings…')!.click!();
-  });
+const openSettings = (copy: ElectronApplication) => clickTrayItem(copy, 'Settings…');
+/** The open window of `copy` whose page URL ends with `name`, once it is there. */
+const windowOf = (copy: ElectronApplication, name: string, timeout = 5_000) =>
+  vi.waitFor(
+    () => {
+      const page = copy.windows().find((p) => p.url().endsWith(name));
+      if (!page) throw new Error(`${name} not open yet`);
+      return page;
+    },
+    { timeout },
+  );
 
 /** State of the window whose page has this title, read in the main process. */
 function windowState(title: string) {
@@ -148,17 +168,13 @@ const SEQUENTIAL = { concurrent: false, shuffle: false } as const;
 
 /** The edge the app under test draws on, as its settings.json says: right without one (#18). */
 function currentEdge(): Edge {
-  const file = join(userData, 'settings.json');
-  return existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).edge === 'left' ? 'left' : 'right';
+  return existsSync(settingsFile) && readSettings().edge === 'left' ? 'left' : 'right';
 }
 
 /** Moves the app under test to `edge` from its tray menu, as a user does, and waits until it is saved. */
 async function useEdge(edge: Edge) {
   if (currentEdge() === edge) return;
-  await app.evaluate((_electron, label) => {
-    const menu = (globalThis as unknown as { trayMenus: (MenuItem & { submenu?: MenuItem[] })[][] }).trayMenus.at(-1)!;
-    menu.find((item) => item.label === 'Position')!.submenu!.find((item) => item.label === label)!.click!();
-  }, edge === 'left' ? 'Left' : 'Right');
+  await clickTrayItem(app, 'Position', edge === 'left' ? 'Left' : 'Right');
   await vi.waitFor(() => {
     if (currentEdge() !== edge) throw new Error(`not on the ${edge} edge yet`);
   });
@@ -971,7 +987,7 @@ describe('Position across restarts', SEQUENTIAL, () => {
 
   it('starts on the left edge when left was saved, with the Peek just right of the Indicator', async () => {
     await app.close();
-    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')), edge: 'left' }));
+    writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), edge: 'left' }));
     await launch();
 
     const placed = await app.evaluate(({ BrowserWindow, screen }, titles) => {
@@ -1034,8 +1050,8 @@ const dotLook = () => page.$eval('#indicator .dot', (dot) => ({ hollow: getCompu
 
 /** Takes back the Statuses hooks set for `ids`: reads any Done (which outlives its session's end), then ends each Code session. */
 async function forgetStatuses(...ids: string[]) {
-  for (const id of ids) await invokeAs(app, 'peek.html', 'peek:read', id);
-  for (const id of ids) await runHook({ session_id: id, hook_event_name: 'SessionEnd' });
+  await Promise.all(ids.map((id) => invokeAs(app, 'peek.html', 'peek:read', id)));
+  await Promise.all(ids.map((id) => runHook({ session_id: id, hook_event_name: 'SessionEnd' })));
 }
 
 // Sequential: the second test waits out the card the first one brought up.
@@ -2095,14 +2111,7 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
 
   it('changes the hotkey from Settings, saves it, and drops the tray note', async () => {
     await openSettings(other);
-    const settings = await vi.waitFor(
-      () => {
-        const page = other.windows().find((p) => p.url().endsWith('settings.html'));
-        if (!page) throw new Error('Settings window not open yet');
-        return page;
-      },
-      { timeout: 5_000 },
-    );
+    const settings = await windowOf(other, 'settings.html');
     await expect.poll(() => settings.locator('#hotkey').textContent()).toBe('None');
 
     // The first copy holds this one: refused, with the reason, and nothing saved.
@@ -2170,16 +2179,8 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   const before = `${JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }, null, 2)}\n`;
 
   const launchFresh = () => launchCopy(freshData);
-  /** The open window whose page URL ends with `name`. */
-  const windowOf = (name: string) =>
-    vi.waitFor(
-      () => {
-        const page = fresh.windows().find((p) => p.url().endsWith(name));
-        if (!page) throw new Error(`${name} not open yet`);
-        return page;
-      },
-      { timeout: 5_000 },
-    );
+  /** The fresh copy's open window whose page URL ends with `name`. */
+  const freshWindow = (name: string) => windowOf(fresh, name);
   const consentOpen = () => fresh.windows().some((p) => p.url().endsWith('consent.html'));
   const savedChoice = () => JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')).claudeHooks;
   /** Our handlers in the Claude Code settings: each runs the forwarder (#65). */
@@ -2195,7 +2196,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   it('asks on first run with the exact entries, before writing anything; declining writes nothing and the app runs', async () => {
     rmSync(claudeFile, { force: true });
     fresh = await launchFresh();
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
 
     await expect.poll(() => consent.locator('#file').textContent()).toBe(claudeFile);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
@@ -2238,7 +2239,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   it('turns the hooks on beside the user hooks from Settings, and off again leaving the file as it was', async () => {
     writeFileSync(claudeFile, before);
     await openSettings(fresh);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
     const toggle = settings.locator('#hooks');
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
 
@@ -2268,7 +2269,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     writeFileSync(claudeFile, commented);
     rmSync(`${claudeFile}.terminal-sessions-backup`, { force: true });
     fresh = await launchFresh();
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
 
     await consent.locator('#accept').click();
 
@@ -2281,7 +2282,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
 
   it('adds them on yes, and --remove-hooks takes exactly them out again, forgets the answer and quits', async () => {
     writeFileSync(claudeFile, before);
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
 
     await answer(consent, '#accept');
 
@@ -2303,7 +2304,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     const parsed = JSON.parse(before);
     writeFileSync(claudeFile, JSON.stringify({ ...parsed, hooks: { Stop: [...parsed.hooks.Stop, ours] } }, null, 2));
     fresh = await launchFresh();
-    const consent = await windowOf('consent.html');
+    const consent = await freshWindow('consent.html');
     await expect.poll(() => consent.evaluate(() => document.activeElement?.id)).toBe('decline'); // Answerable once drawn.
 
     await consent.keyboard.press('Escape').catch(() => {}); // The page closes under Playwright.
@@ -2324,22 +2325,22 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     rmSync(join(freshData, 'settings.json'));
     writeFileSync(claudeFile, before);
     fresh = await launchFresh();
-    await windowOf('consent.html');
+    await freshWindow('consent.html');
 
     await fresh.close();
 
     expect(existsSync(join(freshData, 'settings.json')) ? savedChoice() : undefined).toBeUndefined();
     expect(readFileSync(claudeFile, 'utf8')).toBe(before);
     fresh = await launchFresh();
-    await windowOf('consent.html');
+    await freshWindow('consent.html');
   });
 
   it('using the Settings switch while it is open answers it, even when the change fails', async () => {
     const commented = '{\n  // mine\n}\n';
     writeFileSync(claudeFile, commented);
-    await windowOf('consent.html');
+    await freshWindow('consent.html');
     await openSettings(fresh);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
 
     await settings.locator('#hooks').click();
 
@@ -2352,7 +2353,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
 
   it('Settings shows what the file holds: after --remove-hooks it reads Off on focus, and one click adds them back', async () => {
     writeFileSync(claudeFile, before);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
     const toggle = settings.locator('#hooks');
     await toggle.click();
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true');
@@ -2389,7 +2390,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     const forwarder = spawn(command, args, { env: hookEnv });
     forwarder.stdin.end(JSON.stringify({ session_id: 'up1', hook_event_name: 'Notification', notification_type: 'permission_prompt', cwd: '/code/upgraded' }));
     expect(await new Promise((resolve) => forwarder.on('close', resolve))).toBe(0);
-    const dots = (await windowOf('indicator.html')).locator('#indicator');
+    const dots = (await freshWindow('indicator.html')).locator('#indicator');
     await expect.poll(() => dots.getAttribute('data-status'), { timeout: 3_000 }).toBe('needs-approval');
   });
 
@@ -2408,7 +2409,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
 
     await expect.poll(() => JSON.parse(readFileSync(claudeFile, 'utf8'))).toEqual(parsed);
     await openSettings(fresh);
-    const settings = await windowOf('settings.html');
+    const settings = await freshWindow('settings.html');
     await expect.poll(() => settings.locator('#hooks').getAttribute('aria-checked')).toBe('false');
     expect(consentOpen()).toBe(false);
   });
@@ -2425,7 +2426,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
       const labels = () => fresh.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.at(-1)!.map((item) => item.label));
       await expect.poll(labels).toContain('Code session hooks: couldn’t update your Claude Code settings (see Settings)');
       await openSettings(fresh);
-      const settings = await windowOf('settings.html');
+      const settings = await freshWindow('settings.html');
       await expect.poll(() => settings.locator('#hooks-status').textContent()).toMatch(/earlier version's hooks.*read-only/);
       expect(readFileSync(claudeFile, 'utf8')).toBe(legacy);
     } finally {
@@ -2434,22 +2435,22 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   });
 });
 
+type ThemeId = 'ink-ledger' | 'framed-sheet' | 'terminal-dark';
+/** Each Theme as the mockups draw it: the Peek's frame and sheet, the Done card, and its faces. */
+const LOOK: Record<ThemeId, { ground: string; surface: string; card: string; font: string; mono: string; label: string }> = {
+  'ink-ledger': { ground: 'rgb(236, 239, 243)', surface: 'rgb(255, 255, 255)', card: 'rgb(10, 10, 10)', font: 'Geist', mono: 'Geist Mono', label: 'Ink ledger' },
+  'framed-sheet': { ground: 'rgb(238, 242, 245)', surface: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', font: 'IBM Plex Sans', mono: 'IBM Plex Mono', label: 'Framed sheet' },
+  'terminal-dark': { ground: 'rgb(14, 14, 16)', surface: 'rgb(19, 18, 23)', card: 'rgb(19, 18, 23)', font: 'Public Sans', mono: 'JetBrains Mono', label: 'Terminal dark' },
+};
+
 // Sequential: a fresh install's Theme is checked first; each pick after goes on from the last.
 describe('Themes (#59)', SEQUENTIAL, () => {
-  type ThemeId = 'ink-ledger' | 'framed-sheet' | 'terminal-dark';
-  /** Each Theme as the mockups draw it: the Peek's frame and sheet, the Done card, and its faces. */
-  const LOOK: Record<ThemeId, { ground: string; surface: string; card: string; font: string; mono: string; label: string }> = {
-    'ink-ledger': { ground: 'rgb(236, 239, 243)', surface: 'rgb(255, 255, 255)', card: 'rgb(10, 10, 10)', font: 'Geist', mono: 'Geist Mono', label: 'Ink ledger' },
-    'framed-sheet': { ground: 'rgb(238, 242, 245)', surface: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', font: 'IBM Plex Sans', mono: 'IBM Plex Mono', label: 'Framed sheet' },
-    'terminal-dark': { ground: 'rgb(14, 14, 16)', surface: 'rgb(19, 18, 23)', card: 'rgb(19, 18, 23)', font: 'Public Sans', mono: 'JetBrains Mono', label: 'Terminal dark' },
-  };
   /** The fixture sessions' ids. */
   const FIXTURE = { spike: '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22', portfolio: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', dotfiles: '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33' };
   /** The fixed Status colours (tokens.css): the same in every Theme. */
   const STATUS = { working: 'rgb(255, 159, 10)', 'needs-approval': 'rgb(10, 132, 255)', done: 'rgb(245, 245, 247)' };
   /** Where the screenshots go when SMOKE_SHOTS_DIR is set (fixture sessions only); otherwise only checked. */
   const shotsDir = process.env.SMOKE_SHOTS_DIR;
-  const settingsFile = join(userData, 'settings.json');
 
   /** An old session of its own, so the 48-hour rule hides one and search finds it, in each Theme. */
   const oldFolder = join(claudeDir, 'projects', 'C--work-themes');
@@ -2514,7 +2515,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
   }
 
   it('starts a fresh install in Ink ledger: the Peek, the Done card, the type and the bundled faces', async () => {
-    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).theme).toBeUndefined();
+    expect(readSettings().theme).toBeUndefined();
     expect(await themeOf(peekPage())).toBe('ink-ledger');
     expect(await themeOf(page)).toBe('ink-ledger');
     expect(await groundOf(peekPage())).toBe(LOOK['ink-ledger'].ground);
@@ -2565,7 +2566,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(look.card);
       await settingsPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
       expect((await capture('Terminal-Sessions Settings', `${theme}-settings`, { x: 3, y: 3 })).pixel).toBe(look.surface);
-      await expect.poll(() => JSON.parse(readFileSync(settingsFile, 'utf8')), { timeout: 2_000 }).toMatchObject({ ...answered, theme });
+      await expect.poll(readSettings, { timeout: 2_000 }).toMatchObject({ ...answered, theme });
 
       // Its faces, loaded from the app's own files (the network log, last, shows where from).
       expect((await peekPage().evaluate(() => getComputedStyle(document.body).fontFamily)).replaceAll('"', '')).toMatch(new RegExp(`^${look.font},`));
@@ -2670,7 +2671,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', 'Ink ledger')).toBe('refused');
     expect(await invokeAs(app, 'settings.html', 'settings:choose-theme', { theme: 'ink-ledger' })).toBe('refused');
     expect(await themeOf(peekPage())).toBe('terminal-dark');
-    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).theme).toBe('terminal-dark');
+    expect(readSettings().theme).toBe('terminal-dark');
   });
 
   it('starts in the saved Theme after a restart, and in Ink ledger when the saved value is not a Theme', async () => {
@@ -2682,7 +2683,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     expect(await themeOf(page)).toBe('terminal-dark');
 
     await app.close();
-    writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), theme: 'Terminal dark' }));
+    writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), theme: 'Terminal dark' }));
     await launch();
     await expect.poll(() => peekPage()?.evaluate(() => document.documentElement.dataset.theme), { timeout: 5_000 }).toBe('ink-ledger');
     expect(await groundOf(peekPage())).toBe(LOOK['ink-ledger'].ground);
@@ -2702,25 +2703,13 @@ describe('No request to claude.ai (#61)', () => {
     // The consent window: a fresh install of its own asks on start. Quitting it is no answer.
     const freshData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
     const fresh = await launchCopy(freshData);
-    await vi.waitFor(
-      () => {
-        if (!fresh.windows().some((p) => p.url().endsWith('consent.html'))) throw new Error('consent window not open yet');
-      },
-      { timeout: 10_000 },
-    );
+    await windowOf(fresh, 'consent.html', 10_000);
     await fresh.close();
     rmSync(freshData, { recursive: true, force: true });
     // Settings, where every Theme's faces are declared: each loads from the app's own files.
     if (!app.windows().some((p) => p.url().endsWith('settings.html'))) await openSettings(app);
-    const settings = await vi.waitFor(
-      () => {
-        const found = app.windows().find((p) => p.url().endsWith('settings.html'));
-        if (!found) throw new Error('Settings not open yet');
-        return found;
-      },
-      { timeout: 5_000 },
-    );
-    const families = ['Geist', 'Geist Mono', 'IBM Plex Sans', 'IBM Plex Mono', 'Public Sans', 'JetBrains Mono'];
+    const settings = await windowOf(app, 'settings.html');
+    const families = Object.values(LOOK).flatMap(({ font, mono }) => [font, mono]);
     await settings.evaluate((families) => Promise.all(families.map((family) => document.fonts.load(`500 14px "${family}"`))), families);
   }, 30_000);
 
