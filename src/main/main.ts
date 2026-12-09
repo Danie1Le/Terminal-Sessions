@@ -1,24 +1,26 @@
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { app, globalShortcut, screen, shell } from 'electron';
+import { app, dialog, globalShortcut, screen, shell } from 'electron';
 import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
-import { IPC, type HotkeyStatus, type PageRect, type ReplyUpdate } from '../shared/ipc';
-import type { ThreadItem } from '../providers/provider';
+import { IPC, type FolderChoice, type HotkeyStatus, type PageRect, type ReplyUpdate, type Started } from '../shared/ipc';
+import type { SessionSummary, ThreadItem } from '../providers/provider';
 import { isSessionId } from '../shared/session-id';
 import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
 import { watchDisplays } from './display-events';
 import { quitOnStopSignal } from './stop-signals';
 import { moveOverlay, replaceOverlay } from './edge-move';
+import { folderProblem } from './folder-choice';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
 import { createIndicatorWindow } from './indicator-window';
-import { handleFrom, isBoolean, isReply, isUndefined, onRectFrom, onSignalFrom, onValidFrom } from './ipc-input';
+import { handleFrom, isBoolean, isNewSession, isReply, isUndefined, onRectFrom, onSignalFrom, onValidFrom } from './ipc-input';
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { removeOldClaudeData } from './old-claude-data';
@@ -45,6 +47,10 @@ const REMOVE_HOOKS_FLAG = '--remove-hooks';
 /** What a reply refused for a session some process holds says (#62): resuming it would fork its transcript. */
 const HELD = 'This session is open somewhere else, so reply there or in the Claude app';
 const BUSY = 'A reply to this session is still running';
+/** What a start says before a folder is chosen (#64). */
+const NO_FOLDER = 'Choose a folder for the session first';
+/** What a start says that ran to the end yet left no session to list. */
+const NOTHING_STARTED = 'Claude Code started no session';
 
 // Module scope keeps the tray alive for the app's lifetime.
 let tray: AppTray | undefined;
@@ -123,13 +129,17 @@ else app.whenReady().then(() => {
   // hook reports (#60). Only the newest answer is drawn, so a slow read can't overwrite a newer one.
   const stopReplies = new AbortController();
   const claudeCode = createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal });
-  const stopWatchingSessions = claudeCode.watch(() => {
-    void claudeCode.list().then((sessions) => {
+  /** The Session list as last drawn. */
+  let listed: SessionSummary[] = [];
+  /** Reads the Session list again and draws it (the Provider answers lists in the order asked). */
+  const refreshSessions = () =>
+    claudeCode.list().then((sessions) => {
       if (quitting) return;
+      listed = sessions;
       peek.showSessions(sessions);
       dispatch({ type: 'transcripts', sessions: sessions.map((session) => transcriptStatus(session, Date.now(), clock.now())) });
     });
-  });
+  const stopWatchingSessions = claudeCode.watch(() => void refreshSessions());
   // Opening a session in the Peek reads its Done (#60).
   handleFrom(IPC.read, peek.isPage, isSessionId, (id) => dispatch({ type: 'sessionRead', id }));
   // The thread view (#58), and Open Claude, which only ever opens one fixed link (claude-app.ts).
@@ -141,28 +151,71 @@ else app.whenReady().then(() => {
   // Replies from the Peek's composer (#62): only to a session no process holds (its newest hook
   // event was SessionEnd), which the Provider sends through `claude -p --resume`, one at a time.
   // The page hears each step as it streams, then Done or Failed. A draft holds the Peek open.
-  /** The sessions a reply runs for now, and whether another process opened one meanwhile. */
+  /** The sessions a reply or a start runs for now, and whether another process opened one meanwhile. */
   const replying = createReplyHolds();
-  handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
-    const update = (state: ReplyUpdate['state'], items: ThreadItem[] = [], problem: string | null = null) => {
-      if (!quitting) peek.webContents.send(IPC.reply, { id, state, items, problem } satisfies ReplyUpdate);
-    };
-    checkStartHook();
-    if (replying.running(id)) return update('failed', [], BUSY);
-    if (!overlay.view().released.includes(id)) return update('failed', [], HELD);
+  /** Tells the page how the run for session `id` goes (#62). */
+  const updateRun = (id: string, state: ReplyUpdate['state'], items: ThreadItem[] = [], problem: string | null = null) => {
+    if (!quitting) peek.webContents.send(IPC.reply, { id, state, items, problem } satisfies ReplyUpdate);
+  };
+  /**
+   * Runs `run`, the app's own claude for session `id` (a reply, or a new session's first turn), with
+   * a fresh marker for its hooks, telling the page each step and how it ended. `relist`: the list is
+   * read again before the end is told, so the page finds a start that wrote nothing already gone.
+   */
+  function runFromPeek(id: string, run: (onSteps: (items: ThreadItem[]) => void, marker: string) => Promise<string | null>, relist = false) {
     const marker = replying.start(id);
-    update('working');
+    updateRun(id, 'working');
     let steps: ThreadItem[] = [];
-    void claudeCode
-      .send(id, text, (items) => update('working', (steps = items)), marker)
-      .then((problem) => {
-        const held = replying.end(id);
-        update(problem === null ? 'done' : 'failed', steps, problem);
-        // Its claude has exited, however it ended (done, killed, crashed, timed out): the app owned
-        // it, so its Working goes, and unless another process opened the session meanwhile nothing
-        // holds it now, whatever hook a kill left unsent.
-        if (!quitting) dispatch({ type: 'replyEnded', id, held });
-      });
+    return run((items) => updateRun(id, 'working', (steps = items)), marker).then(async (problem) => {
+      const held = replying.end(id);
+      if (relist) await refreshSessions();
+      updateRun(id, problem === null ? 'done' : 'failed', steps, problem);
+      // Its claude has exited, however it ended (done, killed, crashed, timed out): the app owned
+      // it, so its Working goes, and unless another process opened the session meanwhile nothing
+      // holds it now, whatever hook a kill left unsent.
+      if (!quitting) dispatch({ type: 'replyEnded', id, held });
+      return problem;
+    });
+  }
+  handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
+    checkStartHook();
+    if (replying.running(id)) return updateRun(id, 'failed', [], BUSY);
+    if (!overlay.view().released.includes(id)) return updateRun(id, 'failed', [], HELD);
+    void runFromPeek(id, (onSteps, marker) => claudeCode.send(id, text, onSteps, marker));
+  });
+
+  // New sessions from the Peek (#64 ruling): one headless `claude -p` turn in a folder the user
+  // picked in the system's folder dialog (the page never names one), under a fresh id of ours. It
+  // is listed as Working at once and streams as a reply does; once it ends no process holds it, so
+  // the composer continues it. A start that wrote no transcript leaves no row.
+  /** The folder the next new session starts in: the last one picked, kept across restarts. */
+  let folder = settings.lastFolder;
+  const folderNow = (): FolderChoice => ({ folder: folder !== null && folderProblem(folder, process.platform) === null ? folder : null, problem: null });
+  handleFrom(IPC.folder, peek.isPage, isUndefined, folderNow);
+  handleFrom(IPC.chooseFolder, peek.isPage, isUndefined, async (): Promise<FolderChoice> => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(peek.window, {
+      title: 'Choose a project folder',
+      defaultPath: folderNow().folder ?? undefined,
+      properties: ['openDirectory', 'dontAddToRecent'],
+    });
+    if (canceled || filePaths.length !== 1) return folderNow();
+    const problem = folderProblem(filePaths[0], process.platform);
+    if (problem !== null) return { ...folderNow(), problem };
+    folder = filePaths[0];
+    writeSettings(settingsFile, { lastFolder: folder });
+    return folderNow();
+  });
+  handleFrom(IPC.start, peek.isPage, isNewSession, async ({ text }): Promise<Started> => {
+    checkStartHook();
+    const cwd = folder;
+    const problem = cwd === null ? NO_FOLDER : folderProblem(cwd, process.platform);
+    if (cwd === null || problem !== null) return { id: null, problem };
+    const id = randomUUID();
+    const ended = runFromPeek(id, (onSteps, marker) => claudeCode.start(id, cwd, text, onSteps, marker), true);
+    await refreshSessions();
+    // Refused before it ran (claude missing, say), or over with nothing written: there is no session to show.
+    if (!listed.some((session) => session.id === id)) return { id: null, problem: (await ended) ?? NOTHING_STARTED };
+    return { id, problem: null };
   });
   onValidFrom(IPC.draft, peek.webContents, isBoolean, (held) => dispatch({ type: 'draftChanged', empty: !held }));
   handleFrom(IPC.openClaude, peek.isPage, isUndefined, () => openClaudeApp((url) => shell.openExternal(url)));
