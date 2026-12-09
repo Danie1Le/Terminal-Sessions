@@ -8,3 +8,6 @@ export const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className
 
 /** The page's element with this id, which its HTML always holds. */
 export const byId = (id: string) => document.getElementById(id)!;
+
+/** Whether this is macOS: its shortcuts use Cmd where the others use Ctrl. */
+export const isMac = navigator.platform.startsWith('Mac');

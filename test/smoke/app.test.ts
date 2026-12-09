@@ -1392,7 +1392,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
   });
 });
 
-describe('Tabs and the 48-hour rule (#57)', () => {
+describe('Tabs, the 48-hour rule and search (#57)', () => {
   const folder = join(claudeDir, 'projects', 'C--work-old-work');
   const MINUTE = 60_000;
   /** Sessions of the old-work project, by how long ago they last did anything. */
@@ -1529,6 +1529,147 @@ describe('Tabs and the 48-hour rule (#57)', () => {
     expect(await said.getAttribute('role')).toBe('status');
     const [all, needsYou, working] = await counts();
     expect(await said.textContent()).toBe(`${all} sessions, ${needsYou} need you, ${working} working`);
+  });
+
+  it('finds a hidden session by title from Ctrl+F, opens it with Enter, and Esc steps back: thread, search, Peek', async () => {
+    await focusPeekWindow();
+    await peek().keyboard.press(process.platform === 'darwin' ? 'Meta+F' : 'Control+F');
+    expect(await focused()).toBe('search');
+
+    await peek().keyboard.type('powershell PROMPT');
+
+    await expect.poll(titles).toEqual([OLD.title]);
+    expect(await headings()).toEqual(['Older 1']);
+    expect(await note().isHidden()).toBe(true);
+    expect(await peek().locator('#counts-said').textContent()).toBe('1 session found');
+
+    await peek().keyboard.press('Enter');
+
+    await expect.poll(() => peek().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe(OLD.title);
+    // Sampled, not checked once: the thread it opened stays put.
+    for (let i = 0; i < 10; i++) {
+      expect(await showing()).toEqual({ list: false, thread: true });
+      await peek().waitForTimeout(200);
+    }
+
+    await pressInPeek('Escape'); // The thread: back to the results.
+    await expect.poll(showing).toEqual({ list: true, thread: false });
+    expect(await titles()).toEqual([OLD.title]);
+    expect(await focused()).toBe(OLD.id);
+
+    await pressInPeek('Escape'); // The search: the whole list again.
+    await expect.poll(() => peek().locator('#search').inputValue()).toBe('');
+    expect(await titles()).not.toContain(OLD.title);
+    expect(await note().textContent()).toBe('2 older sessions are hidden here. Search finds them.');
+    expect(await peekVisible()).toBe(true);
+    // Its row went with the search: the selection, and focus, take the list's first row, not the page.
+    expect(await peek().evaluate(() => document.activeElement === document.querySelector('#sessions .row'))).toBe(true);
+
+    await pressInPeek('Escape'); // The Peek.
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
+  it('finds hidden sessions by project, the arrow keys move from the box through the results, and Enter opens one', async () => {
+    await hoverIndicatorUntilPeekOpens('left');
+    await focusPeekWindow();
+    await openTab('Working');
+    await peek().locator('#search').fill('old-work');
+
+    // A new search starts broad, on All, where the older sessions are.
+    expect(await tabsState()).toEqual(['tab-all:true:0', 'tab-needs-you:false:-1', 'tab-working:false:-1']);
+    await expect.poll(headings).toEqual(expect.arrayContaining(['Older 2']));
+    expect(await titles()).toEqual(expect.arrayContaining([OLD.title, EDGE_OUT.title, EDGE_IN.title, NEEDS.title, BUSY.title]));
+    expect(await peek().locator('#counts-said').textContent()).toBe('5 sessions found');
+    // A tab narrows the search; the search stays.
+    await openTab('Needs you');
+    expect((await titles()).sort()).toEqual([EDGE_IN.title, NEEDS.title].sort());
+    await openTab('All');
+    await peek().locator('#search').focus();
+
+    await peek().keyboard.press('ArrowDown');
+    const first = await focused();
+    expect(first).toBe(await peek().locator('#sessions .row').first().getAttribute('data-id'));
+    await peek().keyboard.press('End');
+    expect(await focused()).toBe(await peek().locator('#sessions .row').last().getAttribute('data-id'));
+    await peek().keyboard.press('Enter');
+    await expect.poll(showing).toEqual({ list: false, thread: true });
+    await peek().locator('#back').click();
+  });
+
+  it('takes any characters as plain text, says when nothing matches, and keeps at most 200 characters', async () => {
+    await peek().locator('#search').fill('<img src=x onerror="document.title=1"> (.*) %s \\');
+
+    await expect.poll(() => peek().locator('#nothing').textContent()).toBe('No sessions match your search');
+    expect(await peek().locator('#nothing').isVisible()).toBe(true);
+    expect(await titles()).toEqual([]);
+    expect(await peek().locator('#list img').count()).toBe(0);
+    expect(await peek().title()).toBe('Terminal-Sessions Peek');
+    expect(await peek().locator('#counts-said').textContent()).toBe('No sessions found');
+
+    await peek().locator('#search').fill('');
+    await peek().locator('#search').pressSequentially('x'.repeat(250), { delay: 0 });
+    expect((await peek().locator('#search').inputValue()).length).toBe(200);
+    await peek().locator('#search').fill('');
+  });
+
+  it('keeps the focused row the same node while a search narrows the list around it', async () => {
+    await peek().locator('#sessions .row', { hasText: BUSY.title }).focus();
+    await peek().evaluate(() => ((document.activeElement as HTMLElement & { same?: boolean }).same = true));
+
+    await peek().locator('#search').evaluate((box: HTMLInputElement) => {
+      box.value = 'busy';
+      box.dispatchEvent(new Event('input'));
+    });
+
+    await expect.poll(titles).toEqual([BUSY.title]);
+    expect(await peek().evaluate(() => (document.activeElement as HTMLElement & { same?: boolean }).same === true)).toBe(true);
+    await peek().locator('#search').evaluate((box: HTMLInputElement) => {
+      box.value = '';
+      box.dispatchEvent(new Event('input'));
+    });
+    expect(await peek().evaluate(() => (document.activeElement as HTMLElement & { same?: boolean }).same === true)).toBe(true);
+  });
+
+  it('puts an older session opened from a search where it really is once its Status changes, so the rows match the count and the note (#57 ruling)', async () => {
+    await openTab('All');
+    await focusPeekWindow();
+    await peek().locator('#search').fill('powershell prompt');
+    await expect.poll(titles).toEqual([OLD.title]);
+    await peek().locator('#search').press('Enter');
+    await expect.poll(() => peek().locator('#thread-title').textContent(), { timeout: 5_000 }).toBe(OLD.title);
+    await pressInPeek('Escape'); // Back to the results.
+    await pressInPeek('Escape'); // The search clears: Older is drawn no more.
+    await expect.poll(() => peek().locator('#search').inputValue()).toBe('');
+    const rowsMatchCount = async () => (await statusesOf()).length === (await counts())[0];
+
+    for (const [hook, status] of [
+      [{ hook_event_name: 'UserPromptSubmit' }, 'working'],
+      [{ hook_event_name: 'Notification', notification_type: 'permission_prompt' }, 'needs-approval'],
+    ] as const) {
+      await runHook({ session_id: OLD.id, cwd: 'C:\\work\\old-work', ...hook });
+      await expect.poll(statusesOf, { timeout: 5_000 }).toContain(status);
+      // Listed because it is no longer Idle, and counted once: no hidden row counted, no counted row missing.
+      expect(await titles()).toContain(OLD.title);
+      expect(await rowsMatchCount()).toBe(true);
+      expect(await note().textContent()).toBe('1 older session is hidden here. Search finds it.');
+    }
+    await runHook({ session_id: OLD.id, hook_event_name: 'SessionEnd' });
+  });
+
+  it('clears the search and the opened rows when the Peek closes, so a reopened Peek shows the normal list (#57 ruling)', async () => {
+    await openTab('All');
+    await focusPeekWindow();
+    await peek().locator('#search').fill('powershell prompt');
+    await expect.poll(titles).toEqual([OLD.title]);
+
+    await peek().evaluate(() => window.peek.escape()); // Closes the Peek with a query still in the box.
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await hoverIndicatorUntilPeekOpens('left');
+
+    expect(await peek().locator('#search').inputValue()).toBe('');
+    expect(await titles()).not.toContain(OLD.title);
+    expect(await note().textContent()).toBe('2 older sessions are hidden here. Search finds them.');
+    expect(await peek().locator('#counts-said').textContent()).toMatch(/ sessions?, \d+ needs? you, \d+ working$/);
   });
 
   /** Opens `title`'s row with the keyboard, waits for its Done to be read (the Needs you count drops), then Esc back to the list. */

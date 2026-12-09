@@ -2,9 +2,9 @@ import type { OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
 import { age } from './age';
-import { byId, element } from './element';
+import { byId, element, isMac } from './element';
 import { doneToRead, moveSelection, rowStatus, where } from './list-state';
-import { countsSaid, hiddenNote, listing, tabAfter, type Group, type Tab } from './listing';
+import { countsSaid, hiddenNote, listing, MAX_QUERY, tabAfter, type Group, type Tab } from './listing';
 import { createThreadView } from './thread-view';
 
 declare global {
@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-// The Session list (#56) with its tabs and groups (#57), and a session's thread in its place
+// The Session list (#56) with its tabs, groups and search (#57), and a session's thread in its place
 // (#58, thread-view.ts). Everything drawn comes from transcript files, so it goes in as text only, never markup.
 const list = byId('list');
 const scroller = byId('list-scroll');
@@ -22,6 +22,7 @@ const empty = byId('empty');
 const nothing = byId('nothing');
 const hiddenLine = byId('hidden-note');
 const countsLine = byId('counts-said');
+const search = byId('search') as HTMLInputElement;
 const tablist = document.querySelector<HTMLElement>('[role="tablist"]')!;
 const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
 const thread = createThreadView(window.peek, () => readShown());
@@ -36,6 +37,9 @@ const EMPTY_TAB: Record<Tab, string> = {
   working: 'Nothing is working right now',
 };
 list.tabIndex = -1; // Focus rests here between opens, never by Tab.
+search.maxLength = MAX_QUERY;
+search.title = `Search all sessions (${isMac ? '⌘F' : 'Ctrl+F'})`;
+search.setAttribute('aria-keyshortcuts', isMac ? 'Meta+F' : 'Control+F');
 
 let sessions: SessionSummary[] | null = null;
 /** The open tab. */
@@ -166,7 +170,7 @@ function draw() {
   const before = rowButtons().map((button) => button.dataset.id);
   const focusedId = hadFocus ? (document.activeElement as HTMLElement).dataset.id : undefined;
   const now = Date.now();
-  const view = listing(sessions, statuses, now, tab, '', kept);
+  const view = listing(sessions, statuses, now, tab, search.value, kept);
   // Headings only on All: the other tabs are one group each, named by the tab.
   const headed = tab === 'all';
   const items: HTMLLIElement[] = [];
@@ -189,7 +193,7 @@ function draw() {
   for (const button of tabs) setText(button.querySelector('.count')!, String(view.counts[button.dataset.tab as Tab]));
   empty.hidden = view.empty !== 'no-sessions';
   nothing.hidden = view.empty === null || view.empty === 'no-sessions';
-  setText(nothing, EMPTY_TAB[tab]);
+  setText(nothing, view.empty === 'no-match' ? 'No sessions match your search' : EMPTY_TAB[tab]);
   const note = hiddenNote(view.hidden);
   hiddenLine.hidden = note === null;
   setText(hiddenLine, note ?? '');
@@ -199,10 +203,10 @@ function draw() {
   // While a thread is shown the selection stays where it is: it names the session being read, and Back picks a row.
   const buttons = rowButtons();
   if (hadFocus && !rows.contains(document.activeElement)) {
-    // The focused row left this tab: focus goes to the next row, else the previous, else the open tab, never <body>.
+    // The focused row left this tab: focus goes to the next row, else the previous, else the list's first (a search cleared round it), else the open tab, never <body>.
     const at = before.indexOf(focusedId);
     const near = [...before.slice(at + 1), ...before.slice(0, at).reverse()];
-    const target = near.map((id) => buttons.find((button) => button.dataset.id === id)).find((button) => button !== undefined);
+    const target = near.map((id) => buttons.find((button) => button.dataset.id === id)).find((button) => button !== undefined) ?? buttons[0];
     if (target !== undefined) select(target, {});
     else tabs.find((button) => button.dataset.tab === tab)?.focus();
     return;
@@ -311,12 +315,48 @@ tablist.addEventListener('keydown', (event) => {
   draw();
 });
 
+/** Whether the search box held a query at its last input. */
+let searching = false;
+// Search filters as it is typed, from the sessions already in memory: no file is read again. A new
+// search starts on All, where older sessions are found too; a tab then narrows it (HIG: broad scope first).
+search.addEventListener('input', () => {
+  const was = searching;
+  searching = search.value.trim() !== '';
+  if (searching && !was) openTab('all', false);
+  scroller.scrollTop = 0;
+  draw();
+});
+search.addEventListener('keydown', (event) => {
+  // Down to the first result, from where the arrow keys move as in the list; Enter opens it at once
+  // (not the Enter that ends an IME composition).
+  const first = rowButtons()[0];
+  if (first === undefined || event.isComposing || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return;
+  event.preventDefault();
+  if (event.key === 'Enter') first.click();
+  else select(first, {});
+});
+
+/** Empties the search box, showing the whole tab again. */
+function clearSearch() {
+  search.value = '';
+  search.dispatchEvent(new Event('input'));
+}
+
 byId('back').addEventListener('click', back);
 document.addEventListener('keydown', (event) => {
+  if (event.key.toLowerCase() === 'f' && (isMac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
+    // Find: from a thread too, back to the list's search box.
+    event.preventDefault();
+    if (thread.isShown()) back();
+    search.focus();
+    search.select();
+    return;
+  }
   if (event.key !== 'Escape') return;
-  // Esc steps back one level: from a thread to the list, from the list out of the Peek.
+  // Esc steps back one level: from a thread to the list, from a search to the whole list, from the list out of the Peek.
   event.preventDefault();
   if (thread.isShown()) back();
+  else if (searching) clearSearch();
   else window.peek.escape();
 });
 
@@ -332,8 +372,9 @@ window.peek.onView((view) => {
     draw();
   }
   if (peekOpen && view.peek === 'closed') {
-    // The opened row is held only while the Peek stays open; the next open shows the list as the rule has it.
+    // The opened rows and the search are held only while the Peek stays open: a hover-opened Peek shows the normal list.
     kept.clear();
+    if (search.value !== '') clearSearch();
     draw();
     // A closed list puts focus back on its top, so the next open's first Tab reaches the open tab.
     if (!thread.isShown()) list.focus({ preventScroll: true });

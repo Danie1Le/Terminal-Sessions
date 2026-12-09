@@ -21,7 +21,7 @@
       <span class="scope">This computer</span>
     </header>
     <main class="sheet">
-      <!-- The Session list (#56): tabs with counts and the rows in groups (#57). -->
+      <!-- The Session list (#56): tabs with counts, the rows in groups, and search (#57). -->
       <section id="list" class="list-view" aria-label="Code sessions on this computer">
         <div class="tabs" role="tablist" aria-label="Show">
           <button id="tab-all" class="tab" type="button" role="tab" data-tab="all" aria-selected="true" aria-controls="list-scroll">All <span class="count">0</span></button>
@@ -38,7 +38,10 @@
           <p id="nothing" class="nothing" hidden></p>
           <p id="hidden-note" class="hidden-note" hidden></p>
         </div>
-        <!-- The counts, announced politely when they change. -->
+        <footer class="list-foot">
+          <input id="search" class="search" type="search" name="search" placeholder="Search all sessions…" aria-label="Search all sessions, older ones too" autocomplete="off" spellcheck="false" />
+        </footer>
+        <!-- The counts, or what a search found, announced politely when they change. -->
         <p id="counts-said" class="visually-hidden" role="status"></p>
       </section>
       <!-- One session's thread (#58), newest at the bottom. Text only, never markup: it all comes from the transcript. -->
