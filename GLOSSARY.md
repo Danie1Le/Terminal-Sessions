@@ -44,6 +44,10 @@ _Avoid_: button, toggle, pill
 The compact hover panel that opens from the Indicator, where the user sees their Code sessions and replies to them without leaving their current app.
 _Avoid_: sidebar, popup, window
 
+**Thread**:
+What happened in one Code session as the Peek shows it: the user's messages, the Agent's replies and each tool step as one line, newest at the bottom. Read from the session's transcript file, which holds much more.
+_Avoid_: transcript (the file it is read from), conversation, history
+
 **Session list**:
 The Peek's list of Code sessions from every Provider, one row per Code session.
 _Avoid_: inbox, feed, history
