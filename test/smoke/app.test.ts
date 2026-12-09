@@ -667,6 +667,7 @@ describe('Thread view (#58)', () => {
   /**
    * Makes the main process answer `peek:thread` after `delayMs`, or fail, until the returned function
    * puts the real answer back: the Peek's reading and failed-read states can't be seen otherwise.
+   * Counts each read meanwhile (threadReads).
    */
   async function slowThread(delayMs: number, fail = false) {
     await app.evaluate(
@@ -674,8 +675,11 @@ describe('Thread view (#58)', () => {
         // Electron's internal table of the functions given to ipcMain.handle.
         const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, value: unknown) => unknown> })._invokeHandlers;
         const real = handlers.get('peek:thread')!;
-        (globalThis as { realThread?: unknown }).realThread = real;
+        const kept = globalThis as { realThread?: unknown; threadReads?: number };
+        kept.realThread = real;
+        kept.threadReads = 0;
         handlers.set('peek:thread', async (event, value) => {
+          kept.threadReads!++;
           await new Promise((resolve) => setTimeout(resolve, delayMs as number));
           if (fail) throw new Error('read failed');
           return real(event, value);
@@ -689,6 +693,8 @@ describe('Thread view (#58)', () => {
         handlers.set('peek:thread', (globalThis as { realThread?: unknown }).realThread);
       });
   }
+  /** How many times the Peek read a thread since slowThread was last called. */
+  const threadReads = () => app.evaluate(() => (globalThis as { threadReads?: number }).threadReads);
   const note = () => peekPage().locator('#thread-note');
 
   it('says it is reading while the thread is on its way, then shows it', async () => {
@@ -787,26 +793,38 @@ describe('Thread view (#58)', () => {
     await peekPage().locator('#back').click();
   });
 
-  it('catches an open thread up when the Peek is shown again after steps arrived while it was hidden', async () => {
+  it('goes back to the list when the Peek closes, reads no thread while it is closed, and opens again on the list (#91 ruling)', async () => {
     const file = join(projects, 'C--work-terminal-sessions', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22.jsonl');
     const before = readFileSync(file);
     await hoverIndicatorUntilPeekOpens();
     await row(SPIKE).click();
     await expect.poll(async () => (await steps()).length, { timeout: 5_000 }).toBe(5);
+    const restore = await slowThread(0); // Counts each read from here on.
     try {
       await moveCursorAway(); // The pointer leaves: the Peek closes.
       await expect.poll(peekVisible, { timeout: 5_000 }).toBe(false);
-      const reply = { type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'Written while hidden.' }] } };
-      appendFileSync(file, `${JSON.stringify(reply)}\n`);
-      await new Promise((resolve) => setTimeout(resolve, 2_500)); // Long enough for the list to hear of it while closed.
+      expect(await showing()).toEqual({ list: true, thread: false });
+      // A busy session: a new step every half second while the Peek is closed, each heard by the list.
+      for (let i = 0; i < 6; i++) {
+        const reply = { type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: `Written while hidden ${i}.` }] } };
+        appendFileSync(file, `${JSON.stringify(reply)}\n`);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      await expect.poll(() => row(SPIKE).locator('.age').textContent(), { timeout: 3_000 }).toBe('now');
+      expect(await threadReads()).toBe(0);
 
       await hoverIndicatorUntilPeekOpens();
 
-      await expect.poll(async () => (await steps()).at(-1)?.text, { timeout: 3_000 }).toBe('Written while hidden.');
+      expect(await showing()).toEqual({ list: true, thread: false });
+      await peekPage().waitForTimeout(1_500); // A list push or two: still on the list, still nothing read.
+      expect(await showing()).toEqual({ list: true, thread: false });
+      expect(await threadReads()).toBe(0);
     } finally {
+      await restore();
       writeFileSync(file, before);
     }
-    await peekPage().locator('#back').click();
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
   it('updates the list in place: the focused row is the same node, and nothing scrolls unless the reader did', async () => {
@@ -1158,6 +1176,11 @@ describe('Status and the Done card on the Peek (#60)', () => {
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 6_000 }).toBe('hidden');
     await hoverIndicatorUntilPeekOpens('left');
 
+    // Closing went back to the list, so opening again shows it and reads nothing: the Done waits to be opened (#91 ruling).
+    expect(await showing()).toEqual({ list: true, thread: false });
+    await peekPage().waitForTimeout(1_000);
+    expect(await spike()).toBe('done');
+    await peekPage().locator('#sessions .row', { hasText: SPIKE.title }).click();
     await expect.poll(spike, { timeout: 3_000 }).toBe('idle');
     await peekPage().locator('#back').click();
     await pressInPeek('Escape');
@@ -1209,7 +1232,7 @@ describe('Status and the Done card on the Peek (#60)', () => {
     expect(await card().getAttribute('data-state')).toBe('hidden');
     await expect.poll(async () => (await rowStatuses())[DOTFILES.title].status).toBe('idle');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false); // The pointer never came.
-    await peekPage().locator('#back').click();
+    await expect.poll(showing).toEqual({ list: true, thread: false }); // Closing went back to the list (#91 ruling).
   });
 
   it.each([['the line is listed first', true], ['the hook arrives first', false]])('keeps a Done unread while its reply is held back behind "New steps" (%s), and reads it once the reply is shown', async (_order, lineFirst) => {
@@ -1942,7 +1965,7 @@ describe('Global hotkey (#5)', () => {
 
     pressRealKeys(CTRL, SHIFT, SPACE);
     await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
-    await peekPage().locator('#back').click();
+    await expect.poll(() => peekPage().locator('#thread').isHidden()).toBe(true); // Closing went back to the list (#91 ruling).
   });
 });
 
