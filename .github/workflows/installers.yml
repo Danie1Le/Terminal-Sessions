@@ -6,6 +6,14 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
+  # A change to the packaging itself builds them too, so it is checked before it merges.
+  pull_request:
+    paths:
+      - electron-builder.yml
+      - build/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/installers.yml
 
 permissions:
   contents: read
