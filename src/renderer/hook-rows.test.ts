@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { INSTALLED_HOOK_EVENTS } from '../main/hook-adapter';
+import { CODEX_HOOK_EVENTS, codexInstaller } from '../main/codex-hooks';
 import { hookEntries } from '../main/hook-installer';
 import { hookRows, offUntilAdded } from './hook-rows';
 
@@ -19,6 +20,15 @@ describe('hookRows (consent screen)', () => {
       meaning: 'Needs approval',
       handlers: ['runs C:\\Apps\\Terminal-Sessions.exe, at most 5 s'],
     });
+  });
+
+  it('gives every Codex event its own words (#149): its Approvals are answered in Codex, and a stopped turn is no Done', () => {
+    const rows = hookRows(codexInstaller(FWD).entries, 'codex');
+
+    expect(rows.map((row) => row.event)).toEqual([...CODEX_HOOK_EVENTS]);
+    expect(rows.every((row) => row.meaning !== '')).toBe(true);
+    expect(rows.find((row) => row.event === 'PermissionRequest')).toMatchObject({ status: 'needs-approval', meaning: 'Needs approval: answer it in Codex' });
+    expect(rows.find((row) => row.event === 'Interrupt')).toMatchObject({ status: 'idle', handlers: ['runs C:\\Apps\\Terminal-Sessions.exe, at most 3 s'] });
   });
 
   it("shows each group's own handlers, not the first entry's", () => {

@@ -94,7 +94,7 @@ const PEEK = 'Terminal-Sessions Peek';
 
 type MenuItem = { label?: string; click?(): void; submenu?: MenuItem[] };
 /** Launches another copy, in userData folder `dir`, that keeps each tray menu it builds (menu-entry.cjs). */
-const launchCopy = (dir: string) => electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${dir}`], env });
+const launchCopy = (dir: string, extraEnv: Record<string, string> = {}) => electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${dir}`], env: { ...env, ...extraEnv } });
 /** Clicks the item at `labels` (a submenu's label, then its item's) in the latest tray menu `copy` built. */
 const clickTrayItem = (copy: ElectronApplication, ...labels: string[]) =>
   copy.evaluate((_electron, labels) => {
@@ -1308,6 +1308,115 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     expect(await card().getAttribute('data-state')).toBe('hidden');
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+});
+
+// Sequential: each test goes on from the copy, and the answer, the test before left.
+describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
+  // A fresh install of its own, with its own temp CODEX_HOME holding Codex threads: never ~/.codex.
+  const data = mkdtempSync(join(temp, 'ts-smoke-'));
+  const codexHome = mkdtempSync(join(temp, 'ts-smoke-codex-hooks-'));
+  const hooksFile = join(codexHome, 'hooks.json');
+  const theirs = `${JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done', timeout: 10 }] }] } }, null, 2)}\n`;
+  let copy: ElectronApplication | undefined;
+  const launchWith = async (saved: object | null) => {
+    if (saved) writeFileSync(join(data, 'settings.json'), JSON.stringify(saved));
+    else rmSync(join(data, 'settings.json'), { force: true });
+    copy = await launchCopy(data, { CODEX_HOME: codexHome });
+    return windowOf(copy, 'consent.html', 10_000);
+  };
+  const consentOpen = () => copy!.windows().some((p) => p.url().endsWith('consent.html'));
+  const saved = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')) as Record<string, unknown>;
+  const click = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
+  /** Our handlers in the file: one per event, each with its command and commandWindows. */
+  const ours = () => readFileSync(hooksFile, 'utf8').match(/"commandWindows": ".*--terminal-sessions-hook/g) ?? [];
+
+  beforeAll(() => mkdirSync(join(codexHome, 'sessions')));
+  afterEach(async () => {
+    await copy?.close();
+    copy = undefined;
+  });
+  afterAll(() => {
+    rmSync(data, { recursive: true, force: true });
+    rmSync(codexHome, { recursive: true, force: true });
+  });
+
+  it("asks about Codex hooks as their own choice beside Claude Code's, writing nothing first; Don't add writes nothing", async () => {
+    const consent = await launchWith(null);
+
+    await expect.poll(() => consent.locator('#codex-file').textContent()).toBe(hooksFile);
+    expect(await consent.locator('#claude').isVisible()).toBe(true);
+    const json = JSON.parse((await consent.locator('#codex-json').textContent())!);
+    expect(Object.keys(json.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Stop', 'SessionEnd', 'Interrupt']);
+    expect(json.hooks.Interrupt[0].hooks[0]).toMatchObject({ type: 'command', timeout: 3, commandWindows: expect.stringMatching(/"--terminal-sessions-hook" ".*hook-channel" "--provider" "codex"$/) });
+    expect(await consent.locator('#codex-trust').textContent()).toMatch(/trust them under Settings > Hooks/);
+    expect(existsSync(hooksFile)).toBe(false);
+
+    await click(consent, '#codex-decline');
+
+    await expect.poll(() => consent.locator('#codex-choice').isHidden()).toBe(true);
+    expect(consentOpen()).toBe(true); // The Claude Code question is still open.
+    expect(existsSync(hooksFile)).toBe(false);
+    expect(saved().codexHooks).toBe(false);
+    await click(consent, '#decline');
+    await expect.poll(consentOpen).toBe(false);
+  });
+
+  it('adds them beside the user’s hooks on yes, with a backup, says where to trust them, and stays open until closed', async () => {
+    writeFileSync(hooksFile, theirs);
+    const consent = await launchWith({ claudeHooks: false });
+    expect(await consent.locator('#claude').isHidden()).toBe(true); // Only Codex is asked.
+
+    await click(consent, '#codex-accept');
+
+    await expect.poll(() => consent.locator('#codex-status').textContent()).toMatch(/trust them in Codex: Settings > Hooks/);
+    expect(consentOpen()).toBe(true);
+    expect(ours()).toHaveLength(6);
+    expect(JSON.parse(readFileSync(hooksFile, 'utf8')).hooks.Stop[0]).toEqual(JSON.parse(theirs).hooks.Stop[0]);
+    expect(readFileSync(`${hooksFile}.terminal-sessions-backup`, 'utf8')).toBe(theirs);
+    expect(saved().codexHooks).toBe(true);
+    await click(consent, '#codex-close');
+    await expect.poll(consentOpen).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 500)); // Room for main's closed handler, which must not decline.
+    expect(ours()).toHaveLength(6);
+  });
+
+  it('Settings turns them off taking out only ours, and --remove-hooks takes them out too', async () => {
+    copy = await launchCopy(data, { CODEX_HOME: codexHome });
+    await expect.poll(() => copy!.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.length), { timeout: 5_000 }).toBeGreaterThan(0);
+    await openSettings(copy);
+    const settings = await windowOf(copy, 'settings.html');
+    const toggle = settings.locator('#codex-hooks');
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true');
+    expect(await settings.locator('#codex-hooks-file').textContent()).toBe(hooksFile);
+
+    await toggle.click();
+    await expect.poll(() => settings.locator('#codex-hooks-status').textContent()).toBe('Hooks removed');
+    expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
+    await toggle.click();
+    await expect.poll(() => settings.locator('#codex-hooks-status').textContent()).toMatch(/Hooks added\. Now trust them in Codex/);
+    expect(ours()).toHaveLength(6);
+    // Only the Settings page may switch them, and only the consent page may answer.
+    expect(await invokeAs(copy, 'indicator.html', 'hooks:set-codex', false)).toBe('refused');
+    expect(await invokeAs(copy, 'settings.html', 'hooks:answer-codex', false)).toBe('refused');
+    await copy.close();
+    copy = undefined;
+
+    const remover = spawn(electronBinary, ['.', '--remove-hooks', `--user-data-dir=${data}`], { stdio: 'ignore', env: { ...env, CODEX_HOME: codexHome } });
+    expect(await new Promise((resolve) => remover.on('exit', resolve))).toBe(0);
+    expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
+    expect(saved().codexHooks).toBeUndefined(); // Forgotten: a reinstall asks again.
+  });
+
+  it('closing the window unanswered adds nothing, and is a no so it is not asked at every start', async () => {
+    const consent = await launchWith({ claudeHooks: false });
+    await expect.poll(() => consent.locator('#codex-accept').isEnabled()).toBe(true);
+
+    await consent.evaluate(() => window.close());
+
+    await expect.poll(consentOpen).toBe(false);
+    await expect.poll(() => saved().codexHooks).toBe(false);
+    expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
   });
 });
 
@@ -3400,7 +3509,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
       },
     ]);
     // What the hooks pass on, and that they stay while the app isn't running (#65).
-    const notes = await consent.locator('.notes').textContent();
+    const notes = await consent.locator('#claude .notes').textContent();
     expect(notes).toMatch(/your prompt, each tool’s input and output, and the reply/);
     expect(notes).toMatch(/keeps only the Code session’s id/);
     expect(notes).toMatch(/For an Approval it also sends what the tool would run/);

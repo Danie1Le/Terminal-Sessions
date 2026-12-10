@@ -9,56 +9,107 @@
     <script defer src="consent.js"></script>
   </head>
   <body>
-    <main aria-labelledby="title" aria-describedby="lede">
+    <main aria-labelledby="title">
       <!-- Scrolls on a small display; the choice below stays in view. -->
       <div class="content">
         <h1 id="title">Show the Status of your Code sessions?</h1>
-        <p id="lede" class="help">
-          Terminal-Sessions can add hooks to your Claude Code settings. Each hook briefly runs Terminal-Sessions itself, which tells
-          this app, on this computer only, when a Code session here is Working, Done or Needs approval, and the dots show it.
-        </p>
 
-        <h2 id="entries-label">Adds to <code id="file"></code></h2>
-        <!-- One row per hook entry, with the Status it gives and where it posts the event; the exact JSON is below. -->
-        <ul id="entries" class="entries" aria-labelledby="entries-label"></ul>
-        <details>
-          <summary>Exact JSON</summary>
-          <pre id="json" tabindex="0"></pre>
-        </details>
+        <!-- The Claude Code question (#7), shown when the window asks it. -->
+        <section id="claude" aria-describedby="lede" hidden>
+          <p id="lede" class="help">
+            Terminal-Sessions can add hooks to your Claude Code settings. Each hook briefly runs Terminal-Sessions itself, which tells
+            this app, on this computer only, when a Code session here is Working, Done or Needs approval, and the dots show it.
+          </p>
 
-        <ul class="help notes">
-          <li>Your other hooks and settings stay as they are, and a copy of the file is kept beside it.</li>
-          <li>
-            Claude Code hands each hook the event’s full details: your prompt, each tool’s input and output, and the reply. Terminal-Sessions
-            keeps only the Code session’s id, the kind of event and how a session started, the kind of notification, the reply’s first
-            sentences, 240 characters at most, the Code session’s title and its folder’s name (not its path), the name of the tool it
-            used and a short digest of that tool call (not its input). For an Approval it also sends what the tool would run (its
-            input, 20,000 characters at most), why if Claude Code says, the one rule “Always in this project” would add, how the Code
-            session was started (terminal or not) and a one-time random number.
-            It sends those to this app over a channel only your account can send on, sealed with a key kept where only your account can
-            read it, so another account sees nothing readable, and drops the rest.
-          </li>
-          <li>
-            The entries stay in your Claude Code settings while Terminal-Sessions isn’t running (after Quit, or before it starts at login):
-            each hook then finds no app, passes nothing on, and ends at once. After a crash, until the app starts again, each hook may wait
-            up to about 2 seconds (the PermissionRequest hook up to about 9½ minutes) and passes on only sealed data. The
-            PermissionRequest hook waits for your answer in the Peek, up to about 9½ minutes, for a Code session run in a terminal; it
-            answers nothing, at once, for a Code session not run in a terminal (the desktop app, VS Code, the SDK) or when the app isn’t
-            running. With no answer, an interactive terminal asks you as it always does, and <code>claude -p</code>, which asks nobody,
-            denies the tool. Turn them off in Settings before deleting the app, or Claude Code
-            reports them as failed.
-          </li>
-          <li>Turning this off in Settings removes exactly these entries.</li>
-          <li>Without them the app still works; Code sessions on this computer just don’t color the dots.</li>
-          <li id="closing">Closing this window adds nothing and takes nothing out. You can turn hooks on later in Settings.</li>
-        </ul>
+          <h2 id="entries-label">Adds to <code id="file"></code></h2>
+          <!-- One row per hook entry, with the Status it gives and where it posts the event; the exact JSON is below. -->
+          <ul id="entries" class="entries" aria-labelledby="entries-label"></ul>
+          <details>
+            <summary>Exact JSON</summary>
+            <pre id="json" tabindex="0"></pre>
+          </details>
+
+          <ul class="help notes">
+            <li>Your other hooks and settings stay as they are, and a copy of the file is kept beside it.</li>
+            <li>
+              Claude Code hands each hook the event’s full details: your prompt, each tool’s input and output, and the reply. Terminal-Sessions
+              keeps only the Code session’s id, the kind of event and how a session started, the kind of notification, the reply’s first
+              sentences, 240 characters at most, the Code session’s title and its folder’s name (not its path), the name of the tool it
+              used and a short digest of that tool call (not its input). For an Approval it also sends what the tool would run (its
+              input, 20,000 characters at most), why if Claude Code says, the one rule “Always in this project” would add, how the Code
+              session was started (terminal or not) and a one-time random number.
+              It sends those to this app over a channel only your account can send on, sealed with a key kept where only your account can
+              read it, so another account sees nothing readable, and drops the rest.
+            </li>
+            <li>
+              The entries stay in your Claude Code settings while Terminal-Sessions isn’t running (after Quit, or before it starts at login):
+              each hook then finds no app, passes nothing on, and ends at once. After a crash, until the app starts again, each hook may wait
+              up to about 2 seconds (the PermissionRequest hook up to about 9½ minutes) and passes on only sealed data. The
+              PermissionRequest hook waits for your answer in the Peek, up to about 9½ minutes, for a Code session run in a terminal; it
+              answers nothing, at once, for a Code session not run in a terminal (the desktop app, VS Code, the SDK) or when the app isn’t
+              running. With no answer, an interactive terminal asks you as it always does, and <code>claude -p</code>, which asks nobody,
+              denies the tool. Turn them off in Settings before deleting the app, or Claude Code
+              reports them as failed.
+            </li>
+            <li>Turning this off in Settings removes exactly these entries.</li>
+            <li>Without them the app still works; Code sessions on this computer just don’t color the dots.</li>
+            <li id="closing">Closing this window adds nothing and takes nothing out. You can turn hooks on later in Settings.</li>
+          </ul>
+        </section>
+
+        <!-- The Codex question (#149), shown when the window asks it. -->
+        <section id="codex" aria-labelledby="codex-title" aria-describedby="codex-lede" hidden>
+          <h2 id="codex-title" class="question">Codex</h2>
+          <p id="codex-lede" class="help">
+            Terminal-Sessions can also add hooks to Codex, so a Codex session shows Working, Needs approval and Done as it happens, not only
+            what its files say.
+          </p>
+
+          <h2 id="codex-entries-label">Adds to <code id="codex-file"></code></h2>
+          <ul id="codex-entries" class="entries" aria-labelledby="codex-entries-label"></ul>
+          <details>
+            <summary>Exact JSON</summary>
+            <pre id="codex-json" tabindex="0"></pre>
+          </details>
+
+          <ul class="help notes">
+            <li id="codex-trust">
+              Codex runs a hook only once you trust it: after adding them, open Codex and trust them under Settings &gt; Hooks (or
+              <code>/hooks</code> in the Codex CLI). Terminal-Sessions never trusts them for you. Moving or updating Terminal-Sessions changes
+              them, so trust them again then.
+            </li>
+            <li>Your other hooks stay as they are, and a copy of the file is kept beside it.</li>
+            <li>
+              Codex hands each hook the event’s details, your prompt and what a tool would run included. Terminal-Sessions keeps only the
+              session’s id, the kind of event and how the session started, the reply’s first sentences, 240 characters at most, its folder’s
+              name (not its path), and for an Approval the tool’s name and a short digest of that tool call (not its input). It sends them
+              to this app over the same sealed channel. An Approval is only shown as Needs approval: the hook answers nothing, at once, and
+              Codex asks you in its own window as usual.
+            </li>
+            <li>Turning this off in Settings removes exactly these entries. Without them, Codex sessions show the Status their files tell.</li>
+            <li>Closing this window without answering adds nothing. You can turn them on later in Settings.</li>
+          </ul>
+        </section>
       </div>
 
       <footer>
-        <p id="status" class="status" role="status" aria-live="polite"></p>
-        <div class="actions">
-          <button id="decline" class="button" type="button" disabled>Don’t add</button>
-          <button id="accept" class="button primary" type="button" disabled>Add hooks</button>
+        <!-- One choice per question asked, each labelled when both are. -->
+        <div id="claude-choice" class="choice" hidden>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+          <div class="actions">
+            <span class="label">Claude Code</span>
+            <button id="decline" class="button" type="button" disabled>Don’t add</button>
+            <button id="accept" class="button primary" type="button" disabled>Add hooks</button>
+          </div>
+        </div>
+        <div id="codex-choice" class="choice" hidden>
+          <p id="codex-status" class="status" role="status" aria-live="polite"></p>
+          <div class="actions">
+            <span class="label">Codex</span>
+            <button id="codex-decline" class="button" type="button" disabled>Don’t add</button>
+            <button id="codex-accept" class="button primary" type="button" disabled>Add Codex hooks</button>
+            <button id="codex-close" class="button primary" type="button" hidden>Close</button>
+          </div>
         </div>
       </footer>
     </main>
