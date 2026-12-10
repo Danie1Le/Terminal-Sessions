@@ -1229,7 +1229,7 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
 
     await expect.poll(async () => (await rows()).find(({ title }) => title === WORKING.title)?.status, { timeout: 5_000 }).not.toBe('working');
     expect((await rows()).find(({ title }) => title === WORKING.title)?.status).not.toBe('done');
-    expect(await card().isVisible()).toBe(false);
+    expect(await card().getAttribute('data-state')).toBe('hidden');
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
