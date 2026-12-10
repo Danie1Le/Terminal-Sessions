@@ -5,6 +5,7 @@
  * passed over, never trusted.
  */
 import { isObject } from '../shared/is-object';
+import { cut, head } from '../shared/text-cut';
 import type { LineChange, ThreadItem } from './provider';
 
 /** One parsed transcript line. */
@@ -145,15 +146,6 @@ function lineDiff(before: string, after: string): LineChange {
   while (end < old.length - start && end < next.length - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
   return { added: next.length - start - end, removed: old.length - start - end };
 }
-
-/** `value` cut to `max` characters, ending in an ellipsis when cut. */
-const cut = (value: string, max: number) => (value.length > max ? `${head(value, max - 1)}…` : value);
-
-/** The first `length` UTF-16 units of `value`, backing off one so a surrogate pair (an emoji) is never split. */
-const head = (value: string, length: number) => {
-  const unit = value.charCodeAt(length - 1);
-  return value.slice(0, unit >= 0xd800 && unit <= 0xdbff && value.length > length ? length - 1 : length);
-};
 
 /** Whitespace collapsed to single spaces, cut to `max`. */
 export const oneLine = (value: string, max: number) => cut(value.replace(/\s+/g, ' ').trim(), max);
