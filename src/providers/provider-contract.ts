@@ -82,18 +82,29 @@ export function providerContract(make: () => ContractSubject | Promise<ContractS
     if (provider.start) expect(await provider.start('never-listed-0', tmpdir(), '  ', () => {})).toEqual(note);
   });
 
-  it('tells soon after a watch starts and when the data changes, and never after its stop', async () => {
-    const { provider, change, pollMs = 1_000 } = await make();
-    let calls = 0;
-    const stop = provider.watch(() => calls++);
-    await expect.poll(() => calls, { timeout: TELL_MS }).toBe(1);
+  it(
+    'tells soon after a watch starts and when the data changes, else stays quiet, and never tells after its stop',
+    async () => {
+      const { provider, change, pollMs = 1_000 } = await make();
+      const pause = () => new Promise((resolve) => setTimeout(resolve, pollMs * 1.5));
+      let calls = 0;
+      const stop = provider.watch(() => calls++);
+      await expect.poll(() => calls, { timeout: TELL_MS }).toBeGreaterThan(0);
+      // A set tells once for each Provider in it (#133): all have told by the next look.
+      await pause();
+      const told = calls;
+      await pause();
+      expect(calls).toBe(told);
 
-    await change();
-    await expect.poll(() => calls, { timeout: TELL_MS }).toBe(2);
+      await change();
+      await expect.poll(() => calls, { timeout: TELL_MS }).toBeGreaterThan(told);
 
-    stop();
-    await change();
-    await new Promise((resolve) => setTimeout(resolve, pollMs * 1.5));
-    expect(calls).toBe(2);
-  });
+      stop();
+      const stopped = calls;
+      await change();
+      await pause();
+      expect(calls).toBe(stopped);
+    },
+    4 * TELL_MS,
+  );
 }
