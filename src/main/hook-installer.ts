@@ -12,6 +12,7 @@ import { claudeConfigDir } from '../providers/claude-code';
 import type { HookEntries } from '../shared/ipc';
 import { APPROVAL_NOTIFICATION, INSTALLED_HOOK_EVENTS, type InstalledHookEvent } from './hook-adapter';
 import { HOOK_FLAG, type ForwarderCommand } from './hook-forwarder';
+import { APPROVAL_HOOK_TIMEOUT_S } from '../shared/approval';
 import { isObject } from '../shared/is-object';
 
 /** Notification fires for more than Approvals; only the Approval ones are sent (#6). */
@@ -19,6 +20,8 @@ const MATCHERS: Partial<Record<InstalledHookEvent, string>> = { Notification: AP
 
 /** How long Claude Code lets the forwarder run; it is done in well under a second. */
 const TIMEOUT_S = 5;
+/** Except while it waits for the Peek's answer to an Approval (#63). */
+const TIMEOUTS: Partial<Record<InstalledHookEvent, number>> = { PermissionRequest: APPROVAL_HOOK_TIMEOUT_S };
 
 /**
  * An http hook of an earlier version (#6-#8) went to the endpoint's path on a loopback port: the
@@ -44,7 +47,7 @@ export function hookEntries(forwarder: ForwarderCommand): HookEntries {
   return Object.fromEntries(
     INSTALLED_HOOK_EVENTS.map((event) => {
       const matcher = MATCHERS[event];
-      return [event, [{ ...(matcher && { matcher }), hooks: [handlerFor(forwarder)] }]];
+      return [event, [{ ...(matcher && { matcher }), hooks: [handlerFor(forwarder, TIMEOUTS[event])] }]];
     }),
   );
 }

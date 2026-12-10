@@ -61,7 +61,7 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourHandlers()).toHaveLength(7);
+    expect(ourHandlers()).toHaveLength(8);
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ claudeHooks: true }));
   });
 
@@ -267,7 +267,7 @@ describe('createHookChoice', () => {
 
     expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
 
-    expect(ourHandlers()).toHaveLength(7);
+    expect(ourHandlers()).toHaveLength(8);
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ claudeHooks: true }));
   });
 
@@ -412,12 +412,13 @@ describe('startHooked (#62)', () => {
 });
 
 describe('a newer version that installs more hook events (#62)', () => {
-  const ALL = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'];
-  /** The file as a yes from before #62 left it: every one of ours but SessionStart. */
+  const ALL = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PostToolUse', 'SessionEnd'];
+  /** The file as a yes from before #62 left it: every one of ours but SessionStart (and PermissionRequest, #63). */
   function installedBefore62() {
     choice(null).hooks.turn(true);
     const settings = JSON.parse(readFileSync(file, 'utf8'));
     delete settings.hooks.SessionStart;
+    delete settings.hooks.PermissionRequest;
     writeFileSync(file, JSON.stringify(settings));
     return readFileSync(file, 'utf8');
   }
@@ -426,8 +427,8 @@ describe('a newer version that installs more hook events (#62)', () => {
     const before = installedBefore62();
     const { hooks } = choice(true);
 
-    expect(hooks.newEvents()).toEqual(['SessionStart']);
-    expect(Object.keys(hooks.status().newEntries ?? {})).toEqual(['SessionStart']);
+    expect(hooks.newEvents()).toEqual(['SessionStart', 'PermissionRequest']);
+    expect(Object.keys(hooks.status().newEntries ?? {})).toEqual(['SessionStart', 'PermissionRequest']);
     expect(readFileSync(file, 'utf8')).toBe(before);
   });
 
@@ -441,9 +442,9 @@ describe('a newer version that installs more hook events (#62)', () => {
     expect(hooks.addNew()).toMatchObject({ on: true, problem: null, newEntries: null });
 
     const after = JSON.parse(readFileSync(file, 'utf8'));
-    expect(Object.keys(after.hooks)).toEqual([...Object.keys(settings.hooks), 'SessionStart']);
+    expect(Object.keys(after.hooks)).toEqual([...Object.keys(settings.hooks), 'SessionStart', 'PermissionRequest']);
     expect(after.hooks.Stop[0].hooks[0].timeout).toBe(9);
-    expect(ourHandlers()).toHaveLength(7);
+    expect(ourHandlers()).toHaveLength(8);
     expect(save).toHaveBeenCalledWith({ claudeHookEvents: ALL });
     expect(hooks.startHooked()).toBe(true);
   });
@@ -470,6 +471,24 @@ describe('a newer version that installs more hook events (#62)', () => {
     expect(choice(true).hooks.newEvents()).toEqual([]);
   });
 
+  it('a yes from #62 asks about PermissionRequest alone (#63), with its long timeout, and Approvals stay off until it is added', () => {
+    installedBefore62();
+    const { hooks } = choice(true);
+    hooks.addNew(); // SessionStart and PermissionRequest went in; take PermissionRequest out again, as a #62 yes left it.
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    delete settings.hooks.PermissionRequest;
+    writeFileSync(file, JSON.stringify(settings));
+    const since62 = ALL.filter((event) => event !== 'PermissionRequest');
+
+    const asked = choice(true, FWD, true, since62).hooks;
+    expect(asked.newEvents()).toEqual(['PermissionRequest']);
+    expect(asked.status().newEntries).toEqual({ PermissionRequest: [{ hooks: [{ type: 'command', ...FWD, timeout: 600 }] }] });
+    expect(JSON.parse(readFileSync(file, 'utf8')).hooks.PermissionRequest).toBeUndefined();
+
+    asked.addNew();
+    expect(JSON.parse(readFileSync(file, 'utf8')).hooks.PermissionRequest).toEqual([{ hooks: [{ type: 'command', ...FWD, timeout: 600 }] }]);
+  });
+
   it('a yes covers every event: later versions ask only about what they add', () => {
     const { hooks, save } = choice(null);
     hooks.turn(true);
@@ -484,6 +503,6 @@ describe('a newer version that installs more hook events (#62)', () => {
     expect(hooks.addNew().problem).toMatch(/EPERM/);
     expect(readFileSync(file, 'utf8')).toBe(before);
     expect(save).not.toHaveBeenCalled();
-    expect(hooks.newEvents()).toEqual(['SessionStart']);
+    expect(hooks.newEvents()).toEqual(['SessionStart', 'PermissionRequest']);
   });
 });

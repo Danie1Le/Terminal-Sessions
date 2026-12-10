@@ -26,8 +26,8 @@ export interface HookChoiceDeps {
 /** Shown when the Claude Code settings agree with a choice the app's own settings couldn't keep. */
 const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it applies until the app quits.";
 
-/** The events a yes from before #62 covered: every one installed then (SessionStart came with #62). */
-const EVENTS_BEFORE_62: readonly string[] = INSTALLED_HOOK_EVENTS.filter((event) => event !== 'SessionStart');
+/** The events a yes from before #62 covered: every one installed then (SessionStart came with #62, PermissionRequest with #63). */
+const EVENTS_BEFORE_62: readonly string[] = INSTALLED_HOOK_EVENTS.filter((event) => event !== 'SessionStart' && event !== 'PermissionRequest');
 
 /**
  * The user's yes or no to Terminal-Sessions' Claude Code hooks (#7), shared by the first-run consent

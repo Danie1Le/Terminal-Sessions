@@ -21,6 +21,8 @@ const ENTRIES = {
   Stop: [ours()],
   StopFailure: [ours()],
   Notification: [{ matcher: 'permission_prompt', ...ours() }],
+  // Blocks while the Peek is asked (#63): Claude Code lets it run 10 minutes.
+  PermissionRequest: [{ hooks: [{ type: 'command', ...FWD, timeout: 600 }] }],
   PostToolUse: [ours()],
   SessionEnd: [ours()],
 };
@@ -47,6 +49,9 @@ const withoutStop = <T extends { Stop?: unknown }>({ Stop: _, ...rest }: T) => r
 
 /** `hooks` without its SessionStart entry, as every version before #62 installed them. */
 const withoutStart = <T extends { SessionStart?: unknown }>({ SessionStart: _, ...rest }: T) => rest;
+
+/** `hooks` without its PermissionRequest entry, as every version before #63 installed them. */
+const withoutApproval = <T extends { PermissionRequest?: unknown }>({ PermissionRequest: _, ...rest }: T) => rest;
 
 /** Our Notification entry as a user might tune it: wider matcher, longer timeout, a status message. */
 const TUNED = { matcher: 'permission_prompt|idle_prompt', hooks: [{ type: 'command', ...FWD, timeout: 30, statusMessage: 'Telling Terminal-Sessions' }] };
@@ -97,6 +102,7 @@ describe('addHooks', () => {
         SessionStart: [ours()],
         UserPromptSubmit: [ours()],
         StopFailure: [ours()],
+        PermissionRequest: ENTRIES.PermissionRequest,
         PostToolUse: [ours()],
         SessionEnd: [ours()],
       },
@@ -295,7 +301,7 @@ describe('updateHooks (each start, with hooks on)', () => {
 
 describe('upgrading the http entries of earlier versions in place (#65)', () => {
   it('replaces each http handler of ours with the command hook, at start, adding no event they lacked', () => {
-    expect(changed(updateHooks(JSON.stringify({ hooks: HTTP_ENTRIES }), FWD))).toEqual({ hooks: withoutStart(ENTRIES) });
+    expect(changed(updateHooks(JSON.stringify({ hooks: HTTP_ENTRIES }), FWD))).toEqual({ hooks: withoutApproval(withoutStart(ENTRIES)) });
   });
 
   it('upgrades the #7 shape and any port alike', () => {
@@ -315,7 +321,7 @@ describe('upgrading the http entries of earlier versions in place (#65)', () => 
     const mine = { hooks: [{ type: 'command', command: 'say done' }] };
     const before = { hooks: { ...withoutStop(HTTP_ENTRIES), SessionEnd: [mine, httpOurs()] } };
 
-    expect(changed(updateHooks(JSON.stringify(before), FWD))).toEqual({ hooks: { ...withoutStop(withoutStart(ENTRIES)), SessionEnd: [mine, ours()] } });
+    expect(changed(updateHooks(JSON.stringify(before), FWD))).toEqual({ hooks: { ...withoutStop(withoutApproval(withoutStart(ENTRIES))), SessionEnd: [mine, ours()] } });
   });
 
   it('keeps the matcher and timeout the user set; the http-only headers and env vars go', () => {

@@ -18,8 +18,9 @@ export type HookEvent = Extract<OverlayEvent, { type: 'status' | 'codeSessionEnd
 /**
  * The events read below that the hook installer adds (#7). SessionStart tells the Peek a process
  * holds the session again (#62): a session opened again in a terminal may be sent no reply.
+ * PermissionRequest blocks until the Peek answers an Approval (#63, hook-forwarder.ts askApproval).
  */
-export const INSTALLED_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] as const;
+export const INSTALLED_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PostToolUse', 'SessionEnd'] as const;
 /** One of INSTALLED_HOOK_EVENTS. */
 export type InstalledHookEvent = (typeof INSTALLED_HOOK_EVENTS)[number];
 
@@ -54,6 +55,9 @@ export function eventFromHook(hook: unknown): HookEvent | null {
     case 'StopFailure':
       // The turn ended on an API error (rate limit, expired sign-in) and no Stop follows; there is no reply to announce.
       return report('done');
+    case 'PermissionRequest':
+      // An Approval waits now (#63): in `claude -p` no Notification follows, so this is the only sign.
+      return report('needs-approval');
     case 'Notification':
       return hook.notification_type === APPROVAL_NOTIFICATION ? report('needs-approval') : null;
     case 'SessionStart':

@@ -1,6 +1,6 @@
 import type { ConsentApi, HooksStatus } from '../shared/ipc';
 import { byId, element } from './element';
-import { hookRows } from './hook-rows';
+import { hookRows, offUntilAdded } from './hook-rows';
 import { drawStatus } from './status-line';
 
 declare global {
@@ -25,10 +25,9 @@ let asked: HooksStatus['newEntries'] = null;
  * Asks about only the events a newer version adds (#62) when there are any: the hooks already there
  * stay, and Not now (or closing it) leaves everything as it is until the next start asks again.
  */
-function askAboutNew() {
+function askAboutNew(events: string[]) {
   byId('title').textContent = 'Add the new Code session hooks?';
-  byId('lede').textContent =
-    'This version of Terminal-Sessions uses more Claude Code hooks than you added. Only the entries below are added; the hooks you have stay as they are. Until they are, replying to a Code session from the Peek stays off.';
+  byId('lede').textContent = `This version of Terminal-Sessions uses more Claude Code hooks than you added. Only the entries below are added; the hooks you have stay as they are. Until they are, ${offUntilAdded(events)}.`;
   byId('decline').textContent = 'Not now';
   byId('accept').textContent = 'Add';
   byId('closing').textContent = 'Closing this window is the same as Not now: nothing changes, and Terminal-Sessions asks again next start.';
@@ -37,7 +36,7 @@ function askAboutNew() {
 function draw(next: HooksStatus) {
   if (!drawn && next.newEntries) {
     asked = next.newEntries;
-    askAboutNew();
+    askAboutNew(Object.keys(asked));
   }
   const hooks = asked ?? next.entries;
   byId('file').textContent = next.file;
