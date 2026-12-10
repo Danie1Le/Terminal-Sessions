@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,8 @@ const transcript = () => join(configDir, 'projects', 'C--work-terminal-sessions'
 beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), 'ts-send-config-'));
   cpSync(join(FIXTURES, 'claude-config'), configDir, { recursive: true });
-  scratch = mkdtempSync(join(tmpdir(), 'ts-send-'));
+  // realpath: macOS's temp folder is a link (/var -> /private/var), and a child's cwd reads as the real path.
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), 'ts-send-')));
   // The terminal session's folder, as its transcript names it, made real so the reply can run in it.
   project = join(scratch, 'terminal-sessions');
   mkdirSync(project);
