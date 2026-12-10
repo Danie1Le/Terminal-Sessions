@@ -1,0 +1,19 @@
+---
+status: accepted
+---
+
+# Codex is read from its rollout files, read-only
+
+Codex threads join the Session list as a second Provider (#133, research 0004), read only from the rollout files Codex itself treats as authoritative: `CODEX_HOME/sessions/**/rollout-*.jsonl`, and `.jsonl.zst` for a rollout Codex compressed after 7 days untouched (the plain file wins when both exist). Names come from `session_index.jsonl`. Status comes from the files alone: Working while the newest `task_started` has no `task_complete`, `turn_complete` or `turn_aborted` with its turn id. The Provider has no `send` or `start`, every row's `canReply` and `canAnswer` are false, and a Codex thread shows no Open Claude link. A compressed rollout is stream-decompressed with Node's own `zlib` zstd (Node 22.15+, Electron 45's Node 24), keeping only its two ends, and its row is cached by the file's size and modified time, so a cold file is decompressed once.
+
+## Considered Options
+
+- **Codex's SQLite indexes** (`state_5.sqlite`, `thread_history_1.sqlite`): titles and turn status in one query, but they are Codex's private caches, versioned by file name and written in WAL mode; reading them live means mapping their `-shm` file, and `immutable=1` gives a stale view.
+- **A native zstd addon or npm package**: not needed, as Node's `zlib` has zstd; one more dependency to pin and build for two platforms.
+- **Replies and Approvals now**: they need the `codex` CLI installed, Codex hooks the user trusts by hand, and run checks on the writer lock (research 0004, tickets 3 and 4). Read-only first ships the list and Thread without any of that.
+
+## Consequences
+
+- Needs approval never shows for a Codex thread: Codex keeps Approval requests out of its files, and no Codex hook is installed yet. A Working turn waiting on one reads as Working.
+- The rollout format is Codex's own: unknown lines are skipped, a file that can't be read or decompressed lists with a note, and tests use synthetic fixtures only.
+- A sub-agent's thread is never a row of its own. Of a reverted thread's several rollouts the newest modified one is read, until a run shows which is live (research 0004, run check 4).
