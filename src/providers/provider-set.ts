@@ -34,6 +34,8 @@ export function createProviderSet(providers: Provider[], { log = console.warn }:
   const loggedTwice = new Set<string>();
   /** The Provider session `id` belongs to: the one that listed it last, or is starting it. */
   const ownerOf = (id: string) => owners.get(id) ?? starting.get(id);
+  /** Where a start goes: the first Provider that can start a session. */
+  const starter = providers.find((provider) => provider.start);
 
   async function readAll(): Promise<SessionSummary[]> {
     const lists = await Promise.all(
@@ -44,21 +46,19 @@ export function createProviderSet(providers: Provider[], { log = console.warn }:
         }),
       ),
     );
-    const listed = new Map<string, Provider>();
-    const sessions: SessionSummary[] = [];
-    lists.forEach((rows, i) => {
-      for (const session of rows) {
-        const owner = listed.get(session.id);
+    owners = new Map();
+    const sessions = lists.flatMap((rows, i) =>
+      rows.filter(({ id }) => {
+        const owner = owners.get(id);
         if (owner === undefined) {
-          listed.set(session.id, providers[i]);
-          sessions.push(session);
-        } else if (!loggedTwice.has(session.id)) {
-          loggedTwice.add(session.id);
-          log(`Session ${session.id} is listed by ${owner.key} and ${providers[i].key}: only ${owner.key}'s is shown`);
+          owners.set(id, providers[i]);
+          return true;
         }
-      }
-    });
-    owners = listed;
+        if (!loggedTwice.has(id)) log(`Session ${id} is listed by ${owner.key} and ${providers[i].key}: only ${owner.key}'s is shown`);
+        loggedTwice.add(id);
+        return false;
+      }),
+    );
     return sessions.sort((a, b) => b.lastActivity - a.lastActivity);
   }
   /** One list at a time, so lists answer in the order asked, as each Provider's do. */
@@ -80,7 +80,6 @@ export function createProviderSet(providers: Provider[], { log = console.warn }:
       return owner.send ? owner.send(id, text, onSteps, marker) : NO_REPLIES;
     },
     async start(id, folder, text, onSteps, marker) {
-      const starter = providers.find((provider) => provider.start);
       if (!starter?.start) return NO_STARTS;
       starting.set(id, starter);
       try {
