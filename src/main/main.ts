@@ -154,8 +154,10 @@ else app.whenReady().then(() => {
   });
 
   // Replies from the Peek's composer (#62): only to a session no process holds (its newest hook
-  // event was SessionEnd), which the Provider sends through `claude -p --resume`, one at a time. A
-  // Provider whose tool refuses a held session itself (guardsResume) needs no SessionEnd (#132).
+  // event was SessionEnd), which its Provider sends (Claude Code: `claude -p --resume`), one at a
+  // time. Main's check lets a Provider whose tool refuses a held session itself (guardsResume)
+  // skip the SessionEnd (#132); the page's composer still waits for Released until such a Provider
+  // can reply (research 0004, ticket 4).
   // The page hears each step as it streams, then Done or Failed. A draft holds the Peek open.
   /** The sessions a reply or a start runs for now, and whether another process opened one meanwhile. */
   const replying = createReplyHolds();
