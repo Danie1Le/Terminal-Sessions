@@ -10,7 +10,10 @@
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
-    "test:smoke": "npm run build && vitest run --project smoke"
+    "test:smoke": "npm run build && vitest run --project smoke",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac"
   },
   "license": "UNLICENSED",
   "devDependencies": {

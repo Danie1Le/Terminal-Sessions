@@ -1,0 +1,43 @@
+# Packaging (#11): `npm run dist` builds this OS's installers into release/ (dist/ is esbuild's).
+# Unsigned: no certificate is configured (README, Install).
+appId: com.danie1le.terminal-sessions
+productName: Terminal-Sessions
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - '!dist/**/*.map'
+  - package.json
+# Nothing is published from a build; the CI workflow only uploads artifacts.
+publish: null
+# The forwarder is the app's own executable (ADR 0003), so nothing needs Electron's Node modes.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+# One click, per user: installs to %LOCALAPPDATA%\Programs with no UAC prompt. The uninstaller first
+# runs the app with --remove-hooks (build/installer.nsh).
+nsis:
+  oneClick: true
+  perMachine: false
+  packElevateHelper: false
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  category: public.app-category.developer-tools
+  # Ad-hoc signature only ("-"): Apple silicon won't run an unsigned app at all; Gatekeeper still
+  # asks before the first open (README).
+  identity: '-'
+  hardenedRuntime: false
+  extendInfo:
+    # A menu-bar app: no Dock icon, also while a hook runs the forwarder (ADR 0003).
+    LSUIElement: true
