@@ -15,8 +15,8 @@
 //       apart, and appends the prompt and the reply to the session's transcript, but only under
 //       CLAUDE_CONFIG_DIR: never a real ~/.claude
 //   { "mode": "signed-out", "delayMs": 0 }  after `delayMs`, ends with an error result asking to log in, exit code 1
-//   { "mode": "crash", "delayMs": 0 }  streams a start (a new session writes one step), then dies after `delayMs`
-//       with exit code 3 and no result
+//   { "mode": "crash", "delayMs": 0, "untilFile": path }  streams a start (a new session writes one step), then
+//       dies after `delayMs`, or once `untilFile` exists if given, with exit code 3 and no result
 //   { "mode": "exit", "stderr": "text" }  writes `stderr` (default "Error: something went wrong") and exits with code 2
 //   { "mode": "error", "stderr": "text" }  ends with an error result that is no sign-in problem, writes `stderr`
 //       (default none), exit code 1
@@ -47,7 +47,7 @@ if (process.env.FAKE_CLAUDE_LOG) {
 }
 
 const modeFile = process.env.FAKE_CLAUDE_MODE_FILE;
-const { mode = 'reply', reply = 'OK', delayMs = 0, toolPidFile, stderr, tool = 'Write', input = {} } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
+const { mode = 'reply', reply = 'OK', delayMs = 0, untilFile, toolPidFile, stderr, tool = 'Write', input = {} } = modeFile && existsSync(modeFile) ? JSON.parse(readFileSync(modeFile, 'utf8')) : {};
 /** A new session's id (`--session-id`), or null for a reply. */
 const newId = args.includes('--session-id') ? args[args.indexOf('--session-id') + 1] : null;
 const id = newId ?? args[args.indexOf('--resume') + 1];
@@ -164,7 +164,8 @@ async function run() {
   writeNew({ type: 'user', message: { role: 'user', content: stdin } });
   if (mode === 'crash') {
     newAnswer('On it.', false);
-    await later(delayMs);
+    if (untilFile) while (!existsSync(untilFile)) await later(50);
+    else await later(delayMs);
     process.exit(3);
   }
   if (mode === 'approval') {

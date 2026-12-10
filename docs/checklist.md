@@ -10,7 +10,7 @@ temporary userData folder, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` holding copies o
 the fake `claude` on `PATH`, and real OS key presses and mouse moves where the item says so. The
 installer items ran the built `Terminal-Sessions-0.1.0-win-x64.exe` for real.
 
-Totals for the last run: **47 pass, 0 fail, 20 needs Daniel** (K1 and D1–D19, tracked in #147).
+Totals for the last run: **47 pass, 0 fail, 21 needs Daniel** (K1 and D1–D20, tracked in #147).
 
 Out of scope: #11's "sign-in persists". The Peek no longer embeds claude.ai (#54, ADR 0002), so there is no sign-in to keep.
 
@@ -136,4 +136,5 @@ These need a person, a real keyboard, the Claude app or a Mac. Each says exactly
 | D16 | macOS hotkey taken by another app | macOS gives a chord to every app that registers it, so Settings can't say it is in use (the smoke test is skipped on macOS). Check that Cmd+Shift+Space works, and note what happens if another app also uses it. |
 | D18 | Uninstall from Settings ▸ Apps | Install by double-click (it starts the app), turn the hooks on in Settings, then Settings ▸ Apps ▸ Terminal-Sessions ▸ Uninstall and confirm. Our entries are gone from `~/.claude/settings.json`, and Task Manager ▸ Startup apps no longer lists Terminal-Sessions. |
 | D19 | Click-through on macOS | Put a window under the right edge and click near the top of the edge, away from the dots: that window gets the click. |
+| D20 | Moving the taskbar or Dock with the Peek open keeps it open (#155) | With the Indicator on the right, open the Peek and keep the pointer on it. Windows: Settings ▸ Personalization ▸ Taskbar ▸ Taskbar behaviors, turn Automatically hide the taskbar on and off (or drag an unlocked taskbar to another side). Mac: resize the Dock, or start and quit an app with a Dock icon. The Peek and the dots move in place to fit the new work area and the Peek stays open; it closes only if that move takes it out from under the pointer. Smoke emulates this with a `['workArea']` event; a real taskbar move is not scripted, since it changes the computer's settings. |
 | D17 | The whole list above, on a Mac | Run the scripted items by hand on macOS: the CI smoke suite covers them headless, not with a real pointer. |
