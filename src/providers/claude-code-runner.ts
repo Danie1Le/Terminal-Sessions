@@ -16,6 +16,8 @@ import { join, posix, win32 } from 'node:path';
 import { parse, threadItems } from './claude-code-entries';
 import type { ThreadItem } from './provider';
 import { FOLDER_GONE } from '../shared/folder';
+import { NOT_STARTED } from '../shared/start-problem';
+import { cut } from '../shared/text-cut';
 import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
 
 /** A program to run: an executable and the arguments that go before ours. */
@@ -74,14 +76,13 @@ const NOTE_MAX = 200;
 function firstLine(stderr: string): string | null {
   const line = stderr.split(/\r?\n/).map((each) => each.trim()).find(Boolean);
   if (!line) return null;
-  return line.length > NOTE_MAX ? `${line.slice(0, NOTE_MAX - 1)}…` : line;
+  return cut(line, NOTE_MAX);
 }
 
 /** What a run came to: null when the reply went through, else a short note saying why not. */
 type RunEnd = string | null;
 
 export const NOT_INSTALLED = 'Claude Code isn’t installed here: no claude program found';
-export const NOT_STARTED = 'Couldn’t start Claude Code';
 const SIGNED_OUT = 'Claude Code isn’t signed in. Run claude in a terminal to sign in.';
 const FAILED = 'Claude Code couldn’t finish';
 const TIMED_OUT = 'No answer in time, so Claude Code was stopped';

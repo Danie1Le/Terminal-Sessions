@@ -129,7 +129,7 @@ export function createApprovals({ now = Date.now, newId = () => randomBytes(16).
     },
     /** Every waiting request, oldest first. */
     list: (): Approval[] => [...held.values()].map(({ approval }) => approval),
-    /** The app quits: every forwarder gets no decision, so the terminal asks as usual. */
+    /** The app quits: every forwarder gets no decision, so the terminal asks as usual (under `claude -p`, the tool is denied). */
     clear() {
       take([...held.keys()], null);
     },

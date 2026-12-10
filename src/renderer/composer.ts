@@ -1,6 +1,6 @@
 import type { SessionSummary, Thread, ThreadItem } from '../providers/provider';
 import { MAX_REPLY_CHARS, type PeekApi, type ReplyUpdate } from '../shared/ipc';
-import { byId } from './element';
+import { byId, submitOnEnter } from './element';
 import { composerShown, sentShown } from './thread-state';
 
 /** The page elements the composer draws in (peek.html). */
@@ -129,12 +129,7 @@ export function createComposer(
     view.toNewest();
     peek.send({ id, text }).catch(() => heard({ id, state: 'failed', items: [], problem: NOT_SENT }));
   });
-  // Enter sends, as in a chat; Shift+Enter is a new line. Not the Enter that ends an IME composition.
-  box.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
-    form.requestSubmit();
-  });
+  submitOnEnter(box, form);
   box.addEventListener('input', () => {
     if (shown === null) return;
     if (box.value === '') drafts.delete(shown.id);

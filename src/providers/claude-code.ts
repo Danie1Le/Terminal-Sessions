@@ -16,11 +16,12 @@
 import { open, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { isTerminalEntrypoint } from '../shared/entrypoint';
+import { allTerminal } from '../shared/entrypoint';
+import { NOT_STARTED } from '../shared/start-problem';
 import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
-import { findClaude, installFolders, isFolder, NOT_INSTALLED, NOT_STARTED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
+import { findClaude, installFolders, isFolder, NOT_INSTALLED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import type { Provider, SessionSummary, Thread } from './provider';
 
 
@@ -315,8 +316,7 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summa
  * whether a reply into a session the desktop app runs is safe is still open (research 0003).
  */
 function runInTerminal(entries: Entry[]): boolean {
-  const entrypoints = entries.flatMap((entry) => (typeof entry.entrypoint === 'string' ? [entry.entrypoint] : []));
-  return entrypoints.length > 0 && entrypoints.every(isTerminalEntrypoint);
+  return allTerminal(entries.flatMap((entry) => (typeof entry.entrypoint === 'string' ? [entry.entrypoint] : [])));
 }
 
 /** A Claude Code session id: a UUID. */
@@ -329,7 +329,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function runInTerminalThroughout(file: string): Promise<boolean> {
   try {
     const entrypoints = [...(await readFile(file, 'utf8')).matchAll(/"entrypoint":"([^"\\]*)"/g)].map(([, entrypoint]) => entrypoint);
-    return entrypoints.length > 0 && entrypoints.every(isTerminalEntrypoint);
+    return allTerminal(entrypoints);
   } catch {
     return false;
   }
