@@ -5,34 +5,9 @@
  * passed over, never trusted.
  */
 import { isObject } from '../shared/is-object';
-import { cut, head } from '../shared/text-cut';
+import { cut } from '../shared/text-cut';
+import { previewOf, text, TEXT_MAX, toolLine, type Entry } from './entries';
 import type { LineChange, ThreadItem } from './provider';
-
-/** One parsed transcript line. */
-export type Entry = Record<string, unknown>;
-
-/** Longest message text the thread keeps: a long reply still reads, a pasted log can't swell the page. */
-const TEXT_MAX = 10_000;
-/** Longest tool name and target kept; the line cuts them anyway. */
-const TOOL_MAX = 64;
-const TARGET_MAX = 200;
-
-/** The lines that parse as JSON objects. A half-written line, or one cut by a read window, is skipped. */
-export function parse(lines: string[]): Entry[] {
-  const entries: Entry[] = [];
-  for (const line of lines) {
-    try {
-      const value: unknown = JSON.parse(line);
-      if (isObject(value)) entries.push(value);
-    } catch {
-      // Half-written or cut by a read window: skipped.
-    }
-  }
-  return entries;
-}
-
-/** A non-blank string, or null. */
-export const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
 
 /**
  * The tags Claude Code wraps its own lines in (slash commands, local command output, reminders,
@@ -112,7 +87,7 @@ const TARGET_FIELDS = ['file_path', 'notebook_path', 'command', 'pattern', 'url'
 /** A tool use as one line: its name, what it acted on, and for a file edit the lines it added and removed. */
 function toolStep(tool: string, input: Entry): ThreadItem {
   const target = TARGET_FIELDS.map((field) => text(input[field])).find((value) => value !== null) ?? '';
-  return { kind: 'tool', tool: oneLine(tool, TOOL_MAX), target: oneLine(target.trim().split('\n')[0], TARGET_MAX), change: change(input) };
+  return toolLine(tool, target, change(input));
 }
 
 /**
@@ -145,21 +120,4 @@ function lineDiff(before: string, after: string): LineChange {
   let end = 0;
   while (end < old.length - start && end < next.length - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
   return { added: next.length - start - end, removed: old.length - start - end };
-}
-
-/** Whitespace collapsed to single spaces, cut to `max`. */
-export const oneLine = (value: string, max: number) => cut(value.replace(/\s+/g, ' ').trim(), max);
-
-/** Longest reply preview kept: a little more than the three lines the Done card shows (#60). */
-const PREVIEW_MAX = 240;
-
-/**
- * How a reply starts, as the Done card and a Done row preview it (#60): its first sentences, 240
- * characters at most (PREVIEW_MAX), on one line with heading marks dropped. Undefined for a reply with no text. Reads only the
- * start of `reply`, which may run to megabytes.
- */
-export function previewOf(reply: unknown): string | undefined {
-  if (typeof reply !== 'string') return undefined;
-  const preview = oneLine(head(reply, PREVIEW_MAX * 4).replace(/^[ \t]*#{1,6}[ \t]+/gm, ''), PREVIEW_MAX);
-  return preview || undefined;
 }

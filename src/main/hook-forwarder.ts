@@ -13,7 +13,7 @@ import { readSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
 import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
 import { channelEndpoint, readKey, seal, unsealDecision } from './hook-channel';
-import { previewOf } from '../providers/claude-code-entries';
+import { previewOf } from '../providers/entries';
 import { folderName } from '../shared/folder-name';
 import { alwaysRule, approvalOutput, APPROVAL_WAIT_MS, REASON_MAX, ruleText, toolInputText, type ApprovalAnswer, type PermissionRule } from '../shared/approval';
 import type { ApprovalField, StatusField } from '../shared/hook-fields';

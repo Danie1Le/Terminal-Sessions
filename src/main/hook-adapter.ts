@@ -6,7 +6,7 @@
  * (code.claude.com/docs/en/hooks, "Hook input").
  */
 import type { OverlayEvent, Status } from '../overlay/overlay';
-import { previewOf } from '../providers/claude-code-entries';
+import { previewOf } from '../providers/entries';
 import { folderName } from '../shared/folder-name';
 import { isObject } from '../shared/is-object';
 import { isReplyMarker } from '../shared/reply-marker';
