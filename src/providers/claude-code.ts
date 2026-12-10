@@ -20,18 +20,15 @@ import { allTerminal } from '../shared/entrypoint';
 import { NOT_STARTED } from '../shared/start-problem';
 import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
-import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
+import { newestReply, replying, threadItems, userTexts } from './claude-code-entries';
+import { oneLine, parse, text, type Entry } from './entries';
 import { findClaude, installFolders, isFolder, NOT_INSTALLED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import { GONE, type OnSteps, type Provider, type SessionSummary, type Thread } from './provider';
-import { last, noThread, plainFile, pollWatch, readEnds, readThread, UNREADABLE, type Ends } from './transcript-file';
+import { last, noThread, plainFile, pollWatch, readEnds, readThread, TITLE_MAX, UNREADABLE, UNTITLED, type Ends } from './transcript-file';
 
 
 const NAME = 'Claude Code';
 const MARK = 'CC';
-/** Longest title kept; the row cuts it to one line anyway. */
-const TITLE_MAX = 200;
-/** A row's title when its file names none. */
-const UNTITLED = 'Untitled session';
 /** How long a reply may run before it is stopped: long enough for real work, never for ever (#62). */
 const REPLY_TIMEOUT_MS = 30 * 60_000;
 /** What a send says when it is refused before anything runs. */
@@ -161,7 +158,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     const command = claude();
     if (command === null) return NOT_INSTALLED;
     // Our own `claude -p` runs it (sdk-cli): its Approvals can be answered from the Peek (#63).
-    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false, canAnswer: true, claudeApp: true });
+    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, interrupted: false, preview: null, problem: null, canReply: false, canAnswer: true, claudeApp: true });
     try {
       const spawned = Date.now();
       const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
@@ -235,7 +232,7 @@ interface Summarized {
 
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
 async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summarized> {
-  const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK, claudeApp: true };
+  const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK, claudeApp: true, interrupted: false };
   const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false, canAnswer: false } };
   let ends: Ends;
   try {

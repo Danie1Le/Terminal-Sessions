@@ -56,6 +56,7 @@ describe('Claude Code Provider: list', () => {
         canReply: true,
         canAnswer: true,
         claudeApp: true,
+        interrupted: false,
       },
       {
         id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11',
@@ -70,6 +71,7 @@ describe('Claude Code Provider: list', () => {
         canReply: false,
         canAnswer: false,
         claudeApp: true,
+        interrupted: false,
       },
       {
         // No title yet: the first thing the user typed, past meta and slash-command lines, on one
@@ -86,6 +88,7 @@ describe('Claude Code Provider: list', () => {
         canReply: true,
         canAnswer: true,
         claudeApp: true,
+        interrupted: false,
       },
     ]);
   });
@@ -333,7 +336,7 @@ describe('Claude Code Provider: which sessions it can reply to (#62)', () => {
 
   it('cannot reply to a session whose file it cannot read', async () => {
     writeFileSync(join(projects(), 'C--work-portfolio-site', 'host.jsonl'), 'not json\n');
-    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false, canAnswer: false, problem: expect.any(String) });
+    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false, canAnswer: false, claudeApp: true, problem: expect.any(String) });
   });
 
   it('cannot reply to a session whose file names no folder to run in, but can answer its Approvals (the terminal holds the folder)', async () => {

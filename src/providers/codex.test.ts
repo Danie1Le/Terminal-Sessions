@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createZstdDecompress, zstdCompressSync } from 'node:zlib';
@@ -25,6 +25,7 @@ const C = '0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03';
 let home: string;
 const day = (date: string) => join(home, 'sessions', ...date.split('-'));
 const cold = () => join(day('2026-11-28'), `rollout-2026-11-28T16-05-44-${C}.jsonl`);
+const working = () => join(day('2026-12-08'), `rollout-2026-12-08T10-40-15-${B}.jsonl`);
 
 /** Compresses `file` in place to `file.zst`, as Codex does to a rollout untouched for 7 days. */
 function compress(file: string) {
@@ -83,7 +84,7 @@ describe('Codex Provider: list', () => {
     });
   });
 
-  it('reads a compressed thread, and counts an interrupted turn as over', async () => {
+  it("reads a compressed thread, and counts an interrupted turn as over, with no reply and not Done: never an older turn's reply", async () => {
     const c = (await createCodexProvider(home).list()).find(({ id }) => id === C);
 
     expect(c).toMatchObject({
@@ -91,8 +92,18 @@ describe('Codex Provider: list', () => {
       project: 'terminal-sessions',
       lastActivity: Date.parse('2026-11-28T16:06:12.000Z'),
       replying: false,
-      preview: 'There are two TODOs: one in src/a.ts and one in src/b.ts.',
+      interrupted: true,
+      preview: null,
     });
+  });
+
+  it('goes from Working to interrupted when the user stops the turn', async () => {
+    const provider = createCodexProvider(home);
+    expect((await provider.list()).find(({ id }) => id === B)).toMatchObject({ replying: true, interrupted: false });
+
+    appendFileSync(working(), `${JSON.stringify({ timestamp: '2026-12-08T10:45:00.000Z', type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn-b2', reason: 'interrupted' } })}\n`);
+
+    expect((await provider.list()).find(({ id }) => id === B)).toMatchObject({ replying: false, interrupted: true, preview: null });
   });
 
   it('lists nothing, without failing, when there is no Codex folder', async () => {
@@ -142,6 +153,76 @@ describe('Codex Provider: which rollout is a thread', () => {
     write(join(day('2026-12-09'), 'notes.jsonl'), meta(E) + said('user', 'Not a rollout'));
 
     expect((await createCodexProvider(home).list()).map(({ id }) => id)).toEqual([B, A, C]);
+  });
+});
+
+describe('Codex Provider: never reads outside its folder, nor follows a link', () => {
+  let outside: string;
+  beforeEach(() => {
+    outside = mkdtempSync(join(tmpdir(), 'ts-codex-outside-'));
+  });
+  afterEach(() => rmSync(outside, { recursive: true, force: true }));
+  /** A rollout of E outside CODEX_HOME, in `folder` under it. */
+  const elsewhere = (folder = '') => {
+    const file = join(outside, folder, `rollout-2026-12-09T08-00-00-${E}.jsonl`);
+    write(file, meta(E) + said('user', 'Outside CODEX_HOME'));
+    return file;
+  };
+  const ids = async () => (await createCodexProvider(home).list()).map(({ id }) => id);
+
+  it('skips a linked folder (a junction on Windows) that points outside', async () => {
+    elsewhere();
+    symlinkSync(outside, day('2026-12-10'), 'junction');
+
+    expect(await ids()).toEqual([B, A, C]);
+    expect((await createCodexProvider(home).thread(E)).problem).toBe('This session’s file is gone');
+  });
+
+  it('finishes at once on linked folders that loop back, listing the rest', async () => {
+    symlinkSync(join(home, 'sessions'), join(home, 'sessions', '2026', 'loop'), 'junction');
+    symlinkSync(join(home, 'sessions'), day('2026-12-10'), 'junction');
+    symlinkSync(join(home, 'sessions', '2026'), join(home, 'sessions', '2027'), 'junction');
+    const started = performance.now();
+
+    expect(await ids()).toEqual([B, A, C]);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('reads nothing when the sessions folder itself is a link to outside', async () => {
+    elsewhere(join('sessions', '2026', '12', '09'));
+    rmSync(join(home, 'sessions'), { recursive: true });
+    symlinkSync(join(outside, 'sessions'), join(home, 'sessions'), 'junction');
+
+    expect(await ids()).toEqual([]);
+  });
+
+  it('still reads a CODEX_HOME that is itself a link, as Codex would', async () => {
+    const real = join(outside, 'codex');
+    renameSync(home, real);
+    symlinkSync(real, home, 'junction');
+
+    expect(await ids()).toEqual([B, A, C]);
+    rmSync(home);
+    renameSync(real, home);
+  });
+
+  it('skips a linked rollout file pointing outside', async (context) => {
+    const target = elsewhere();
+    mkdirSync(day('2026-12-09'), { recursive: true });
+    try {
+      symlinkSync(target, rollout(E), 'file');
+    } catch {
+      context.skip(); // Windows lets only an administrator or developer mode link a file.
+    }
+
+    expect(await ids()).toEqual([B, A, C]);
+  });
+
+  it('only looks in the sessions/YYYY/MM/DD folders Codex writes', async () => {
+    write(join(home, 'sessions', `rollout-2026-12-09T08-00-00-${E}.jsonl`), meta(E) + said('user', 'Too shallow'));
+    write(join(day('2026-12-09'), 'deeper', `rollout-2026-12-09T08-00-00-${E}.jsonl`), meta(E) + said('user', 'Too deep'));
+
+    expect(await ids()).toEqual([B, A, C]);
   });
 });
 
