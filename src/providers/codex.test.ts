@@ -2,11 +2,18 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createZstdDecompress, zstdCompressSync } from 'node:zlib';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexHome, createCodexProvider } from './codex';
 import { providerContract } from './provider-contract';
 import { createProviderSet } from './provider-set';
 import { createClaudeCodeProvider } from './claude-code';
+
+// The decompressor stays the real one, watched, so a test can count how often a file is decompressed.
+vi.mock('node:zlib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:zlib')>();
+  return { ...actual, createZstdDecompress: vi.fn(actual.createZstdDecompress) };
+});
 
 // The Codex Provider (#133), tested through the Provider interface on a copy of the synthetic
 // fixture CODEX_HOME (research 0004's documented rollout schema), never the user's own.
@@ -20,11 +27,21 @@ const day = (date: string) => join(home, 'sessions', ...date.split('-'));
 const cold = () => join(day('2026-11-28'), `rollout-2026-11-28T16-05-44-${C}.jsonl`);
 const working = () => join(day('2026-12-08'), `rollout-2026-12-08T10-40-15-${B}.jsonl`);
 
+/** Compresses `file` in place to `file.zst`, as Codex does to a rollout untouched for 7 days. */
+function compress(file: string) {
+  writeFileSync(`${file}.zst`, zstdCompressSync(readFileSync(file)));
+  rmSync(file);
+}
+
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'ts-codex-home-'));
   cpSync(FIXTURE, home, { recursive: true });
+  compress(cold());
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true });
+  vi.mocked(createZstdDecompress).mockClear();
+});
 
 describe('codexHome', () => {
   it('is ~/.codex by default', () => {
@@ -37,7 +54,7 @@ describe('codexHome', () => {
 });
 
 describe('Codex Provider: list', () => {
-  it('lists each thread once as a Codex row, newest first, without the sub-agent thread', async () => {
+  it('lists each thread once as a Codex row, newest first, plain and compressed, without the sub-agent thread', async () => {
     const sessions = await createCodexProvider(home).list();
 
     expect(sessions.map(({ id }) => id)).toEqual([B, A, C]);
@@ -67,7 +84,7 @@ describe('Codex Provider: list', () => {
     });
   });
 
-  it("counts an interrupted turn as over, with no reply and not Done: never an older turn's reply", async () => {
+  it("reads a compressed thread, and counts an interrupted turn as over, with no reply and not Done: never an older turn's reply", async () => {
     const c = (await createCodexProvider(home).list()).find(({ id }) => id === C);
 
     expect(c).toMatchObject({
@@ -110,6 +127,14 @@ const write = (file: string, text: string) => {
 const row = async (id: string) => (await createCodexProvider(home).list()).find((session) => session.id === id);
 
 describe('Codex Provider: which rollout is a thread', () => {
+  it('takes the plain file over its compressed copy: Codex reopened it', async () => {
+    write(rollout(E), meta(E) + said('user', 'Plain and current'));
+    writeFileSync(`${rollout(E)}.zst`, zstdCompressSync(meta(E) + said('user', 'Compressed and stale')));
+    utimesSync(rollout(E), new Date('2026-12-01T08:00:00Z'), new Date('2026-12-01T08:00:00Z')); // Even when the copy looks newer.
+
+    expect((await row(E))?.title).toBe('Plain and current');
+  });
+
   it("takes the newest of a reverted thread's rollouts, as one row", async () => {
     write(rollout(E), meta(E) + said('user', 'Before the revert'));
     write(rollout(E, '_0193f301-0000-7000-8000-000000000001'), meta(E) + said('user', 'After the revert'));
@@ -208,13 +233,16 @@ describe('Codex Provider: rows from awkward files', () => {
     expect(await row(E)).toMatchObject({ title: 'Still read', project: 'x', problem: null, replying: false });
   });
 
-  it('lists a file with nothing readable in it with a short note', async () => {
-    write(rollout(E), 'garbage\nmore garbage\n');
+  it('lists a file it cannot read, or with nothing readable in it, with a short note', async () => {
+    mkdirSync(day('2026-12-09'), { recursive: true });
+    writeFileSync(`${rollout(E)}.zst`, Buffer.from('not zstd'));
+    const F = '0193f300-0000-7000-8000-00000000001f';
+    write(rollout(F), 'garbage\nmore garbage\n');
 
     const sessions = await createCodexProvider(home).list();
 
-    expect(sessions.find((session) => session.id === E)).toMatchObject({ title: 'Untitled session', problem: 'Couldn’t read this session’s file', replying: null });
-    expect(sessions).toHaveLength(4);
+    for (const id of [E, F]) expect(sessions.find((session) => session.id === id)).toMatchObject({ title: 'Untitled session', problem: 'Couldn’t read this session’s file', replying: null });
+    expect(sessions).toHaveLength(5);
   });
 
   it('reads Working from the newest turn by its id: an older turn ending after it started leaves it going', async () => {
@@ -246,6 +274,27 @@ describe('Codex Provider: rows from awkward files', () => {
     write(rollout(E), meta(E) + said('user', 'Long turn') + event({ type: 'task_started', turn_id: 't1' }) + filler);
 
     expect((await row(E))?.replying).toBeNull();
+  });
+
+  it('reads a huge compressed file, keeping only its ends', async () => {
+    const filler = line('response_item', { type: 'function_call_output', call_id: 'c', output: 'y'.repeat(10_000) }).repeat(2_000); // ~20 MB decompressed
+    write(rollout(E), meta(E, '/srv/cold') + said('user', 'Old work') + filler + said('assistant', 'All done.') + event({ type: 'task_complete', turn_id: 't1', last_agent_message: 'All done.' }));
+    compress(rollout(E));
+    const provider = createCodexProvider(home);
+
+    expect((await provider.list()).find(({ id }) => id === E)).toMatchObject({ title: 'Old work', project: 'cold', replying: false, preview: 'All done.' });
+    const { items, earlier } = await provider.thread(E);
+    expect(earlier).toBe(true);
+    expect(items.at(-1)).toEqual({ kind: 'agent', text: 'All done.' });
+  });
+
+  it('reads a compressed file that only just outgrows the start it keeps, whole', async () => {
+    // ~600 KB decompressed: more than the start kept, less than both ends, so nothing is dropped.
+    const filler = line('response_item', { type: 'function_call_output', call_id: 'c', output: 'z'.repeat(10_000) }).repeat(60);
+    write(rollout(E), meta(E) + said('user', 'Mid-sized') + filler + event({ type: 'task_complete', turn_id: 't1', last_agent_message: 'Fine.' }));
+    compress(rollout(E));
+
+    expect(await row(E)).toMatchObject({ title: 'Mid-sized', preview: 'Fine.', problem: null });
   });
 
   it('takes a new name from session_index.jsonl without reading the rollout again', async () => {
@@ -282,7 +331,7 @@ describe('Codex Provider: thread', () => {
     ]);
   });
 
-  it('reads an interrupted thread', async () => {
+  it('reads a compressed thread', async () => {
     const { items, problem } = await createCodexProvider(home).thread(C);
 
     expect(problem).toBeNull();
@@ -294,12 +343,71 @@ describe('Codex Provider: thread', () => {
     ]);
   });
 
-  it('says so, instead of failing, for an id that names no thread, or a file with nothing readable in it', async () => {
+  it('says so, instead of failing, for an id that names no thread, or a file it cannot read', async () => {
     const provider = createCodexProvider(home);
     expect(await provider.thread('never-listed-0')).toEqual({ items: [], earlier: false, problem: 'This session’s file is gone' });
 
-    writeFileSync(cold(), 'garbage\n');
+    writeFileSync(`${cold()}.zst`, 'not zstd at all');
     expect(await provider.thread(C)).toEqual({ items: [], earlier: false, problem: 'Couldn’t read this session’s file' });
+  });
+});
+
+/**
+ * A zstd frame that decompresses to `bytes` of 'x' from 4 bytes per 128 KiB (RLE blocks, RFC 8878):
+ * a "zstd bomb", made here rather than kept as a fixture.
+ */
+function zstdBomb(bytes: number): Buffer {
+  const BLOCK = 128 * 1024;
+  const blocks = Math.ceil(bytes / BLOCK);
+  // Magic number, a frame header with no content size or checksum, and a 128 KiB window.
+  const parts = [Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38])];
+  for (let i = 0; i < blocks; i++) {
+    const header = (BLOCK << 3) | (1 << 1) | (i === blocks - 1 ? 1 : 0); // Block size, RLE, last block.
+    parts.push(Buffer.from([header & 0xff, (header >> 8) & 0xff, (header >> 16) & 0xff, 0x78]));
+  }
+  return Buffer.concat(parts);
+}
+
+describe('Codex Provider: a compressed file that decompresses past the cap', () => {
+  const TOO_LARGE = 'This session’s file is too large to read';
+
+  it('stops decompressing past 64 MiB: its row and Thread say it is too large', async () => {
+    mkdirSync(day('2026-12-09'), { recursive: true });
+    writeFileSync(`${rollout(E)}.zst`, zstdBomb(1024 * 1024 * 1024)); // 32 KB on disk, 1 GiB decompressed.
+    const provider = createCodexProvider(home);
+
+    expect((await provider.list()).find(({ id }) => id === E)).toMatchObject({ title: 'Untitled session', problem: TOO_LARGE, replying: null });
+    expect(await provider.thread(E)).toEqual({ items: [], earlier: false, problem: TOO_LARGE });
+  });
+
+  it('never decompresses it again until it changes', async () => {
+    mkdirSync(day('2026-12-09'), { recursive: true });
+    writeFileSync(`${rollout(E)}.zst`, zstdBomb(80 * 1024 * 1024));
+    const provider = createCodexProvider(home);
+    await provider.list();
+    const once = vi.mocked(createZstdDecompress).mock.calls.length;
+
+    await provider.list();
+    await provider.thread(E);
+    await provider.thread(E);
+    expect(createZstdDecompress).toHaveBeenCalledTimes(once);
+
+    utimesSync(`${rollout(E)}.zst`, new Date('2026-12-09T09:00:00Z'), new Date('2026-12-09T09:00:00Z'));
+    await provider.thread(E);
+    expect(createZstdDecompress).toHaveBeenCalledTimes(once + 1);
+  });
+});
+
+describe('Codex Provider: cost of a list', () => {
+  it('decompresses a compressed rollout once, until its size or modified time changes', async () => {
+    const provider = createCodexProvider(home);
+    await provider.list();
+    await provider.list();
+    expect(createZstdDecompress).toHaveBeenCalledTimes(1);
+
+    utimesSync(`${cold()}.zst`, new Date('2026-12-01T08:00:00Z'), new Date('2026-12-01T08:00:00Z'));
+    await provider.list();
+    expect(createZstdDecompress).toHaveBeenCalledTimes(2);
   });
 });
 

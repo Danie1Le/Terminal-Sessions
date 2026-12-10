@@ -3,19 +3,27 @@
  * the CLI, `codex exec` and the IDE extension alike, read from the rollout files Codex keeps in
  * CODEX_HOME, `sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`, one JSON line each.
  *
- * Read-only (#133): it only ever opens files for reading, and has no reply or start, so every
- * row's canReply and canAnswer are false. A rollout is read like a Claude Code transcript, both
- * ends only (transcript-file.ts), and each row is cached by its file's size and modified time.
+ * Read-only (ADR 0004): it only ever opens files for reading, and has no reply or start, so every
+ * row's canReply and canAnswer are false. A rollout untouched for 7 days is compressed in place to
+ * `.jsonl.zst`; one reopened is plain again, and the plain file wins. The compressed one is
+ * decompressed as a stream through Node's own zlib, keeping only its ends (decompressedEnds), and
+ * never past ZSTD_MAX. Each row is cached by its file's size and modified time, so a list
+ * decompresses a file again only once it changes; opening its Thread decompresses it again, except
+ * one refused as too large, which isn't until it changes. A plain one is read like a Claude Code
+ * transcript, both ends only (transcript-file.ts).
  * Nothing outside CODEX_HOME is ever read: no link (symlink or junction) is followed, and a file
  * whose real path leaves the folder is skipped.
  */
+import { createReadStream } from 'node:fs';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { createZstdDecompress } from 'node:zlib';
 import { folderName } from '../shared/folder-name';
 import { oneLine, parse, text } from './entries';
 import { isSubagent, newestReply, payloadOf, threadItems, turnInterrupted, turnOpen, userTexts } from './codex-entries';
 import { GONE, type Provider, type SessionSummary, type Thread } from './provider';
-import { last, noThread, plainFile, pollWatch, readEnds, readThread, TITLE_MAX, UNREADABLE, UNTITLED } from './transcript-file';
+import { last, noThread, plainFile, pollWatch, readEnds, readThread, TAIL_BYTES, THREAD_WINDOW, TITLE_MAX, UNREADABLE, UNTITLED, type TranscriptBytes } from './transcript-file';
 
 const NAME = 'Codex';
 const MARK = 'CX';
@@ -23,10 +31,17 @@ const MARK = 'CX';
 const META_BYTES = 512 * 1024;
 /** How much of the end of session_index.jsonl is read: thousands of names. */
 const INDEX_BYTES = 1024 * 1024;
+/**
+ * The most a compressed rollout is decompressed to: well above any real one, and a bound on how
+ * long a crafted one (a "zstd bomb", thousands of times smaller than its output) keeps a list busy.
+ */
+const ZSTD_MAX = 64 * 1024 * 1024;
+/** What a row or Thread says when its compressed file decompresses past ZSTD_MAX. */
+const TOO_LARGE = 'This session’s file is too large to read';
 /** The folders between `sessions` and a rollout, as Codex writes them: YYYY/MM/DD. */
 const DAY_DEPTH = 3;
-/** A rollout's file name: its thread id, and a reverted thread's own rollout id after it. */
-const ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9A-Za-z-]+)?\.jsonl$/i;
+/** A rollout's file name: its thread id, a reverted thread's own rollout id after it, and whether it is compressed. */
+const ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9A-Za-z-]+)?\.jsonl(\.zst)?$/i;
 
 /**
  * Codex's home folder: CODEX_HOME if set, else ~/.codex, as Codex reads it. Also the seam that
@@ -36,10 +51,17 @@ export function codexHome(env: NodeJS.ProcessEnv, home: string): string {
   return env.CODEX_HOME || join(home, '.codex');
 }
 
+/** Thrown when a compressed rollout decompresses past ZSTD_MAX. */
+class TooLarge extends Error {}
+
+/** What a row or Thread says when reading its rollout failed with `error`. */
+const problemOf = (error: unknown) => (error instanceof TooLarge ? TOO_LARGE : UNREADABLE);
+
 /** A rollout file, what its name says, and what stat said. */
 interface Rollout {
   file: string;
   id: string;
+  compressed: boolean;
   size: number;
   mtimeMs: number;
 }
@@ -54,6 +76,18 @@ export function createCodexProvider(home: string): Provider {
   const index = join(home, 'session_index.jsonl');
   /** By file path. */
   const cache = new Map<string, Seen>();
+  /** Compressed rollouts refused as TooLarge, by file path, with the size and time they had then. */
+  const refused = new Map<string, string>();
+
+  /** bytesOf, but a file refused as TooLarge is refused again, without decompressing, until it changes. */
+  async function bytes(rollout: Rollout, headBytes: number, tailBytes: number): Promise<TranscriptBytes> {
+    const stamp = `${rollout.size}\n${rollout.mtimeMs}`;
+    if (refused.get(rollout.file) === stamp) throw new TooLarge();
+    return bytesOf(rollout, headBytes, tailBytes).catch((error: unknown) => {
+      if (error instanceof TooLarge) refused.set(rollout.file, stamp);
+      throw error;
+    });
+  }
   /** session_index.jsonl's names as last read, by its size and modified time. */
   let names = { stamp: '', byId: new Map<string, string>() };
 
@@ -79,7 +113,7 @@ export function createCodexProvider(home: string): Provider {
     for (const found of rollouts) {
       let seen = cache.get(found.file);
       if (!seen || seen.size !== found.size || seen.mtimeMs !== found.mtimeMs) {
-        seen = { ...found, summary: await summarize(found) };
+        seen = { ...found, summary: await summarize(found, bytes) };
         cache.set(found.file, seen);
       }
       const name = byId.get(found.id);
@@ -87,6 +121,7 @@ export function createCodexProvider(home: string): Provider {
     }
     const kept = new Set(rollouts.map(({ file }) => file));
     for (const file of cache.keys()) if (!kept.has(file)) cache.delete(file);
+    for (const file of refused.keys()) if (!kept.has(file)) refused.delete(file);
     return listed.sort((a, b) => b.lastActivity - a.lastActivity);
   }
   /** One list at a time: a list asked for while one runs waits for it, then reuses its cache. */
@@ -104,7 +139,9 @@ export function createCodexProvider(home: string): Provider {
   async function thread(id: string): Promise<Thread> {
     const found = (await newestRollouts(home)).find((rollout) => rollout.id === id);
     if (!found) return noThread(GONE);
-    return readThread(plainFile(found.file, found.size), threadItems).catch(() => noThread(UNREADABLE));
+    return bytes(found, 0, THREAD_WINDOW)
+      .then((read) => readThread(read, threadItems))
+      .catch((error: unknown) => noThread(problemOf(error)));
   }
 
   // No send yet (research 0004, ticket 4): the guard Codex's writer lock gives is for that ticket to rely on.
@@ -112,24 +149,76 @@ export function createCodexProvider(home: string): Provider {
 }
 
 /**
- * Each Codex thread's newest rollout in `home`'s sessions/YYYY/MM/DD folders: `rollout-*.jsonl`,
- * the newest modified of a reverted Codex thread's several. An empty or vanished file, a link, or
- * a file whose real path is outside `home` is skipped.
+ * Each Codex thread's newest rollout in `home`'s sessions/YYYY/MM/DD folders: `rollout-*.jsonl` or
+ * `.jsonl.zst`, the plain file winning over its own compressed copy, and the newest modified of a
+ * reverted Codex thread's several. An empty or vanished file, a link, or a file whose real path is
+ * outside `home` is skipped.
  */
 async function newestRollouts(home: string): Promise<Rollout[]> {
   const files = await rolloutFiles(join(home, 'sessions'), DAY_DEPTH);
+  const plain = new Set(files.filter((file) => file.endsWith('.jsonl')));
+  const wanted = files.filter((file) => !(file.endsWith('.zst') && plain.has(file.slice(0, -'.zst'.length))));
   const root = await realpath(home).catch(() => null);
-  const infos = await Promise.all(files.map((file) => safeStat(root, file)));
+  const infos = await Promise.all(wanted.map((file) => safeStat(root, file)));
   const newest = new Map<string, Rollout>();
-  for (const [i, file] of files.entries()) {
+  for (const [i, file] of wanted.entries()) {
     const info = infos[i];
     if (!info || info.size === 0) continue;
-    const [, id] = ROLLOUT.exec(basename(file))!;
-    const rollout = { file, id: id.toLowerCase(), size: info.size, mtimeMs: info.mtimeMs };
+    const [, id, zst] = ROLLOUT.exec(basename(file))!;
+    const rollout = { file, id: id.toLowerCase(), compressed: zst !== undefined, size: info.size, mtimeMs: info.mtimeMs };
     const other = newest.get(rollout.id);
     if (!other || other.mtimeMs < rollout.mtimeMs) newest.set(rollout.id, rollout);
   }
   return [...newest.values()];
+}
+
+/** A rollout's bytes: the plain file itself, or a compressed one's first `headBytes` and last `tailBytes` once decompressed. */
+const bytesOf = ({ file, size, compressed }: Rollout, headBytes: number, tailBytes: number): Promise<TranscriptBytes> =>
+  compressed ? decompressedEnds(file, headBytes, tailBytes) : Promise.resolve(plainFile(file, size));
+
+/**
+ * Decompresses the zstd file `file` as a stream, keeping only its first `headBytes` and its last
+ * `tailBytes`, so memory stays bounded however big it is; windows can be taken in either end, or
+ * anywhere when it all fit. Past ZSTD_MAX it stops, closing the file, and throws TooLarge.
+ */
+async function decompressedEnds(file: string, headBytes: number, tailBytes: number): Promise<TranscriptBytes> {
+  const head: Buffer[] = [];
+  const tail: Buffer[] = [];
+  let headSize = 0;
+  let tailSize = 0;
+  let size = 0;
+  await pipeline(createReadStream(file), createZstdDecompress(), async (chunks: AsyncIterable<Buffer>) => {
+    for await (let chunk of chunks) {
+      size += chunk.length;
+      if (size > ZSTD_MAX) throw new TooLarge(); // Ends the pipeline, closing the file; it rejects with an AbortError.
+      if (headSize < headBytes) {
+        const taken = chunk.subarray(0, headBytes - headSize);
+        head.push(taken);
+        headSize += taken.length;
+        chunk = chunk.subarray(taken.length);
+      }
+      if (chunk.length === 0) continue;
+      tail.push(chunk);
+      tailSize += chunk.length;
+      while (tailSize - tail[0].length >= tailBytes) tailSize -= tail.shift()!.length;
+    }
+  }).catch((error: unknown) => {
+    throw size > ZSTD_MAX ? new TooLarge(`${file} decompresses past ${ZSTD_MAX} bytes`) : error;
+  });
+  const kept = Buffer.concat([...head, ...tail]);
+  /** Where the kept tail starts in the whole: right after the head when nothing was dropped. */
+  const tailStart = size - tailSize;
+  return {
+    size,
+    async windows(windows) {
+      return windows.map(([position, length]) => {
+        const end = position + length;
+        if (end > headSize && position < tailStart && tailStart > headSize) throw new RangeError(`Bytes ${position}-${end} of ${file} weren't kept`);
+        const at = (offset: number) => (offset <= headSize ? offset : headSize + offset - tailStart);
+        return kept.subarray(at(position), at(end)).toString('utf8').split('\n');
+      });
+    },
+  };
 }
 
 /**
@@ -157,13 +246,21 @@ async function safeStat(root: string | null, file: string) {
   return path !== '' && !path.startsWith('..') && !isAbsolute(path) ? info : null;
 }
 
-/** Reads one rollout's ends into its row (null for a sub-agent's Codex thread); one that can't be read gets the UNREADABLE note. */
-async function summarize(rollout: Rollout): Promise<SessionSummary | null> {
+/**
+ * Reads one rollout's ends, through `bytes`, into its row (null for a sub-agent's Codex thread); one
+ * that can't be read gets the UNREADABLE note, or TOO_LARGE.
+ */
+async function summarize(rollout: Rollout, bytes: typeof bytesOf): Promise<SessionSummary | null> {
   const row = { id: rollout.id, provider: NAME, mark: MARK, canReply: false, canAnswer: false, claudeApp: false };
-  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: rollout.mtimeMs, replying: null, interrupted: false, preview: null, problem: UNREADABLE };
-  const ends = await readEnds(plainFile(rollout.file, rollout.size), META_BYTES).catch(() => null);
-  const entries = ends === null ? [] : [...ends.head, ...ends.tail];
-  if (ends === null || entries.length === 0) return unreadable;
+  const unreadable = (problem: string) => ({ ...row, title: UNTITLED, project: null, lastActivity: rollout.mtimeMs, replying: null, interrupted: false, preview: null, problem });
+  let ends;
+  try {
+    ends = await readEnds(await bytes(rollout, META_BYTES, TAIL_BYTES), META_BYTES);
+  } catch (error) {
+    return unreadable(problemOf(error));
+  }
+  const entries = [...ends.head, ...ends.tail];
+  if (entries.length === 0) return unreadable(UNREADABLE);
   const meta = entries.map((entry) => payloadOf(entry, 'session_meta')).find((payload) => payload !== null) ?? {};
   if (isSubagent(meta)) return null;
   const cwd = text(meta.cwd) ?? last(entries, (entry) => text(payloadOf(entry, 'turn_context')?.cwd));
