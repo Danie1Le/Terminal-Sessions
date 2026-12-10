@@ -315,6 +315,8 @@ async function launch() {
   launched.once('close', () => {
     if (app === launched) appClosed = true; // Not once a later launch has taken its place.
   });
+  // `screen` throws before the app is ready, which the macOS runner wasn't yet when launch resolved (#155).
+  await app.evaluate(({ app }) => app.whenReady());
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
