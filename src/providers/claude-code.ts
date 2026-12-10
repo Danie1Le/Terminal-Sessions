@@ -8,41 +8,29 @@
  * one case (#64 ruling): the transcript a failed new session of ours left with no answer in it
  * (dropFailedStart). Defensive:
  * transcripts can be hundreds of MB, are appended to while read, and change shape between Claude
- * Code versions, so the list reads only both ends of a file (HEAD_BYTES, TAIL_BYTES) and a thread
- * only its end (THREAD_BYTES), lines that don't parse (the half-written last one) and entry types it
+ * Code versions, so the list reads only both ends of a file and a thread only its end
+ * (transcript-file.ts), lines that don't parse (the half-written last one) and entry types it
  * doesn't know are skipped (claude-code-entries.ts), and a file that can't be read lists with a
  * note instead of failing the list.
  */
-import { open, readdir, readFile, stat, unlink } from 'node:fs/promises';
+import { readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { allTerminal } from '../shared/entrypoint';
 import { NOT_STARTED } from '../shared/start-problem';
 import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
-import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
+import { newestReply, replying, threadItems, userTexts } from './claude-code-entries';
+import { oneLine, parse, text, type Entry } from './entries';
 import { findClaude, installFolders, isFolder, NOT_INSTALLED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import { GONE, type OnSteps, type Provider, type SessionSummary, type Thread } from './provider';
+import { last, noThread, plainFile, pollWatch, readEnds, readThread, UNREADABLE, type Ends } from './transcript-file';
 
 
 const NAME = 'Claude Code';
 const MARK = 'CC';
-/** The start of a file: where the first prompt is. */
-const HEAD_BYTES = 64 * 1024;
-/** The end of a file: where the newest title, folder and activity are. */
-const TAIL_BYTES = 256 * 1024;
 /** Longest title kept; the row cuts it to one line anyway. */
 const TITLE_MAX = 200;
-/** How much of a session's end its thread is read from: thousands of messages, but never a whole 160 MB file. */
-const THREAD_BYTES = 4 * 1024 * 1024;
-/** The most thread steps sent to the Peek: the newest, which is what the thread view opens on. */
-const THREAD_ITEMS = 200;
-/** How often watch looks for new or changed files: well under the time a user waits for a row. */
-const WATCH_POLL_MS = 1_000;
-/** What a row says when its file can't be read. */
-const UNREADABLE = 'Couldn’t read this session’s file';
-/** What the thread view says when the newest step alone is bigger than THREAD_BYTES. */
-const TOO_BIG = 'The newest step is too big to show here';
 /** A row's title when its file names none. */
 const UNTITLED = 'Untitled session';
 /** How long a reply may run before it is stopped: long enough for real work, never for ever (#62). */
@@ -120,32 +108,9 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   let listing: Promise<SessionSummary[]> = Promise.resolve([]);
   const list = () => (listing = listing.then(readAll, readAll));
 
-  /**
-   * Polls the files' sizes and times rather than using fs.watch: it reads nothing but folder
-   * listings, needs no special case for a projects folder that doesn't exist yet or is replaced,
-   * and behaves the same on every OS.
-   */
-  function watch(onChange: () => void) {
-    let lastFingerprint: string | null = null;
-    let busy = false;
-    let stopped = false;
-    const poll = async () => {
-      if (busy) return; // A slow disk: the next poll after this one finishes compares again.
-      busy = true;
-      const files = (await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`);
-      const fingerprint = [...files, ...starting.keys()].join('\n');
-      busy = false;
-      if (fingerprint === lastFingerprint || stopped) return;
-      lastFingerprint = fingerprint;
-      onChange();
-    };
-    const timer = setInterval(poll, WATCH_POLL_MS);
-    void poll();
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }
+  /** Polls the transcripts' sizes and times, and the sessions being started (pollWatch). */
+  const watch = (onChange: () => void) =>
+    pollWatch(async () => [...(await transcriptFiles(projects)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`), ...starting.keys()].join('\n'), onChange);
 
   /**
    * Session `id`'s thread. The id is only ever compared with the names of the files a listing
@@ -154,7 +119,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   async function thread(id: string): Promise<Thread> {
     const found = (await transcriptFiles(projects)).find(({ file }) => basename(file, '.jsonl') === id);
     if (!found) return starting.has(id) ? { items: [], earlier: false, problem: null } : noThread(GONE);
-    return readThread(found).catch(() => noThread(UNREADABLE));
+    return readThread(plainFile(found.file, found.size), threadItems).catch(() => noThread(UNREADABLE));
   }
 
   /** The sessions a reply runs for now, by id. */
@@ -275,7 +240,7 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summa
   const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false, canAnswer: false } };
   let ends: Ends;
   try {
-    ends = await readEnds(file, size);
+    ends = await readEnds(plainFile(file, size));
   } catch {
     return unreadable;
   }
@@ -332,77 +297,4 @@ async function runInTerminalThroughout(file: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** A file's entries from its start and from its end, each in file order. */
-interface Ends {
-  head: Entry[];
-  tail: Entry[];
-  /** The newest line is bigger than the tail window, so no turn entry of the end was read (#60). */
-  newestCut: boolean;
-}
-
-/**
- * The entries in the first HEAD_BYTES and last TAIL_BYTES of a file (a small file is all tail). A
- * line cut by either window, or still being written, doesn't parse and is skipped.
- */
-async function readEnds(file: string, size: number): Promise<Ends> {
-  if (size <= HEAD_BYTES + TAIL_BYTES) return { head: [], tail: parse((await readWindows(file, [[0, size]]))[0]), newestCut: false };
-  const [head, tail] = await readWindows(file, [
-    [0, HEAD_BYTES],
-    [size - TAIL_BYTES, TAIL_BYTES],
-  ]);
-  // The head's last line runs past its window; the tail's first line starts before it.
-  const whole = tail.slice(1);
-  return { head: parse(head.slice(0, -1)), tail: parse(whole), newestCut: whole.every((line) => line.trim() === '') };
-}
-
-/**
- * The newest part of a session's thread: the steps in its last THREAD_BYTES, at most THREAD_ITEMS
- * of them, so even a 160 MB session opens at once and sends the Peek page a bounded amount (#58).
- */
-async function readThread({ file, size }: TranscriptFile): Promise<Thread> {
-  const windowed = size > THREAD_BYTES;
-  // A windowed read takes one byte more, from before the window: when that byte ends a line, the
-  // window's first line is whole and is kept; otherwise it starts before the window and is dropped.
-  const length = windowed ? THREAD_BYTES + 1 : size;
-  const [lines] = await readWindows(file, [[size - length, length]]);
-  const rest = windowed ? lines.slice(1) : lines;
-  const entries = parse(rest);
-  if (entries.length === 0) {
-    // Nothing readable. One line spanning the whole window (a huge tool result) is healthy, only too
-    // big to show; anything else, or a file cut short since the listing, gets the note its row has.
-    const spanned = windowed && lines[0] !== '' && rest.every((line) => line.trim() === '');
-    return noThread(spanned ? TOO_BIG : UNREADABLE);
-  }
-  const items = threadItems(entries);
-  return { items: items.slice(-THREAD_ITEMS), earlier: windowed || items.length > THREAD_ITEMS, problem: null };
-}
-
-/** A thread with nothing to show but `problem`. */
-const noThread = (problem: string): Thread => ({ items: [], earlier: false, problem });
-
-/** The lines in each `[position, length]` window of `file`, read through one handle opened for reading only. */
-async function readWindows(file: string, windows: [number, number][]): Promise<string[][]> {
-  const handle = await open(file, 'r');
-  try {
-    const read: string[][] = [];
-    for (const [position, length] of windows) {
-      const buffer = Buffer.alloc(length);
-      const { bytesRead } = await handle.read(buffer, 0, length, position);
-      read.push(buffer.subarray(0, bytesRead).toString('utf8').split('\n'));
-    }
-    return read;
-  } finally {
-    await handle.close();
-  }
-}
-
-/** The last non-null `pick` over the entries: the newest value in the file. */
-function last<T>(entries: Entry[], pick: (entry: Entry) => T | null): T | null {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const value = pick(entries[i]);
-    if (value !== null) return value;
-  }
-  return null;
 }
