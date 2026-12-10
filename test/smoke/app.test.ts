@@ -3946,13 +3946,15 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       await runHook({ session_id: FIXTURE.dotfiles, hook_event_name: 'UserPromptSubmit', cwd: '/home/dan/dotfiles' });
       await runHook({ session_id: FIXTURE.portfolio, hook_event_name: 'Stop', cwd: 'C:\\work\\portfolio-site', last_assistant_message: 'The contact form now lives at /contact with its own validation. All 38 tests pass; one warning is left about the unused mailer import.' });
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
-      await page.waitForTimeout(300); // Its fade-in.
+      // Its fade-in ends, then it is drawn: polled, not a set wait, which the macOS runner outran mid-fade (#155).
+      await card().evaluate((card) => Promise.all(card.getAnimations({ subtree: true }).map((animation) => animation.finished)));
       const box = (await card().boundingBox())!;
       // With a 16 px margin for its shadow; the pixel read is just inside its left edge, mid-height.
       const margin = 16;
       const around = { x: Math.floor(box.x) - margin, y: Math.floor(box.y) - margin, width: Math.ceil(box.width) + 2 * margin, height: Math.ceil(box.height) + 2 * margin };
-      const cardShot = await capture(INDICATOR, `${theme}-done-card`, { x: margin + 4, y: margin + box.height / 2 }, around);
-      expect(cardShot.pixel).toBe(look.card);
+      const inside = { x: margin + 4, y: margin + box.height / 2 };
+      await expect.poll(async () => (await capture(INDICATOR, null, inside, around)).pixel, { timeout: 2_000 }).toBe(look.card);
+      await capture(INDICATOR, `${theme}-done-card`, inside, around);
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
       // The list and a thread, in the open Peek.
