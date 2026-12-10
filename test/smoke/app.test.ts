@@ -383,15 +383,26 @@ describe('Indicator window', () => {
   });
 
   // Closing a Peek the hotkey focused hides the app to give focus back (#11); the dots must stay.
+  // In a copy of its own: hiding, then showing (which activates), the shared copy unsettled later tests.
   it.runIf(process.platform === 'darwin')('keeps the Indicator on screen while the app is hidden', async () => {
-    const state = await app.evaluate(async ({ app, BrowserWindow }, title) => {
-      app.hide();
-      await new Promise((settled) => setTimeout(settled, 500));
-      return { hidden: app.isHidden(), indicator: BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisible() };
-    }, INDICATOR);
-    await app.evaluate(({ app }) => app.show());
+    const dir = mkdtempSync(join(temp, 'ts-smoke-hide-'));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify(answered));
+    const copy = await launchCopy(dir);
+    try {
+      const indicatorShown = (title: string) =>
+        copy.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)?.isVisible() ?? false, title);
+      await expect.poll(() => indicatorShown(INDICATOR), { timeout: 10_000 }).toBe(true);
+      const state = await copy.evaluate(async ({ app, BrowserWindow }, title) => {
+        app.hide();
+        await new Promise((settled) => setTimeout(settled, 500));
+        return { hidden: app.isHidden(), indicator: BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisible() };
+      }, INDICATOR);
 
-    expect(state).toEqual({ hidden: true, indicator: true });
+      expect(state).toEqual({ hidden: true, indicator: true });
+    } finally {
+      await copy.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   // The fake cursor covers cursor poll -> state machine -> page, not the real OS cursor (README manual checklist).
