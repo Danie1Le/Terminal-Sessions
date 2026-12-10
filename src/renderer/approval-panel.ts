@@ -40,7 +40,7 @@ const TICK_MS = 1_000;
 /**
  * How long a newly drawn Approval's buttons stay off (#63 ruling), as browsers do for permission
  * prompts: a click or double-click meant for the one before (answered, or gone from the terminal)
- * can't land on it. They also stay off until a press already going is let go.
+ * can't land on it. They also stay off until a press or key already held is let go.
  */
 export const ARM_MS = 700;
 
@@ -70,9 +70,9 @@ export function waited(since: number, now: number): string {
  * click by the user (`isTrusted`), for the Approval its buttons were drawn for, once they are armed
  * (ARM_MS): nothing takes focus here, and no key answers by default. Main takes one answer per
  * one-time id, only for the Approval shown; one it no longer takes (the terminal answered first)
- * just goes, with no error. `pointer` is where a press is watched (the page).
+ * just goes, with no error. `page` is where presses and keys are watched (the window).
  */
-export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = pageElements(), now: () => number = Date.now, pointer: EventTarget = document) {
+export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = pageElements(), now: () => number = Date.now, page: EventTarget = window) {
   let shown: Pick<SessionSummary, 'id' | 'canAnswer'> | null = null;
   let approvals: Approval[] = [];
   /** The id an answer was sent for, while main has yet to say. */
@@ -84,9 +84,23 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
   let drawn: string | null = null;
   let armsAt = 0;
   let arming: ReturnType<typeof setTimeout> | undefined;
-  /** A press is going on the page; one going when an Approval is drawn keeps it off until let go. */
+  /**
+   * A press or keys held on the page; one held when an Approval is drawn keeps it off until let go.
+   * Keys by `code`; all count as let go when the window loses focus (their keyup goes elsewhere).
+   */
   let pressed = false;
+  const keys = new Set<string>();
   let heldUntilRelease = false;
+  const holding = () => pressed || keys.size > 0;
+  /**
+   * Set for the rest of the task a release armed the buttons in, or a key repeated in: the click
+   * that release or repeat brings (Enter clicks on every repeat) is not an answer.
+   */
+  let refusing = false;
+  const refuseThisTask = () => {
+    refusing = true;
+    setTimeout(() => (refusing = false), 0);
+  };
 
   const armed = () => now() >= armsAt && !heldUntilRelease;
 
@@ -98,7 +112,7 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
     if (approval?.id !== drawn) {
       drawn = approval?.id ?? null;
       armsAt = now() + ARM_MS;
-      heldUntilRelease = pressed;
+      heldUntilRelease = holding();
       clearTimeout(arming);
       arming = setTimeout(draw, ARM_MS);
     }
@@ -128,7 +142,7 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
   function answer(choice: ApprovalAnswer, event: Event) {
     const approval = panelApproval(shown, approvals);
     // Only the Approval the buttons show, armed, and not already on its way.
-    if (!event.isTrusted || approval === null || approval.id !== drawn || !armed() || sending === approval.id) return;
+    if (!event.isTrusted || refusing || approval === null || approval.id !== drawn || !armed() || sending === approval.id) return;
     if (choice === 'always' && approval.rule === null) return;
     sending = approval.id;
     draw();
@@ -141,13 +155,22 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
     peek.answer({ id: approval.id, answer: choice }).then(settled, () => settled(false));
   }
 
-  pointer.addEventListener('pointerdown', () => (pressed = true));
-  pointer.addEventListener('pointerup', () => {
-    pressed = false;
-    if (!heldUntilRelease) return;
+  /** A press or key was let go: once nothing is held, a drawn Approval held off arms (not this task). */
+  function released() {
+    if (holding() || !heldUntilRelease) return;
     heldUntilRelease = false;
+    refuseThisTask();
     draw();
-  });
+  }
+  page.addEventListener('pointerdown', () => (pressed = true), true);
+  page.addEventListener('pointerup', () => ((pressed = false), released()), true);
+  page.addEventListener('keydown', (event) => {
+    const { code, repeat } = event as KeyboardEvent;
+    keys.add(code);
+    if (repeat) refuseThisTask();
+  }, true);
+  page.addEventListener('keyup', (event) => (keys.delete((event as KeyboardEvent).code), released()), true);
+  page.addEventListener('blur', () => (keys.clear(), (pressed = false), released()));
   els.allow.addEventListener('click', (event) => answer('allow', event));
   els.deny.addEventListener('click', (event) => answer('deny', event));
   els.always.addEventListener('click', (event) => answer('always', event));
