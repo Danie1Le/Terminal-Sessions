@@ -2587,6 +2587,15 @@ describe('Approvals from the Peek (#63)', SEQUENTIAL, () => {
     expect(await peekPage().locator('#approval-allow').isVisible()).toBe(true);
   });
 
+  it('offers no Always for a tool other than Bash: its rule would allow every call of it', async () => {
+    const run = hold(ask('Write', { file_path: 'f.txt', content: 'f' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+    expect(await peekPage().locator('#approval-always').isVisible()).toBe(false);
+    expect(await peekPage().locator('#approval-rule').isVisible()).toBe(false);
+    await peekPage().locator('#approval-allow').click();
+    expect(decisionOf((await run.done).stdout)).toEqual({ behavior: 'allow' });
+  });
+
   it('answered in the terminal first (Claude Code ends the hook): the panel clears, with no error', async () => {
     const run = hold(ask('Write', { file_path: 'a.txt', content: 'a' }));
     await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
@@ -2652,6 +2661,8 @@ describe('Approvals from the Peek (#63)', SEQUENTIAL, () => {
     const { stdout, ms } = await run.done;
     expect(stdout.trim()).toBe('{}');
     expect(ms).toBeLessThan(3_000);
+    // Its Status still comes through: Needs approval, answered in the desktop app.
+    await expect.poll(() => listRow(DESKTOP.title).getAttribute('data-status'), { timeout: 5_000 }).toBe('needs-approval');
 
     await openThread(DESKTOP.title);
     expect(await panelVisible()).toBe(false);
