@@ -1002,9 +1002,10 @@ describe('Thread view (#58)', SEQUENTIAL, () => {
     expect(await peekPage().locator('#open-note').textContent()).toBe('Replying from here needs the app’s Code session hooks');
     expect(await peekPage().locator('#open-claude').isVisible()).toBe(false);
     expect(await peekPage().locator('#composer').isVisible()).toBe(false);
+    await expect.poll(peekVisible).toBe(true); // A click on a Peek sliding away may reach no one.
     await peekPage().locator('#open-hooks').click();
 
-    const consent = await windowOf(app, 'consent.html');
+    const consent = await windowOf(app, 'consent.html', 10_000);
     expect(await consent.locator('h1').textContent()).toBe('Show the Status of your Code sessions?');
     // Closed unanswered: still no hooks, and still nothing written to the Claude Code settings.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('consent.html'))?.close());
