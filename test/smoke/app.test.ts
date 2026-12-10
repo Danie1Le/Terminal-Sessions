@@ -1537,10 +1537,8 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
     await card().click();
     await expect.poll(() => app.evaluate(() => (globalThis as { peekShown?: boolean }).peekShown), { timeout: 2_000 }).toBe(true);
   }
-  /** Waits for the Done card to show, then for it to go; resolves with how long it was up (ms). */
-  async function cardLifetime() {
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
-    const shown = performance.now();
+  /** Waits for the Done card, first seen up at `shown` (performance.now()), to go; resolves with how long it was up (ms). */
+  async function cardLifetime(shown: number) {
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000, interval: 50 }).toBe('hidden');
     return performance.now() - shown;
   }
@@ -1557,6 +1555,8 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
     await runHook({ session_id: SPIKE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\terminal-sessions', last_assistant_message: `## Result\n\n${REPLY}` });
 
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+    // Timed from here: the reads below took about 2 s on the macOS runner, which cut the lifetime short (#155).
+    const shown = performance.now();
     expect(await card().locator('.card-name').textContent()).toBe('terminal-sessions');
     expect(await card().locator('.card-status').textContent()).toBe('Done');
     const line = card().locator('.card-line');
@@ -1564,7 +1564,7 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
     // Clamped to 3 lines of 18 px, the rest cut with an ellipsis.
     expect((await line.boundingBox())!.height).toBeLessThanOrEqual(3 * 18 + 1);
     expect(await line.evaluate((p) => p.scrollHeight > p.clientHeight)).toBe(true);
-    const lifetime = await cardLifetime();
+    const lifetime = await cardLifetime(shown);
     expect(lifetime).toBeGreaterThan(3_500); // Already up for a moment when the first poll saw it.
     expect(lifetime).toBeLessThan(6_000);
   });
@@ -1716,10 +1716,12 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
       await newSteps.click();
 
       await expect.poll(heldStatus, { timeout: 3_000 }).toBe('idle'); // Shown now: read.
-    } finally {
       await peekPage().locator('#back').click();
       await pressInPeek('Escape');
       await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    } finally {
+      // Only the file: after a failure the app restarts (afterEach), and a click on a closed Peek
+      // here waited out the test timeout, hiding what failed.
       rmSync(heldFile, { force: true });
     }
   });
