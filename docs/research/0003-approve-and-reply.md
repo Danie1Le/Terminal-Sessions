@@ -164,6 +164,8 @@ In both cases nothing is lost line-wise, and the open process never sees the rep
 
 ## Recommendation for #62/#63
 
+*What was built differs in places (the card's settling events, the reply's `SessionStart` rule, what expiry does): see ADR 0003, the README and the LEDGER rulings for the behaviour as built.*
+
 For Code sessions run in a terminal (CLI):
 
 - **Answer Approval from the Peek: turn on.**
