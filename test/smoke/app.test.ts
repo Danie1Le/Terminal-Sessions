@@ -3200,7 +3200,10 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
   });
 
   it('changes the hotkey from Settings, saves it, and drops the tray note', async () => {
-    other ??= await launchOther();
+    if (!other) {
+      other = await launchOther(); // macOS: the test before, which launches it, doesn't run.
+      await expect.poll(trayLabels, { timeout: 5_000 }).toContain('Settings…');
+    }
     await openSettings(other);
     const settings = await windowOf(other, 'settings.html');
     await expect.poll(() => settings.locator('#hotkey').textContent()).toBe(takenSeen ? 'None' : 'CmdShiftSpace');
@@ -3806,9 +3809,9 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
       await pick(theme);
 
-      // Every themed page, at once.
-      expect(await themeOf(page)).toBe(theme);
-      expect(await themeOf(settingsPage())).toBe(theme);
+      // Every themed page, at once (each hears it in its own message, so none waits on a restart).
+      await expect.poll(() => themeOf(page), { timeout: 2_000 }).toBe(theme);
+      await expect.poll(() => themeOf(settingsPage()), { timeout: 2_000 }).toBe(theme);
       expect(await settingsPage().getByRole('radio', { name: look.label }).isChecked()).toBe(true);
       expect(await groundOf(peekPage())).toBe(look.ground);
       expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(look.card);
