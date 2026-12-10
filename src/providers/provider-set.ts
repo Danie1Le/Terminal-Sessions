@@ -22,6 +22,8 @@ export interface ProviderSet extends Provider {
    * holding the session can't make the reply fork it.
    */
   held(id: string, released: readonly string[]): boolean;
+  /** The key of the Provider session `id` belongs to (it listed it last, or is starting it), if any: whose hooks may speak for it (#149). */
+  providerOf(id: string): string | undefined;
 }
 
 /** The set of `providers`, in order: where two list the same id, the first keeps it. Problems go to `log`. */
@@ -33,7 +35,7 @@ export function createProviderSet(providers: Provider[], { log = console.warn }:
   /** Ids already logged as listed twice, so each is said once, not on every list. */
   const loggedTwice = new Set<string>();
   /** The Provider session `id` belongs to: the one that listed it last, or is starting it. */
-  const providerOf = (id: string) => listedBy.get(id) ?? starting.get(id);
+  const ownerOf = (id: string) => listedBy.get(id) ?? starting.get(id);
   /** Where a start goes: the first Provider that can start a session. */
   const starter = providers.find((provider) => provider.start);
 
@@ -68,15 +70,16 @@ export function createProviderSet(providers: Provider[], { log = console.warn }:
   return {
     key: providers.map(({ key }) => key).join('+'),
     guardsResume: providers.every(({ guardsResume }) => guardsResume),
-    held: (id, released) => !providerOf(id)?.guardsResume && !released.includes(id),
+    providerOf: (id) => ownerOf(id)?.key,
+    held: (id, released) => !ownerOf(id)?.guardsResume && !released.includes(id),
     list: () => (listing = listing.then(readAll, readAll)),
-    thread: (id): Promise<Thread> => providerOf(id)?.thread(id) ?? Promise.resolve({ items: [], earlier: false, problem: GONE }),
+    thread: (id): Promise<Thread> => ownerOf(id)?.thread(id) ?? Promise.resolve({ items: [], earlier: false, problem: GONE }),
     watch(onChange) {
       const stops = providers.map((provider) => provider.watch(onChange));
       return () => stops.forEach((stop) => stop());
     },
     async send(id, text, onSteps, marker) {
-      const provider = providerOf(id);
+      const provider = ownerOf(id);
       if (provider === undefined) return GONE;
       return provider.send ? provider.send(id, text, onSteps, marker) : NO_REPLIES;
     },

@@ -1143,7 +1143,7 @@ describe('Thread view (#58)', SEQUENTIAL, () => {
 describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
   const sessions = join(codexDir, 'sessions');
   const index = join(codexDir, 'session_index.jsonl');
-  const DONE = { title: 'Invoice webhook retries', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-03-0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01.jsonl') };
+  const DONE = { id: '0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01', title: 'Invoice webhook retries', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-03-0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01.jsonl') };
   const WORKING = { id: '0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02', title: 'Why does the sync test flake on CI?', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T10-40-15-0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02.jsonl') };
   const COLD = { title: 'Summarise the open TODOs in src/', file: join(sessions, '2026', '11', '28', 'rollout-2026-11-28T16-05-44-0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03.jsonl') };
   const SUBAGENT = join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-08-0193f2a9-2b3c-7d40-a5b6-c7d8e9f0a104.jsonl');
@@ -1183,10 +1183,11 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     before = snapshot();
   });
   afterAll(async () => {
+    // Their rows go next, but the overlay would track their Status for 30 minutes: forget it while
+    // Codex still lists them, as only Codex's own hooks may speak for its threads (#149).
+    await forgetStatusesOf('codex', WORKING.id, DONE.id);
     rmSync(sessions, { recursive: true, force: true });
     rmSync(index, { force: true });
-    // Its row is gone, but the overlay would track WORKING's Status for 30 minutes: forget it.
-    await forgetStatuses(WORKING.id);
   });
 
   it("lists Codex threads beside Claude Code's, marked CX, a compressed one too, and no sub-agent's", async () => {
@@ -1255,6 +1256,49 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     expect(existsSync(fakeClaudeLog)).toBe(false);
   });
 
+  it("shows a Codex thread's live Status from Codex hooks (#149): Working, then Needs approval at once, then Done; Interrupt is Idle", async () => {
+    /** Runs the forwarder as a Codex hook entry does, for DONE's thread, with Codex's payload keys. */
+    const codexHook = (payload: object, id = DONE.id) => runHook({ session_id: id, turn_id: 'turn-x', cwd: 'C:\\work\\billing-api', model: 'gpt-5', ...payload }, userData, {}, 'codex');
+    const statusOf = async (title: string) => (await rows()).find((row) => row.title === title)?.status;
+    await hoverIndicatorUntilPeekOpens();
+
+    await codexHook({ hook_event_name: 'UserPromptSubmit', prompt: 'private' });
+    await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('working');
+
+    // Never held: no decision at once (Electron's own newline, then {}), so Codex's own dialog asks.
+    const ask = await codexHook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'npm publish' } });
+    expect([ask.code, ask.stdout.trim()]).toEqual([0, '{}']);
+    expect(ask.ms).toBeLessThan(3_000);
+    await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('needs-approval');
+
+    // No cross-firing: Codex's entry speaks for no Claude Code session, nor one Codex doesn't list.
+    const spike = await statusOf('Review the spike #2 write-up');
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Not yours.' }, '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22');
+    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Nobody’s.' }, '0193ffff-0000-7000-8000-00000000dead');
+    await page.waitForTimeout(500);
+    expect(await card().getAttribute('data-state')).toBe('hidden');
+
+    // Done raises the Done card, as a Claude Code reply does.
+    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Published v2.\nMore.' });
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
+    expect(await card().locator('.card-name').textContent()).toBe('billing-api');
+    expect(await indicator().getAttribute('data-status')).toBe('done');
+    // Opening the Peek from the card would read the Done: let the card go first.
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 10_000 }).toBe('hidden');
+    await hoverIndicatorUntilPeekOpens();
+    expect(await statusOf(DONE.title)).toBe('done');
+    expect(await statusOf('Review the spike #2 write-up')).toBe(spike);
+
+    await codexHook({ hook_event_name: 'UserPromptSubmit' });
+    await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('working');
+    await codexHook({ hook_event_name: 'Interrupt' });
+    await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('idle');
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+
   it('lets a Working Codex turn the user interrupts go Idle, with no Done card', async () => {
     appendFileSync(WORKING.file, `${JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn-b2', reason: 'interrupted' } })}\n`);
     await hoverIndicatorUntilPeekOpens();
@@ -1316,17 +1360,17 @@ const hookEnv = { ...process.env };
 
 /**
  * Runs the forwarder the way Claude Code runs our command hook (#65): the built app with the flag and
- * the channel folder of the app under test, the payload on stdin. Resolves with its exit code, stdout
- * and how long it took.
+ * the channel folder of the app under test, the payload on stdin; with `provider`, tagged as that
+ * Provider's entry runs it (#149: `--provider codex`). Resolves with its exit code, stdout and how long it took.
  */
-function runHook(payload: object, channelData = userData, extraEnv: Record<string, string> = {}) {
-  return hookProcess(payload, channelData, extraEnv).done;
+function runHook(payload: object, channelData = userData, extraEnv: Record<string, string> = {}, provider: string | null = null) {
+  return hookProcess(payload, channelData, extraEnv, provider).done;
 }
 
 /** runHook, keeping hold of the forwarder: a PermissionRequest's waits for the Peek's answer (#63), and Claude Code may kill it. */
-function hookProcess(payload: object, channelData = userData, extraEnv: Record<string, string> = {}) {
+function hookProcess(payload: object, channelData = userData, extraEnv: Record<string, string> = {}, provider: string | null = null) {
   const started = performance.now();
-  const forwarder = spawn(electronBinary, [join(import.meta.dirname, '..', '..', 'dist', 'main.js'), '--terminal-sessions-hook', join(channelData, 'hook-channel')], {
+  const forwarder = spawn(electronBinary, [join(import.meta.dirname, '..', '..', 'dist', 'main.js'), '--terminal-sessions-hook', join(channelData, 'hook-channel'), ...(provider ? ['--provider', provider] : [])], {
     env: { ...hookEnv, ...extraEnv },
   });
   let stdout = '';
@@ -1343,9 +1387,11 @@ const card = () => page.locator('#card');
 const dotLook = () => page.$eval('#indicator .dot', (dot) => ({ hollow: getComputedStyle(dot).backgroundColor === 'rgba(0, 0, 0, 0)', scaled: getComputedStyle(dot).transform !== 'none' }));
 
 /** Takes back the Statuses hooks set for `ids`: reads any Done (which outlives its session's end), then ends each Code session. */
-async function forgetStatuses(...ids: string[]) {
+const forgetStatuses = (...ids: string[]) => forgetStatusesOf(null, ...ids);
+/** forgetStatuses for sessions `provider` lists (#149): only its own hooks may speak for them. */
+async function forgetStatusesOf(provider: string | null, ...ids: string[]) {
   await Promise.all(ids.map((id) => invokeAs(app, 'peek.html', 'peek:read', id)));
-  await Promise.all(ids.map((id) => runHook({ session_id: id, hook_event_name: 'SessionEnd' })));
+  await Promise.all(ids.map((id) => runHook({ session_id: id, hook_event_name: 'SessionEnd' }, userData, {}, provider)));
 }
 
 // Sequential: the second test waits out the card the first one brought up.

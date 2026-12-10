@@ -24,6 +24,7 @@ import { newestReply, replying, threadItems, userTexts } from './claude-code-ent
 import { oneLine, parse, text, type Entry } from './entries';
 import { findClaude, installFolders, isFolder, NOT_INSTALLED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
 import { GONE, type OnSteps, type Provider, type SessionSummary, type Thread } from './provider';
+import { CLAUDE_CODE } from '../shared/provider-keys';
 import { last, noThread, plainFile, pollWatch, readEnds, readThread, TITLE_MAX, UNREADABLE, UNTITLED, type Ends } from './transcript-file';
 
 
@@ -193,7 +194,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
   }
 
   // Claude Code forks a session a second process resumes (research 0003): replies need Released.
-  return { key: 'claude-code', guardsResume: false, list, thread, watch, send, start };
+  return { key: CLAUDE_CODE, guardsResume: false, list, thread, watch, send, start };
 }
 
 /** A transcript file and what its stat said. */
