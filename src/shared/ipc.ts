@@ -1,6 +1,7 @@
 import type { Edge } from '../main/placement';
 import type { OverlayView } from '../overlay/overlay';
 import type { SessionSummary, Thread, ThreadItem } from '../providers/provider';
+import type { Approval, ApprovalChoice } from './approval';
 import type { Theme } from './themes';
 
 /**
@@ -55,6 +56,13 @@ export const IPC = {
    * How its first turn goes comes back as ReplyUpdates for its id, as a reply's does.
    */
   start: 'peek:start',
+  /** main -> Peek page: every Approval waiting for an answer from the Peek (#63), oldest first, each time that changes. */
+  approvals: 'peek:approvals',
+  /**
+   * Peek page -> main (invoke): an ApprovalChoice the user clicked (#63); answers whether it was
+   * taken (false: answered already, or answered elsewhere first).
+   */
+  answer: 'peek:answer',
   /** Settings page -> main (invoke): the HotkeyStatus to show when the page opens (#5). */
   hotkeyStatus: 'settings:hotkey-status',
   /** Settings page -> main (invoke): an accelerator string to use as the hotkey; answers a HotkeyStatus. */
@@ -213,5 +221,9 @@ export interface PeekApi {
   chooseFolder(): Promise<FolderChoice>;
   /** Starts a new session in that folder (#64); onReply hears how its first turn goes. */
   start(session: NewSession): Promise<Started>;
+  /** Each list of Approvals waiting for an answer from the Peek (#63). */
+  onApprovals(listener: (approvals: Approval[]) => void): void;
+  /** Sends the user's answer to an Approval, from a click only (#63); false if it waits no more. */
+  answer(choice: ApprovalChoice): Promise<boolean>;
   onTheme: OnTheme;
 }
