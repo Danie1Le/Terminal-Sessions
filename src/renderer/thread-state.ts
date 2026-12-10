@@ -48,9 +48,11 @@ export function composerShown(session: Pick<SessionSummary, 'id' | 'canReply'>, 
  * run in a terminal is never sent there: the Claude app can't tell whether a terminal holds it.
  * With our SessionStart hook out no session is ever released (#62), so its foot asks for the hooks
  * (`hooks`); with it in, the session is held, or ended before the hooks were on, so it says
- * replying from here works once it closes in a terminal (`terminal`).
+ * replying from here works once it closes in a terminal (`terminal`). Another Provider's session
+ * (Codex, #133) continues in its own tool, with no link (`elsewhere`).
  */
-export function openFoot(session: Pick<SessionSummary, 'canReply'>, startHooked: boolean): 'claude' | 'hooks' | 'terminal' {
+export function openFoot(session: Pick<SessionSummary, 'claudeApp' | 'canReply'>, startHooked: boolean): 'claude' | 'hooks' | 'terminal' | 'elsewhere' {
+  if (!session.claudeApp) return 'elsewhere';
   if (!session.canReply) return 'claude';
   return startHooked ? 'terminal' : 'hooks';
 }

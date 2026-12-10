@@ -40,6 +40,11 @@ export interface SessionSummary {
    * canReply: a reply forks a session another process holds, an Approval answers the one waiting.
    */
   canAnswer: boolean;
+  /**
+   * Whether the Claude app can continue this session, so its thread may offer Open Claude (#58):
+   * Claude Code's sessions only, never another Provider's (#133).
+   */
+  claudeApp: boolean;
 }
 
 /** How many lines a file edit added and removed, as a diff counts them. */

@@ -8,7 +8,7 @@ import { providerContract } from './provider-contract';
 /** A read-only Provider over rows it holds; `change` adds one and tells every running watch at once. */
 function readOnly() {
   const rows: SessionSummary[] = [
-    { id: 'ro-1', provider: 'Read only', mark: 'RO', title: 'A session', project: null, lastActivity: 2, replying: false, preview: null, problem: null, canReply: false, canAnswer: false },
+    { id: 'ro-1', provider: 'Read only', mark: 'RO', title: 'A session', project: null, lastActivity: 2, replying: false, preview: null, problem: null, canReply: false, canAnswer: false, claudeApp: false },
   ];
   const watchers = new Set<() => void>();
   const provider: Provider = {
