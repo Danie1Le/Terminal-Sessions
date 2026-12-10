@@ -1112,7 +1112,7 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
   const sessions = join(codexDir, 'sessions');
   const index = join(codexDir, 'session_index.jsonl');
   const DONE = { title: 'Invoice webhook retries', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-03-0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01.jsonl') };
-  const WORKING = { title: 'Why does the sync test flake on CI?', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T10-40-15-0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02.jsonl') };
+  const WORKING = { id: '0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02', title: 'Why does the sync test flake on CI?', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T10-40-15-0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02.jsonl') };
   const COLD = { title: 'Summarise the open TODOs in src/', file: join(sessions, '2026', '11', '28', 'rollout-2026-11-28T16-05-44-0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03.jsonl') };
   const SUBAGENT = join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-08-0193f2a9-2b3c-7d40-a5b6-c7d8e9f0a104.jsonl');
   const BROKEN = join(sessions, '2026', '12', '09', 'rollout-2026-12-09T08-00-00-0193f300-0000-7000-8000-00000000000e.jsonl.zst');
@@ -1150,9 +1150,11 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     rmSync(COLD.file);
     before = snapshot();
   });
-  afterAll(() => {
+  afterAll(async () => {
     rmSync(sessions, { recursive: true, force: true });
     rmSync(index, { force: true });
+    // Its row is gone, but the overlay would track WORKING's Status for 30 minutes: forget it.
+    await forgetStatuses(WORKING.id);
   });
 
   it("lists Codex threads beside Claude Code's, marked CX, a compressed one too, and no sub-agent's", async () => {
@@ -1219,6 +1221,17 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
 
     expect(snapshot()).toEqual({ ...before, [join('sessions', '2026', '12', '09')]: 'folder' });
     expect(existsSync(fakeClaudeLog)).toBe(false);
+  });
+
+  it('lets a Working Codex turn the user interrupts go Idle, with no Done card', async () => {
+    appendFileSync(WORKING.file, `${JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn-b2', reason: 'interrupted' } })}\n`);
+    await hoverIndicatorUntilPeekOpens();
+
+    await expect.poll(async () => (await rows()).find(({ title }) => title === WORKING.title)?.status, { timeout: 5_000 }).not.toBe('working');
+    expect((await rows()).find(({ title }) => title === WORKING.title)?.status).not.toBe('done');
+    expect(await card().isVisible()).toBe(false);
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 });
 

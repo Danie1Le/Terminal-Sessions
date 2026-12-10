@@ -1339,18 +1339,18 @@ describe("Opening on the Done card's session (#60)", () => {
 });
 
 /** What session `id`'s transcript file says, written `ago` ms before now on `clock`. */
-function file(clock: FakeClock, id: string, replying: boolean | null, ago = 0, preview: string | null = null): TranscriptStatus {
-  return { id, name: `project-${id}`, replying, preview, lastActivity: clock.now() - ago };
+function file(clock: FakeClock, id: string, replying: boolean | null, ago = 0, preview: string | null = null, interrupted = false): TranscriptStatus {
+  return { id, name: `project-${id}`, replying, interrupted, preview, lastActivity: clock.now() - ago };
 }
 
 const transcripts = (...sessions: TranscriptStatus[]) => ({ type: 'transcripts', sessions }) as const;
 
 describe('transcriptStatus: a listed session as the overlay reads it (#60)', () => {
   const WALL_NOW = 1_765_000_000_000;
-  const summary = { id: 's', title: 'Fix the tabs', project: 'terminal-sessions', replying: true, preview: 'Done.', lastActivity: WALL_NOW - 31 * 60_000 };
+  const summary = { id: 's', title: 'Fix the tabs', project: 'terminal-sessions', replying: true, interrupted: false, preview: 'Done.', lastActivity: WALL_NOW - 31 * 60_000 };
 
   it("moves its last activity from the wall clock to the overlay's, keeping how long ago it was", () => {
-    expect(transcriptStatus(summary, WALL_NOW, 5_000_000)).toEqual({ id: 's', name: 'terminal-sessions', replying: true, preview: 'Done.', lastActivity: 5_000_000 - 31 * 60_000 });
+    expect(transcriptStatus(summary, WALL_NOW, 5_000_000)).toEqual({ id: 's', name: 'terminal-sessions', replying: true, interrupted: false, preview: 'Done.', lastActivity: 5_000_000 - 31 * 60_000 });
   });
 
   it('names it by its project, else its title', () => {
@@ -1392,6 +1392,17 @@ describe('Status from transcript files, for sessions no hook reports (#60)', () 
       statuses: { t: 'done' },
       card: { name: 'project-t', preview: 'All 38 tests pass.' },
     });
+  });
+
+  it('lets a Working turn the user interrupted go Idle with no Done card: it ended with no reply (#133)', () => {
+    const { clock, overlay } = hiddenOverlay();
+    overlay.dispatch(transcripts(file(clock, 't', true)));
+    clock.advance(60_000);
+
+    overlay.dispatch(transcripts(file(clock, 't', false, 0, null, true)));
+
+    expect(overlay.view()).toMatchObject({ status: 'idle', card: null, indicator: 'hidden' });
+    expect(overlay.view().statuses.t).not.toBe('done');
   });
 
   it('keeps a turn that ended before the app saw it Working Idle: old news, no card', () => {
@@ -1658,7 +1669,7 @@ describe('Which Code sessions no process holds (#62)', () => {
     const { clock, overlay } = hooked();
     openAndEnd(overlay, 'a');
     openAndEnd(overlay, 'b');
-    const file = (id: string, replying: boolean | null): TranscriptStatus => ({ id, name: id, replying, preview: null, lastActivity: clock.now() });
+    const file = (id: string, replying: boolean | null): TranscriptStatus => ({ id, name: id, replying, interrupted: false, preview: null, lastActivity: clock.now() });
 
     overlay.dispatch({ type: 'transcripts', sessions: [file('a', true), file('b', false)] });
 

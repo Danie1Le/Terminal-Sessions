@@ -81,6 +81,8 @@ export interface TranscriptStatus {
    * read cap): the session keeps the Status it had.
    */
   replying: boolean | null;
+  /** The newest turn was stopped with no reply (SessionSummary.interrupted): it ends Idle, not Done. */
+  interrupted: boolean;
   /** The first sentences of the newest reply, or null when there is none (SessionSummary.preview). */
   preview: string | null;
   /** When the session last did anything (its file's newest entry), in this overlay's clock time. */
@@ -93,9 +95,9 @@ export interface TranscriptStatus {
  * that age decides when a mid-turn file stops reading as Working. The Done card names it by its
  * project (its folder's name), as it names a hook's Code session that sends no title.
  */
-export function transcriptStatus(session: Pick<SessionSummary, 'id' | 'project' | 'title' | 'replying' | 'preview' | 'lastActivity'>, wallNow: number, clockNow: number): TranscriptStatus {
-  const { id, project, title, replying, preview, lastActivity } = session;
-  return { id, name: project ?? title, replying, preview, lastActivity: clockNow - (wallNow - lastActivity) };
+export function transcriptStatus(session: Pick<SessionSummary, 'id' | 'project' | 'title' | 'replying' | 'interrupted' | 'preview' | 'lastActivity'>, wallNow: number, clockNow: number): TranscriptStatus {
+  const { id, project, title, replying, interrupted, preview, lastActivity } = session;
+  return { id, name: project ?? title, replying, interrupted, preview, lastActivity: clockNow - (wallNow - lastActivity) };
 }
 
 /**
@@ -284,16 +286,19 @@ export function createOverlay(clock: Clock): Overlay {
   /**
    * A transcript file speaks for its session only while no hook does: hooks know more (Needs
    * approval) and sooner. A mid-turn file is Working until CODE_SESSION_EXPIRY_MS after its newest
-   * entry. A turn that ends after the app saw it Working is Done; one that ended before is old news.
+   * entry. A turn that ends after the app saw it Working is Done, unless the user interrupted it
+   * (no reply, so Idle with no card); one that ended before is old news.
    */
   function onTranscripts(sessions: TranscriptStatus[], now: number) {
-    for (const { id, name, replying, preview, lastActivity } of sessions) {
+    for (const { id, name, replying, interrupted, preview, lastActivity } of sessions) {
       const left = (runEnded.get(id) ?? -Infinity) >= lastActivity; // The turn an ended run of ours left.
       if (replying && !left) released.delete(id); // Something no hook reports is running a turn in it.
       const known = statuses.get(id);
       if (known?.from === 'hook' || replying === null) continue;
       if (replying) {
         if (!left && lastActivity + CODE_SESSION_EXPIRY_MS > now) track(id, 'working', 'transcript', lastActivity);
+      } else if (known?.status === 'working' && interrupted) {
+        track(id, 'idle', 'transcript', now);
       } else if (known?.status === 'working') {
         track(id, 'done', 'transcript', now);
         announce(id, 'done', { name, preview }, now);
