@@ -102,7 +102,7 @@ An installed app registers itself to launch at login on its first start (tray â–
 ```sh
 npm run typecheck   # TypeScript, no emit
 npm test            # unit tests (the Overlay state machine, the Providers, the Session list's rules, Themes and fonts, the hooks and their channel); runs in CI
-npm run test:smoke  # builds, launches the real app and checks the Indicator and Peek windows; needs a display; runs on the fixture Claude config folder (`test/fixtures/claude-config`) with a fake `claude` first on PATH, so no network and no tokens; it logs every request the run makes and checks none went to claude.ai or anthropic.com
+npm run test:smoke  # builds, launches the real app and checks the Indicator and Peek windows; needs a display; runs on the fixture Claude config folder (`test/fixtures/claude-config`) with a fake `claude` first on PATH, so no network and no tokens; it logs every request the run makes and checks none went to claude.ai or anthropic.com. CI runs it on macOS; on Windows it is run locally before each merge, since its hotkey tests press real keys system-wide
 npx vitest run --project smoke -t "^Themes \(#59\) "  # one describe alone (after npm run build): each passes on its own
 ```
 
@@ -143,7 +143,7 @@ The hotkey (#5), by hand:
 - On a non-US layout (e.g. French AZERTY), record Ctrl+Shift+A: Settings shows Ctrl+Shift+A and the key labelled A fires it.
 - Click the field, then have another app take the current chord before pressing Esc: the window and tray say the hotkey is off.
 - Choose a chord another app holds (or run a second copy with `--user-data-dir=<temp folder>`): the window says it is in use and the old chord keeps working. Start the app while another app holds its chord: the tray menu and tooltip say `Hotkey off: â€¦`.
-- macOS: check that closing the Peek gives focus back to the app you were in (not verified yet; Windows does this on its own).
+- macOS: check that the hotkey takes focus from the app you are in, and closing the Peek gives it back (the app takes focus with `app.focus({ steal: true })` and hands it back by hiding itself; not yet checked on a Mac). macOS gives a chord to every app that registers it, so Settings can't tell you another app holds it there.
 
 The Theme (#59), by hand:
 

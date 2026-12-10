@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,9 @@ vi.mock('node:fs', async (importOriginal) => {
 let dir: string;
 let file: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'ts-choice-'));
+  // realpath: the file adapter writes to the settings file's real path, and macOS's temp folder is a
+  // link (/var -> /private/var), so `rename.blocked` must name the real one.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ts-choice-')));
   file = join(dir, 'settings.json');
 });
 afterEach(() => {
