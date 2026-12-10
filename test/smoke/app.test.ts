@@ -1383,7 +1383,6 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
   };
   const consentOpen = () => copy!.windows().some((p) => p.url().endsWith('consent.html'));
   const saved = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')) as Record<string, unknown>;
-  const click = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
   /** Our handlers in the file: one per event, each with its command and commandWindows. */
   const ours = () => readFileSync(hooksFile, 'utf8').match(/"commandWindows": ".*--terminal-sessions-hook/g) ?? [];
 
@@ -1408,13 +1407,13 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     expect(await consent.locator('#codex-trust').textContent()).toMatch(/trust them under Settings > Hooks/);
     expect(existsSync(hooksFile)).toBe(false);
 
-    await click(consent, '#codex-decline');
+    await answerConsent(consent, '#codex-decline');
 
     await expect.poll(() => consent.locator('#codex-choice').isHidden()).toBe(true);
     expect(consentOpen()).toBe(true); // The Claude Code question is still open.
     expect(existsSync(hooksFile)).toBe(false);
     expect(saved().codexHooks).toBe(false);
-    await click(consent, '#decline');
+    await answerConsent(consent, '#decline');
     await expect.poll(consentOpen).toBe(false);
   });
 
@@ -1423,7 +1422,7 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     const consent = await launchWith({ claudeHooks: false });
     expect(await consent.locator('#claude').isHidden()).toBe(true); // Only Codex is asked.
 
-    await click(consent, '#codex-accept');
+    await answerConsent(consent, '#codex-accept');
 
     await expect.poll(() => consent.locator('#codex-status').textContent()).toMatch(/trust them in Codex: Settings > Hooks/);
     expect(consentOpen()).toBe(true);
@@ -1431,7 +1430,7 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     expect(JSON.parse(readFileSync(hooksFile, 'utf8')).hooks.Stop[0]).toEqual(JSON.parse(theirs).hooks.Stop[0]);
     expect(readFileSync(`${hooksFile}.terminal-sessions-backup`, 'utf8')).toBe(theirs);
     expect(saved().codexHooks).toBe(true);
-    await click(consent, '#codex-close');
+    await answerConsent(consent, '#codex-close');
     await expect.poll(consentOpen).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 500)); // Room for main's closed handler, which must not decline.
     expect(ours()).toHaveLength(6);
