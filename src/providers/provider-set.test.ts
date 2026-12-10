@@ -7,7 +7,7 @@ import { createProviderSet } from './provider-set';
 
 /** A row of Provider `key`'s, active at `lastActivity`. */
 function row(key: string, id: string, lastActivity: number): SessionSummary {
-  return { id, provider: key, mark: key.slice(0, 2).toUpperCase(), title: id, project: null, lastActivity, replying: false, preview: null, problem: null, canReply: true, canAnswer: false };
+  return { id, provider: key, mark: key.slice(0, 2).toUpperCase(), title: id, project: null, lastActivity, replying: false, preview: null, problem: null, canReply: true, canAnswer: false, claudeApp: false };
 }
 
 /** A fake Provider `key` listing `rows`, whose thread names it, so a test sees which one answered. */

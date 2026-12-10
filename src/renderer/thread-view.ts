@@ -6,7 +6,7 @@ import { byId, element } from './element';
 import { where } from './list-state';
 import { changeText, followsNewest, openFoot, threadState, type Step } from './thread-state';
 
-/** What the foot says for a session run in a terminal (openFoot): with our hooks off, and with them on. */
+/** What the foot says (openFoot) for a session run in a terminal, with our hooks off and on; another Provider's names it where it's drawn. */
 const FOOT_NOTES = {
   hooks: 'Replying from here needs Terminal-Sessions’ Code session hooks',
   terminal: 'Replying from here works once this session closes in a terminal with the hooks on',
@@ -195,7 +195,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     const next = shown === null ? 'claude' : openFoot(shown, startHooked);
     if (next === foot && !opening) return;
     foot = next;
-    openNote.textContent = next === 'claude' ? replyHint : FOOT_NOTES[next];
+    openNote.textContent = next === 'claude' ? replyHint : next === 'elsewhere' ? `Reply in ${shown!.provider}: find this session there` : FOOT_NOTES[next];
     openClaude.hidden = next !== 'claude';
     openHooks.hidden = next !== 'hooks';
   }

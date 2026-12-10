@@ -162,7 +162,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     const command = claude();
     if (command === null) return NOT_INSTALLED;
     // Our own `claude -p` runs it (sdk-cli): its Approvals can be answered from the Peek (#63).
-    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false, canAnswer: true });
+    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false, canAnswer: true, claudeApp: true });
     try {
       const spawned = Date.now();
       const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
@@ -236,7 +236,7 @@ interface Summarized {
 
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
 async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summarized> {
-  const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK };
+  const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK, claudeApp: true };
   const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false, canAnswer: false } };
   let ends: Ends;
   try {

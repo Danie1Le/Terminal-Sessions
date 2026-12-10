@@ -106,18 +106,25 @@ describe('sentShown (#62)', () => {
 });
 
 describe('openFoot (#137)', () => {
+  const claudeCode = (canReply: boolean) => ({ claudeApp: true, canReply });
+
   it('asks for the hooks for a terminal-run session while the SessionStart hook is out', () => {
-    expect(openFoot({ canReply: true }, false)).toBe('hooks');
+    expect(openFoot(claudeCode(true), false)).toBe('hooks');
   });
 
   it('says to reply in its terminal for a terminal-run session no process is known to have let go, once the hook is in', () => {
     // Held by a terminal now, or ended before the hooks were on: never the Claude app, which can't continue it.
-    expect(openFoot({ canReply: true }, true)).toBe('terminal');
+    expect(openFoot(claudeCode(true), true)).toBe('terminal');
   });
 
   it('keeps Open Claude for a session the Peek can never reply to, hooks or not', () => {
     // A desktop-app session: only the Claude app can continue it.
-    expect(openFoot({ canReply: false }, false)).toBe('claude');
-    expect(openFoot({ canReply: false }, true)).toBe('claude');
+    expect(openFoot(claudeCode(false), false)).toBe('claude');
+    expect(openFoot(claudeCode(false), true)).toBe('claude');
+  });
+
+  it("never offers Open Claude for another Provider's session: it continues in that tool (#133)", () => {
+    expect(openFoot({ claudeApp: false, canReply: false }, false)).toBe('elsewhere');
+    expect(openFoot({ claudeApp: false, canReply: false }, true)).toBe('elsewhere');
   });
 });

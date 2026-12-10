@@ -48,6 +48,7 @@ export function providerContract(make: () => ContractSubject | Promise<ContractS
       expect(isSessionId(session.id), session.id).toBe(true);
       expect(session.provider).not.toBe('');
       expect(session.mark).toMatch(/^\S{1,2}$/);
+      expect(typeof session.claudeApp).toBe('boolean');
     }
   });
 
