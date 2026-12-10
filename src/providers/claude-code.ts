@@ -196,7 +196,8 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     if (!isFolder(folder)) return FOLDER_GONE;
     const command = claude();
     if (command === null) return NOT_INSTALLED;
-    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false });
+    // Our own `claude -p` runs it, in a terminal's way (sdk-cli): its Approvals can be answered from the Peek (#63).
+    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: true });
     try {
       const spawned = Date.now();
       const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
@@ -313,6 +314,9 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summa
  * `sdk-ts` or `sdk-py` (Claude Code 2.1.302).
  */
 const TERMINAL = new Set(['cli', 'sdk-cli']);
+
+/** Whether `entrypoint` (CLAUDE_CODE_ENTRYPOINT, a transcript line's stamp) names a terminal: `cli` or `sdk-cli`. */
+export const isTerminalEntrypoint = (entrypoint: unknown) => typeof entrypoint === 'string' && TERMINAL.has(entrypoint);
 
 /**
  * Whether only a terminal ever ran this session, as far as the lines read say: at least one line
