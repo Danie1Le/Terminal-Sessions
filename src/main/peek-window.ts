@@ -179,7 +179,10 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     win.webContents.focus();
   }
 
-  /** Moves the Peek to `placement`'s edge. Close it first (main.ts does, for an edge move and a display change): an open one would jump. */
+  /**
+   * Moves the Peek to `placement`'s edge. Close it first for an edge move or a new display (main.ts
+   * does): an open one would jump. A work area change moves an open one in place (#155).
+   */
   function place(placement: Placement) {
     current = placement;
     if (win.isDestroyed()) return;

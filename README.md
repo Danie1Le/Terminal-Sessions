@@ -124,7 +124,7 @@ The main process polls the cursor position for hover; the smoke test feeds it a 
 - Clicks anywhere else, including on the edge strip and just inside the dots (toward the screen centre), reach the app underneath.
 - The app you were typing in keeps keyboard focus throughout.
 - No taskbar / Dock entry and nothing in Alt-Tab / Cmd-Tab; the tray / menu-bar icon's Quit closes the app.
-- Change the display setup (dock or undock, change the resolution or scaling, move the taskbar): the Indicator stays on the primary display's chosen edge, and the Peek opens beside it.
+- Change the display setup (dock or undock, change the resolution or scaling, move the taskbar): the Indicator stays on the primary display's chosen edge, and the Peek opens beside it. A change to the taskbar or Dock alone moves an open Peek in place and leaves it open; any other change closes it first.
 - Start a second copy while one runs: it quits at once; still one Indicator and one tray icon.
 - Launch at login (checked on a fresh install) registers the app with the OS; unchecking it removes it, and the choice is saved in `settings.json` (`launchAtLogin`). A development build (`npm start`) only saves the choice and never registers itself, since it would start bare Electron at login: check this on an installed build.
 - Passing over the dots quickly does not open the Peek; resting on them for about 300 ms does, and the app you were typing in keeps focus.
