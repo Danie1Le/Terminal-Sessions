@@ -18,8 +18,8 @@ import { isObject } from '../shared/is-object';
 /** Notification fires for more than Approvals; only the Approval ones are sent (#6). */
 const MATCHERS: Partial<Record<InstalledHookEvent, string>> = { Notification: APPROVAL_NOTIFICATION };
 
-/** How long Claude Code lets the forwarder run; it is done in well under a second. */
-const TIMEOUT_S = 5;
+/** How long Claude Code (or Codex, #149) lets the forwarder run; it is done in well under a second. */
+export const TIMEOUT_S = 5;
 /** Except while it waits for the Peek's answer to an Approval (#63). */
 const TIMEOUTS: Partial<Record<InstalledHookEvent, number>> = { PermissionRequest: APPROVAL_HOOK_TIMEOUT_S };
 
@@ -32,7 +32,8 @@ const OLD_URL = /^http:\/\/127\.0\.0\.1:(\d+)\/hooks$/;
 const OLD_PORT = '47615';
 const OLD_HEADER = 'x-claude-bridge-session';
 
-type Json = Record<string, unknown>;
+/** A JSON object as parsed from a hooks file: a handler, a group or the whole file. */
+export type Json = Record<string, unknown>;
 type Group = Json & { hooks?: unknown };
 
 /** What a change to the settings text came to. */
@@ -75,25 +76,72 @@ const isOurs = (handler: unknown): handler is Json => isObject(handler) && (isCu
 const isOldHandler = (handler: unknown): handler is Json => isObject(handler) && isOld(handler);
 /** Whether hook group `group` holds a handler `which` picks. */
 const holds = (group: unknown, which: (handler: unknown) => boolean) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(which);
-const holdsOurs = (group: unknown) => holds(group, isOurs);
 
 /**
- * Adds our hooks for `forwarder` to the settings `text` (null: no file), keeping everything else.
- * Idempotent. An event that already holds one of ours keeps it where it is, as the user may have
- * tuned it (timeout, matcher, a group shared with their own hooks); it is only brought up to date
+ * One Provider's hooks as an installer sees them (#149): what install adds and which handlers in its
+ * hooks file are ours. Claude Code's (claudeHooks) and Codex's (codex-hooks.ts) share every rule
+ * here: add, bring up to date and take out exactly ours, leaving everyone else's as they were.
+ */
+export interface OurHooks {
+  /** What install adds, by event, in order. */
+  entries: Record<string, Group[]>;
+  /** A handler of ours, of this version or an earlier one, wherever the app was when it was added. */
+  isOurs(handler: unknown): handler is Json;
+  /** Handler `handler` of ours running the forwarder where the app is now, keeping what the user set on it. */
+  upgrade(handler: Json): Json;
+}
+
+/**
+ * Adds `ours` to the hooks file `text` (null: no file), keeping everything else. Idempotent. An
+ * event that already holds one of ours keeps it where it is, as the user may have tuned it
+ * (timeout, matcher, a group shared with their own hooks); it is only brought up to date
  * (updatedTo). Only the `events` given, if any: a newer version adds just the events the user
  * agreed to since (#62), and leaves the rest as they are.
  */
-export function addHooks(text: string | null, forwarder: ForwarderCommand, events: readonly string[] = INSTALLED_HOOK_EVENTS): SettingsChange {
+export function addOurs(text: string | null, ours: OurHooks, events: readonly string[] = Object.keys(ours.entries)): SettingsChange {
   return change(text, (settings, hooks) => {
-    for (const [event, [wanted]] of Object.entries(hookEntries(forwarder))) {
+    for (const [event, wanted] of Object.entries(ours.entries)) {
       if (!events.includes(event)) continue;
       const groups = hooks[event] ?? [];
       if (!Array.isArray(groups)) return `hooks.${event} is not a list`;
-      hooks[event] = groups.some(holdsOurs) ? updatedTo(groups, forwarder) : [...groups, wanted];
+      hooks[event] = groups.some((group) => holds(group, ours.isOurs)) ? updatedTo(groups, ours) : [...groups, ...wanted];
     }
     settings.hooks = hooks;
   });
+}
+
+/**
+ * Brings `ours`, where the hooks file `text` has them, up to date in place (OurHooks.upgrade): the
+ * app may have moved. Entries the user took out by hand stay out (#7: only the consent screen and
+ * Settings add them), and the ones left keep the user's tweaks.
+ */
+export function updateOurs(text: string | null, ours: OurHooks): SettingsChange {
+  if (text === null) return { kind: 'unchanged' };
+  return change(text, (settings, hooks) => {
+    let found = false;
+    for (const [event, groups] of Object.entries(hooks)) {
+      if (!Array.isArray(groups) || !groups.some((group) => holds(group, ours.isOurs))) continue;
+      hooks[event] = updatedTo(groups, ours);
+      found = true;
+    }
+    if (found) settings.hooks = hooks;
+  });
+}
+
+/** Claude Code's hooks running `forwarder` (#7, #65): command hooks in exec form, and an earlier version's http hooks turned into them. */
+function claudeHooks(forwarder: ForwarderCommand): OurHooks {
+  return {
+    entries: hookEntries(forwarder),
+    isOurs,
+    // A command hook of ours keeps everything else the user set on it. An earlier version's http hook
+    // becomes the command hook, keeping its timeout; its url, headers and env vars meant nothing to a command.
+    upgrade: (handler) => (isCurrent(handler) ? { ...handler, ...forwarder } : handlerFor(forwarder, typeof handler.timeout === 'number' ? handler.timeout : TIMEOUT_S)),
+  };
+}
+
+/** Adds our Claude Code hooks for `forwarder` to the settings `text` (addOurs). */
+export function addHooks(text: string | null, forwarder: ForwarderCommand, events: readonly string[] = INSTALLED_HOOK_EVENTS): SettingsChange {
+  return addOurs(text, claudeHooks(forwarder), events);
 }
 
 /**
@@ -102,13 +150,54 @@ export function addHooks(text: string | null, forwarder: ForwarderCommand, event
  * SessionStart hook is there (#62): without it, a session opened again would go unheard.
  */
 export function hasOurHook(text: string | null, event: string): boolean {
+  return holdsOn(text, event, (handler) => isObject(handler) && isCurrent(handler));
+}
+
+/** Whether the hooks file `text` (null: no file) has a handler `which` picks on `event`. False for anything that isn't hooks JSON. */
+export function holdsOn(text: string | null, event: string, which: (handler: unknown) => boolean): boolean {
   try {
     const settings: unknown = JSON.parse(text?.replace(/^﻿/, '') ?? 'null');
     const groups = isObject(settings) && isObject(settings.hooks) ? settings.hooks[event] : null;
-    return Array.isArray(groups) && groups.some((group) => holds(group, (handler) => isObject(handler) && isCurrent(handler)));
+    return Array.isArray(groups) && groups.some((group) => holds(group, which));
   } catch {
     return false;
   }
+}
+
+/**
+ * What the hook choice (hook-choice.ts) does to one Provider's hooks file, for the forwarder where
+ * the app is now (#149): Claude Code's settings.json (claudeInstaller) or Codex's hooks.json
+ * (codex-hooks.ts). Each takes the file's text (null: no file) and never touches anyone else's hooks.
+ */
+export interface HookInstaller {
+  /** The events install adds, in order. */
+  events: readonly string[];
+  /** Exactly what install adds, as the consent screen shows it. */
+  entries: HookEntries;
+  /** Adds ours (addOurs), only on `events` if given. */
+  add(text: string | null, events?: readonly string[]): SettingsChange;
+  /** Brings ours up to date in place (updateOurs). */
+  update(text: string | null): SettingsChange;
+  /** Takes out ours, of this version or an earlier one. */
+  remove(text: string | null): SettingsChange;
+  /** Takes out only an earlier version's hooks, which go even while hooks are off (#65). */
+  removeOld(text: string | null): SettingsChange;
+  /** Whether ours, as this version adds them, run on `event`. */
+  has(text: string | null, event: string): boolean;
+}
+
+/** The Claude Code hooks in its settings.json, running `forwarder` (#7). */
+export function claudeInstaller(forwarder: ForwarderCommand): HookInstaller {
+  const ours = claudeHooks(forwarder);
+  return {
+    events: INSTALLED_HOOK_EVENTS,
+    entries: ours.entries as HookEntries,
+    add: (text, events = INSTALLED_HOOK_EVENTS) => addOurs(text, ours, events),
+    update: (text) => updateOurs(text, ours),
+    remove: removeHooks,
+    removeOld: removeOldHooks,
+    has: hasOurHook,
+  };
 }
 
 /** Takes our hooks, of this version or an earlier one, out of the settings `text`, and nothing else. */
@@ -125,8 +214,8 @@ export function removeOldHooks(text: string | null): SettingsChange {
   return removeWhere(text, isOldHandler);
 }
 
-/** Takes the handlers `which` picks out of the settings `text`, and nothing else. */
-function removeWhere(text: string | null, which: (handler: unknown) => handler is Json): SettingsChange {
+/** Takes the handlers `which` picks out of the hooks file `text`, and nothing else. */
+export function removeWhere(text: string | null, which: (handler: unknown) => handler is Json): SettingsChange {
   if (text === null) return { kind: 'unchanged' };
   return change(text, (settings, hooks) => {
     let removed = false;
@@ -145,35 +234,16 @@ function removeWhere(text: string | null, which: (handler: unknown) => handler i
 }
 
 /**
- * Brings our hooks, where the settings `text` has them, up to date at start (updatedTo), in place:
- * running `forwarder` (the app may have moved), and an earlier version's http hooks turned into it
- * (#65). Entries the user took out by hand stay out (#7: only the consent screen and
- * Settings add them), and the ones left keep the user's tweaks.
+ * Brings our Claude Code hooks, where the settings `text` has them, up to date at start (updateOurs):
+ * running `forwarder` (the app may have moved), and an earlier version's http hooks turned into it (#65).
  */
 export function updateHooks(text: string | null, forwarder: ForwarderCommand): SettingsChange {
-  if (text === null) return { kind: 'unchanged' };
-  return change(text, (settings, hooks) => {
-    let ours = false;
-    for (const [event, groups] of Object.entries(hooks)) {
-      if (!Array.isArray(groups) || !groups.some(holdsOurs)) continue;
-      hooks[event] = updatedTo(groups, forwarder);
-      ours = true;
-    }
-    if (ours) settings.hooks = hooks;
-  });
+  return updateOurs(text, claudeHooks(forwarder));
 }
 
-/**
- * `groups` with each handler of ours running `forwarder`. A command hook of ours keeps everything
- * else the user set on it, so a current one stays as it is. An earlier version's http hook becomes
- * the command hook, keeping its timeout; its url, headers and env vars meant nothing to a command.
- */
-function updatedTo(groups: Group[], forwarder: ForwarderCommand): Group[] {
-  const upgrade = (handler: Json): Json => {
-    if (isCurrent(handler)) return { ...handler, ...forwarder };
-    return handlerFor(forwarder, typeof handler.timeout === 'number' ? handler.timeout : TIMEOUT_S);
-  };
-  return groups.map((group) => (holdsOurs(group) ? { ...group, hooks: (group.hooks as unknown[]).map((h) => (isOurs(h) ? upgrade(h) : h)) } : group));
+/** `groups` with each handler of `ours` brought up to date (OurHooks.upgrade), everyone else's as they are. */
+function updatedTo(groups: Group[], ours: OurHooks): Group[] {
+  return groups.map((group) => (holds(group, ours.isOurs) ? { ...group, hooks: (group.hooks as unknown[]).map((h) => (ours.isOurs(h) ? ours.upgrade(h) : h)) } : group));
 }
 
 /** `groups` with the handlers `which` picks taken out, and any group left with none dropped. Others are kept as they are. */

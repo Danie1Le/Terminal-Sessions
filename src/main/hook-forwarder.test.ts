@@ -17,6 +17,7 @@ import {
   HOOK_FLAG,
   MAX_DECISION_BYTES,
   MAX_INPUT_BYTES,
+  PROVIDER_FLAG,
   readInput,
   runForwarder,
   statusFields,
@@ -212,7 +213,7 @@ describe('what leaves the forwarder', () => {
     await expect.poll(() => received.length).toBeGreaterThan(0);
     const text = Buffer.concat(received).toString('utf8');
     for (const secret of ['session-in-the-clear', 'All tests pass', 'overlay', 'Stop']) expect(text).not.toContain(secret);
-    expect(unseal(key, text)).toEqual({ hook: statusFields(payload) });
+    expect(unseal(key, text)).toEqual({ hook: { ...statusFields(payload), provider: 'claude-code' } });
     // The squatter's reply, if any, is never read back into Claude Code: forwardHook prints nothing.
   });
 });
@@ -279,6 +280,7 @@ describe('an Approval waits for the Peek (#63)', () => {
       reason: 'Run the tests',
       rule: 'Bash(npm test)',
       entrypoint: 'sdk-cli',
+      provider: 'claude-code',
     });
     await expect.poll(() => reported).toMatchObject([{ id: 'abc123', status: 'needs-approval' }]);
     asked[0].reply.respond(null);
@@ -442,6 +444,47 @@ describe('the whole run', () => {
     ]);
     await expect.poll(() => reported).toMatchObject([{ id: 'with-folder' }]);
     expect(reported).toHaveLength(1);
+  });
+
+  it('tags each event with the Provider whose entry ran it (#149): Codex by its flag, Claude Code without one', async () => {
+    const heard: Record<string, unknown>[] = [];
+    channel = await startHookChannel(dir, (_event, hook) => heard.push(hook));
+    vi.mocked(writeSync).mockReturnValue(2);
+
+    stdin(JSON.stringify({ ...stop, session_id: 'claude' }));
+    await runForwarder(['electron.exe', HOOK_FLAG, dir], {});
+    stdin(JSON.stringify({ ...stop, session_id: 'codex' }));
+    await runForwarder(['electron.exe', HOOK_FLAG, dir, PROVIDER_FLAG, 'codex'], {});
+
+    await expect.poll(() => heard.map(({ session_id, provider }) => [session_id, provider])).toEqual([
+      ['claude', 'claude-code'],
+      ['codex', 'codex'],
+    ]);
+  });
+
+  it("never holds a Codex PermissionRequest (#149): prints {} at once and passes it on as Needs approval, for Codex's own dialog to answer", async () => {
+    const asked: unknown[] = [];
+    const heard: Record<string, unknown>[] = [];
+    channel = await startHookChannel(
+      dir,
+      (event, hook) => {
+        reported.push(event);
+        heard.push(hook);
+      },
+      (hook) => asked.push(hook),
+    );
+    vi.mocked(writeSync).mockReturnValue(2);
+    // Codex sets no CLAUDE_CODE_ENTRYPOINT, which a Claude Code hook would read as a terminal.
+    const codexAsk = { session_id: '019b0000-0000-7000-8000-000000000001', turn_id: 't1', cwd: '/w/app', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' } };
+    stdin(JSON.stringify(codexAsk));
+
+    const took = await elapsed(() => runForwarder(['electron.exe', HOOK_FLAG, dir, PROVIDER_FLAG, 'codex'], {}));
+
+    expect(vi.mocked(writeSync).mock.calls).toEqual([[1, '{}']]);
+    expect(took).toBeLessThan(1_000);
+    await expect.poll(() => reported).toMatchObject([{ id: codexAsk.session_id, status: 'needs-approval' }]);
+    expect(heard[0]).not.toHaveProperty('nonce');
+    expect(asked).toEqual([]);
   });
 });
 

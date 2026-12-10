@@ -26,6 +26,8 @@ export const STATUS_FIELDS = [
   'tool_call',
   /** From the forwarder's own environment, never the payload (#62). */
   'reply_marker',
+  /** The key of the Provider whose hook entry ran the forwarder, from its command line (#149). */
+  'provider',
 ] as const;
 export type StatusField = (typeof STATUS_FIELDS)[number];
 
