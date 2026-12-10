@@ -318,11 +318,15 @@ async function launch() {
     screen.getCursorScreenPoint = () => (globalThis as { fakeCursor?: Electron.Point }).fakeCursor ?? real();
   });
   await moveCursorAway();
-  // The window is shown on ready-to-show; wait so it has painted before we inspect it.
-  await vi.waitFor(async () => {
-    page = app.windows().find((p) => p.url().endsWith('indicator.html'))!;
-    if (!page || !(await windowState(INDICATOR)).visible) throw new Error('Indicator not shown yet');
-  });
+  // The window is shown on ready-to-show; wait so it has painted before we inspect it. Not
+  // vi.waitFor's default 1 s: the macOS runner took 3 s from ready to showing it (#155).
+  await vi.waitFor(
+    async () => {
+      page = app.windows().find((p) => p.url().endsWith('indicator.html'))!;
+      if (!page || !(await windowState(INDICATOR)).visible) throw new Error('Indicator not shown yet');
+    },
+    { timeout: 10_000 },
+  );
 }
 
 beforeAll(() => launch());
