@@ -333,7 +333,10 @@ body {
   font-weight: 500;
 }
 
-.status .status-dot {
+/* The Peek's 8 px dots: rows, the Approval panel and the reply note. */
+.status .status-dot,
+.approval-head .status-dot,
+.reply-note .status-dot {
   width: 8px;
   height: 8px;
   /* On the Peek's rows every Status keeps its hairline (as before the shared dot), not only Done. */
@@ -626,9 +629,6 @@ body {
 
 .approval-head .status-dot {
   flex: none;
-  width: 8px;
-  height: 8px;
-  box-shadow: inset 0 0 0 1px var(--ts-dot-edge);
 }
 
 .approval-title {
@@ -672,11 +672,11 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* Clipped: six lines, fading out, until Show all. */
+/* Clipped: six lines, the last fading only at its foot, until Show all; it still scrolls, so none of it is out of reach. */
 .approval[data-clipped='true'] .approval-input {
   max-height: calc(6 * 16px + 16px);
-  overflow: hidden;
-  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  overflow: auto;
+  mask-image: linear-gradient(to bottom, #000 90%, transparent);
 }
 
 .approval-more {
@@ -687,6 +687,11 @@ body {
   font-size: 12px;
   font-weight: 500;
   color: var(--ts-theme-accent);
+}
+
+/* No padding to draw inside: the ring goes outside the text, as on tabs and buttons. */
+.approval-more:focus-visible {
+  outline-offset: 2px;
 }
 
 .approval-more:hover {
@@ -771,12 +776,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.reply-note .status-dot {
-  width: 8px;
-  height: 8px;
-  box-shadow: inset 0 0 0 1px var(--ts-dot-edge);
 }
 
 /* The dot shows only while a reply runs or once it is done; a failure says why in words, in full colour. */
