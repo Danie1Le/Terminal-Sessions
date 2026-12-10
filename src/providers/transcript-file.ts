@@ -21,6 +21,10 @@ export const THREAD_WINDOW = THREAD_BYTES + 1;
 const WATCH_POLL_MS = 1_000;
 /** The most thread steps sent to the Peek: the newest, which is what the thread view opens on. */
 const THREAD_ITEMS = 200;
+/** Longest title a row keeps; the row cuts it to one line anyway. */
+export const TITLE_MAX = 200;
+/** A row's title when nothing names its session. */
+export const UNTITLED = 'Untitled session';
 /** What a row or thread says when its file can't be read. */
 export const UNREADABLE = 'Couldn’t read this session’s file';
 /** What the thread view says when the newest step alone is bigger than THREAD_BYTES. */

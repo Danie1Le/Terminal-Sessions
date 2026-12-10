@@ -6,14 +6,16 @@
  * Read-only (#133): it only ever opens files for reading, and has no reply or start, so every
  * row's canReply and canAnswer are false. A rollout is read like a Claude Code transcript, both
  * ends only (transcript-file.ts), and each row is cached by its file's size and modified time.
+ * Nothing outside CODEX_HOME is ever read: no link (symlink or junction) is followed, and a file
+ * whose real path leaves the folder is skipped.
  */
-import { readdir, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { lstat, readdir, realpath } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import { folderName } from '../shared/folder-name';
 import { oneLine, parse, text } from './entries';
-import { isSubagent, newestReply, payloadOf, threadItems, turnOpen, userTexts } from './codex-entries';
+import { isSubagent, newestReply, payloadOf, threadItems, turnInterrupted, turnOpen, userTexts } from './codex-entries';
 import { GONE, type Provider, type SessionSummary, type Thread } from './provider';
-import { last, noThread, plainFile, pollWatch, readEnds, readThread, UNREADABLE } from './transcript-file';
+import { last, noThread, plainFile, pollWatch, readEnds, readThread, TITLE_MAX, UNREADABLE, UNTITLED } from './transcript-file';
 
 const NAME = 'Codex';
 const MARK = 'CX';
@@ -21,10 +23,8 @@ const MARK = 'CX';
 const META_BYTES = 512 * 1024;
 /** How much of the end of session_index.jsonl is read: thousands of names. */
 const INDEX_BYTES = 1024 * 1024;
-/** Longest title kept; the row cuts it to one line anyway. */
-const TITLE_MAX = 200;
-/** A row's title when nothing names the Codex thread. */
-const UNTITLED = 'Untitled session';
+/** The folders between `sessions` and a rollout, as Codex writes them: YYYY/MM/DD. */
+const DAY_DEPTH = 3;
 /** A rollout's file name: its thread id, and a reverted thread's own rollout id after it. */
 const ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9A-Za-z-]+)?\.jsonl$/i;
 
@@ -51,7 +51,6 @@ interface Seen extends Rollout {
 
 /** The Codex Provider over the folder `home` (codexHome). */
 export function createCodexProvider(home: string): Provider {
-  const sessions = join(home, 'sessions');
   const index = join(home, 'session_index.jsonl');
   /** By file path. */
   const cache = new Map<string, Seen>();
@@ -59,11 +58,11 @@ export function createCodexProvider(home: string): Provider {
   let names = { stamp: '', byId: new Map<string, string>() };
 
   async function readNames() {
-    const info = await stat(index).catch(() => null);
-    const stamp = info?.isFile() ? `${info.size}\n${info.mtimeMs}` : '';
+    const info = await safeStat(await realpath(home).catch(() => null), index);
+    const stamp = info ? `${info.size}\n${info.mtimeMs}` : '';
     if (stamp === names.stamp) return names.byId;
     const byId = new Map<string, string>();
-    if (info?.isFile()) {
+    if (info) {
       const length = Math.min(info.size, INDEX_BYTES);
       const [lines] = await plainFile(index, info.size).windows([[info.size - length, length]]).catch(() => [[]]);
       // Appended to: a later line for an id renames it.
@@ -74,7 +73,7 @@ export function createCodexProvider(home: string): Provider {
   }
 
   async function readAll() {
-    const rollouts = await newestRollouts(sessions);
+    const rollouts = await newestRollouts(home);
     const byId = await readNames();
     const listed: SessionSummary[] = [];
     for (const found of rollouts) {
@@ -96,14 +95,14 @@ export function createCodexProvider(home: string): Provider {
   /** Polls the rollouts' and the name index's sizes and times (pollWatch). */
   const watch = (onChange: () => void) =>
     pollWatch(async () => {
-      const files = (await newestRollouts(sessions)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`);
-      const named = await stat(index).then(({ size, mtimeMs }) => `${size}\n${mtimeMs}`, () => '');
-      return [...files, named].join('\n');
+      const files = (await newestRollouts(home)).map(({ file, size, mtimeMs }) => `${file}\n${size}\n${mtimeMs}`);
+      const named = await safeStat(await realpath(home).catch(() => null), index);
+      return [...files, named ? `${named.size}\n${named.mtimeMs}` : ''].join('\n');
     }, onChange);
 
   /** Code session `id`'s Thread. The id is only compared with the ids in the file names a listing found, never made into a path. */
   async function thread(id: string): Promise<Thread> {
-    const found = (await newestRollouts(sessions)).find((rollout) => rollout.id === id);
+    const found = (await newestRollouts(home)).find((rollout) => rollout.id === id);
     if (!found) return noThread(GONE);
     return readThread(plainFile(found.file, found.size), threadItems).catch(() => noThread(UNREADABLE));
   }
@@ -113,19 +112,19 @@ export function createCodexProvider(home: string): Provider {
 }
 
 /**
- * Each Codex thread's newest rollout under `sessions`: `rollout-*.jsonl` at any depth, the newest
- * modified of a reverted Codex thread's several. An empty or vanished file, or anything that isn't
- * a regular file, is skipped.
+ * Each Codex thread's newest rollout in `home`'s sessions/YYYY/MM/DD folders: `rollout-*.jsonl`,
+ * the newest modified of a reverted Codex thread's several. An empty or vanished file, a link, or
+ * a file whose real path is outside `home` is skipped.
  */
-async function newestRollouts(sessions: string): Promise<Rollout[]> {
-  const paths = (await readdir(sessions, { recursive: true }).catch(() => [] as string[])).filter((path) => ROLLOUT.test(basename(path)));
-  const infos = await Promise.all(paths.map((path) => stat(join(sessions, path)).catch(() => null)));
+async function newestRollouts(home: string): Promise<Rollout[]> {
+  const files = await rolloutFiles(join(home, 'sessions'), DAY_DEPTH);
+  const root = await realpath(home).catch(() => null);
+  const infos = await Promise.all(files.map((file) => safeStat(root, file)));
   const newest = new Map<string, Rollout>();
-  for (const [i, path] of paths.entries()) {
+  for (const [i, file] of files.entries()) {
     const info = infos[i];
-    const file = join(sessions, path);
-    if (!info?.isFile() || info.size === 0) continue;
-    const [, id] = ROLLOUT.exec(basename(path))!;
+    if (!info || info.size === 0) continue;
+    const [, id] = ROLLOUT.exec(basename(file))!;
     const rollout = { file, id: id.toLowerCase(), size: info.size, mtimeMs: info.mtimeMs };
     const other = newest.get(rollout.id);
     if (!other || other.mtimeMs < rollout.mtimeMs) newest.set(rollout.id, rollout);
@@ -133,10 +132,35 @@ async function newestRollouts(sessions: string): Promise<Rollout[]> {
   return [...newest.values()];
 }
 
+/**
+ * The rollout files `depth` folders below `dir`, walking real folders only: a link, to a folder or
+ * a file, is never followed (Dirent says what the entry itself is), so neither a junction leading
+ * out nor one looping back is walked.
+ */
+async function rolloutFiles(dir: string, depth: number): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  if (depth === 0) return entries.filter((entry) => entry.isFile() && ROLLOUT.test(entry.name)).map((entry) => join(dir, entry.name));
+  const below = await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => rolloutFiles(join(dir, entry.name), depth - 1)));
+  return below.flat();
+}
+
+/**
+ * What `file` is, if it is a regular file (not a link) whose real path is inside `root` (CODEX_HOME's
+ * real path), else null: the guard every file this Provider reads passes, so a linked sessions
+ * folder isn't read.
+ */
+async function safeStat(root: string | null, file: string) {
+  if (root === null) return null;
+  const [info, real] = await Promise.all([lstat(file).catch(() => null), realpath(file).catch(() => null)]);
+  if (!info?.isFile() || real === null) return null;
+  const path = relative(root, real);
+  return path !== '' && !path.startsWith('..') && !isAbsolute(path) ? info : null;
+}
+
 /** Reads one rollout's ends into its row (null for a sub-agent's Codex thread); one that can't be read gets the UNREADABLE note. */
 async function summarize(rollout: Rollout): Promise<SessionSummary | null> {
   const row = { id: rollout.id, provider: NAME, mark: MARK, canReply: false, canAnswer: false, claudeApp: false };
-  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: rollout.mtimeMs, replying: null, preview: null, problem: UNREADABLE };
+  const unreadable = { ...row, title: UNTITLED, project: null, lastActivity: rollout.mtimeMs, replying: null, interrupted: false, preview: null, problem: UNREADABLE };
   const ends = await readEnds(plainFile(rollout.file, rollout.size), META_BYTES).catch(() => null);
   const entries = ends === null ? [] : [...ends.head, ...ends.tail];
   if (ends === null || entries.length === 0) return unreadable;
@@ -151,6 +175,7 @@ async function summarize(rollout: Rollout): Promise<SessionSummary | null> {
     lastActivity: times.length ? times.reduce((a, b) => Math.max(a, b)) : rollout.mtimeMs,
     // With every line read, a rollout with no turn yet isn't Working; else its turn is out of sight.
     replying: ends.newestCut ? null : (turnOpen(ends.tail) ?? (ends.whole ? false : null)),
+    interrupted: !ends.newestCut && turnInterrupted(ends.tail),
     preview: newestReply(entries),
     problem: null,
   };
