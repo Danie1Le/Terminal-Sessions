@@ -21,8 +21,10 @@
  *   a session another process holds, where a reply would fork its transcript (#62). Such a program
  *   could run `claude` itself.
  *
- * One connection carries one message from the forwarder, then the app closes it. The connection is
- * two-way, so a later ticket (#63, Approvals from the Peek) can send a sealed decision back on it.
+ * One connection carries one message from the forwarder, then the app closes it. An Approval (#63)
+ * is the exception: its forwarder waits on the connection, and the app sends the user's answer back
+ * on it, sealed for that purpose and naming the request's one-time nonce, so neither an event nor an
+ * answer to another request can pass for it (#63; ADR 0003 records it with the threat model).
  */
 import { execFile } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
@@ -32,16 +34,41 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { writeFileAtomic } from './atomic-write';
 import { eventFromHook, type HookEvent } from './hook-adapter';
+import { APPROVAL_WAIT_MS, isApprovalAnswer, isApprovalId, type ApprovalAnswer } from '../shared/approval';
 import { isObject } from '../shared/is-object';
 
 /** The file in the channel folder that holds the key, as hex. */
 export const KEY_FILE = 'key';
-/** Largest sealed message read; one Status message is well under 2 KiB. */
-export const MAX_MESSAGE_BYTES = 64 * 1024;
+/** Largest sealed message read; a Status message is well under 2 KiB, an Approval's tool input at most INPUT_MAX characters. */
+export const MAX_MESSAGE_BYTES = 256 * 1024;
 /** How long a connection may stay open, idle or not; the forwarder sends one short message at once. */
 export const CONNECTION_TIMEOUT_MS = 2_000;
-/** Says what a sealed message is for, so a later reply on the same connection can't be passed off as an event. */
+/** Says what a sealed message is for, so the app's answer on the same connection can't be passed off as an event, nor an event as it. */
 const EVENT_PURPOSE = Buffer.from('terminal-sessions hook event v1');
+const DECISION_PURPOSE = Buffer.from('terminal-sessions approval decision v1');
+/**
+ * How long a connection carrying an Approval may stay open (#63): past the forwarder's own wait
+ * (APPROVAL_WAIT_MS), which ends it first; this only frees a connection whose forwarder hung.
+ */
+export const APPROVAL_CONNECTION_MS = APPROVAL_WAIT_MS + 10_000;
+/** The one-time value a forwarder's Approval request carries, which the answer must name: 32 hex digits. */
+const isNonce = isApprovalId;
+
+/** The app's answer to one Approval request, sent back on its connection (#63). */
+export interface Decision {
+  /** The request's own nonce: an answer sealed for another request is no answer to this one. */
+  nonce: string;
+  /** Null: no decision, Claude Code asks as it would without us. */
+  answer: ApprovalAnswer | null;
+}
+
+/** How the app answers one Approval request while its forwarder waits on the connection. */
+export interface ApprovalReply {
+  /** Sends the answer, once, and closes the connection. Nothing after the forwarder went. */
+  respond(answer: ApprovalAnswer | null): void;
+  /** Calls `listener` if the forwarder goes before an answer: the terminal answered first, or it gave up. */
+  onGone(listener: () => void): void;
+}
 
 /** A running hook channel. */
 export interface HookChannel {
@@ -68,26 +95,45 @@ export function channelEndpoint(dir: string, key: Buffer): string {
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-/** `message` sealed with `key`: one line of base64 (IV, tag, ciphertext). */
-export function seal(key: Buffer, message: HookMessage): string {
+/** `message` sealed with `key` for `purpose`: one line of base64 (IV, tag, ciphertext). */
+function sealFor(purpose: Buffer, key: Buffer, message: object): string {
   const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(EVENT_PURPOSE);
+  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(purpose);
   const data = Buffer.concat([cipher.update(JSON.stringify(message), 'utf8'), cipher.final()]);
   return `${Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64')}\n`;
 }
 
-/** The message `text` holds, or null unless it was sealed with `key` and holds a message. Never throws. */
-export function unseal(key: Buffer, text: string): HookMessage | null {
+/** The JSON `text` holds, or null unless it was sealed with `key` for `purpose`. Never throws. */
+function unsealFor(purpose: Buffer, key: Buffer, text: string): unknown {
   try {
     const bytes = Buffer.from(text.trim(), 'base64');
     if (bytes.length < IV_BYTES + TAG_BYTES) return null;
-    const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, IV_BYTES)).setAAD(EVENT_PURPOSE);
+    const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, IV_BYTES)).setAAD(purpose);
     decipher.setAuthTag(bytes.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
-    const message: unknown = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8'));
-    return isObject(message) && isObject(message.hook) ? { hook: message.hook } : null;
+    return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8'));
   } catch {
     return null;
   }
+}
+
+/** `message` sealed with `key`, as the forwarder sends it: one line of base64 (IV, tag, ciphertext). */
+export const seal = (key: Buffer, message: HookMessage) => sealFor(EVENT_PURPOSE, key, message);
+
+/** The message `text` holds, or null unless it was sealed with `key` and holds a message. Never throws. */
+export function unseal(key: Buffer, text: string): HookMessage | null {
+  const message = unsealFor(EVENT_PURPOSE, key, text);
+  return isObject(message) && isObject(message.hook) ? { hook: message.hook } : null;
+}
+
+/** `decision` sealed with `key`, as the app sends it back to a forwarder waiting on an Approval. */
+export const sealDecision = (key: Buffer, decision: Decision) => sealFor(DECISION_PURPOSE, key, decision);
+
+/** The Decision `text` holds, or null unless it was sealed with `key` as one. Never throws. */
+export function unsealDecision(key: Buffer, text: string): Decision | null {
+  const decision = unsealFor(DECISION_PURPOSE, key, text);
+  if (!isObject(decision) || !isNonce(decision.nonce)) return null;
+  if (decision.answer !== null && !isApprovalAnswer(decision.answer)) return null;
+  return { nonce: decision.nonce, answer: decision.answer };
 }
 
 /**
@@ -107,10 +153,16 @@ export function readKey(dir: string): Buffer | null {
 
 /**
  * Opens the channel in folder `dir` with a fresh key and calls `onEvent` with each event a hook
- * reports. Rejects with the reason instead of starting (the folder isn't this account's alone, or
- * the endpoint is taken).
+ * reports, and the fields the forwarder sent. A PermissionRequest that carries a nonce is an
+ * Approval its forwarder waits on (#63): `onApproval`, if given, gets it with the way to answer, and
+ * the connection stays open until then (APPROVAL_CONNECTION_MS at most). Rejects with the reason
+ * instead of starting (the folder isn't this account's alone, or the endpoint is taken).
  */
-export async function startHookChannel(dir: string, onEvent: (event: HookEvent) => void): Promise<HookChannel> {
+export async function startHookChannel(
+  dir: string,
+  onEvent: (event: HookEvent, hook: Record<string, unknown>) => void,
+  onApproval?: (hook: Record<string, unknown>, reply: ApprovalReply) => void,
+): Promise<HookChannel> {
   await privateFolder(dir);
   const key = randomBytes(32);
   const keyFile = join(dir, KEY_FILE);
@@ -122,19 +174,46 @@ export async function startHookChannel(dir: string, onEvent: (event: HookEvent) 
   const server = createServer((socket) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let read = false;
     // A cap, not an idle timeout: a client trickling a byte at a time can't keep it open either.
-    const cap = setTimeout(() => socket.destroy(), CONNECTION_TIMEOUT_MS);
-    socket.on('close', () => clearTimeout(cap));
+    let cap = setTimeout(() => socket.destroy(), CONNECTION_TIMEOUT_MS);
+    const gone: (() => void)[] = [];
+    let answered = false;
+    socket.on('close', () => {
+      clearTimeout(cap);
+      if (!answered) gone.forEach((listener) => listener());
+    });
+
+    /** The message is in: one sealed line (the forwarder ends it with a newline, or ends the connection). */
+    function message() {
+      if (read) return;
+      read = true;
+      const hook = unseal(key, Buffer.concat(chunks).toString('utf8'))?.hook;
+      const event = hook && eventFromHook(hook);
+      if (hook && event) onEvent(event, hook);
+      if (!hook || !onApproval || hook.hook_event_name !== 'PermissionRequest' || !isNonce(hook.nonce)) return void socket.end();
+      // An Approval: the forwarder waits for the answer on this connection.
+      const nonce = hook.nonce;
+      clearTimeout(cap);
+      cap = setTimeout(() => socket.destroy(), APPROVAL_CONNECTION_MS);
+      onApproval(hook, {
+        respond(answer) {
+          if (answered || socket.destroyed) return;
+          answered = true;
+          socket.end(sealDecision(key, { nonce, answer }));
+        },
+        onGone: (listener) => void gone.push(listener),
+      });
+    }
     socket.on('data', (chunk: Buffer) => {
+      if (read) return; // Nothing more is read after the message.
       size += chunk.length;
       if (size > MAX_MESSAGE_BYTES) return void socket.destroy();
       chunks.push(chunk);
+      if (chunk.includes(0x0a)) message();
     });
     socket.on('end', () => {
-      socket.end();
-      const message = unseal(key, Buffer.concat(chunks).toString('utf8'));
-      const event = message && eventFromHook(message.hook);
-      if (event) onEvent(event);
+      message();
     });
     // A forwarder that hangs up mid-message: nothing to do, and the channel keeps running.
     socket.on('error', () => {});

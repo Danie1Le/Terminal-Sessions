@@ -6,7 +6,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookEvent } from './hook-adapter';
-import { channelEndpoint, CONNECTION_TIMEOUT_MS, KEY_FILE, MAX_MESSAGE_BYTES, readKey, seal, startHookChannel, unseal, type HookChannel } from './hook-channel';
+import { APPROVAL_WAIT_MS } from '../shared/approval';
+import {
+  APPROVAL_CONNECTION_MS,
+  channelEndpoint,
+  CONNECTION_TIMEOUT_MS,
+  KEY_FILE,
+  MAX_MESSAGE_BYTES,
+  readKey,
+  seal,
+  sealDecision,
+  startHookChannel,
+  unseal,
+  unsealDecision,
+  type ApprovalReply,
+  type HookChannel,
+} from './hook-channel';
 
 let dir: string;
 let channel: HookChannel;
@@ -232,4 +247,139 @@ describe.runIf(process.platform === 'win32')('who can open it (Windows)', () => 
     // S-1-5-18 SYSTEM, S-1-5-32-544 Administrators: both can already do anything on this computer.
     expect(writers.every((sid) => [me, 'S-1-5-18', 'S-1-5-32-544'].includes(sid))).toBe(true);
   }, 20_000);
+});
+
+describe('an Approval on the channel (#63)', () => {
+  const NONCE = '0123456789abcdef0123456789abcdef';
+  const ask = { hook: { session_id: 'abc', hook_event_name: 'PermissionRequest', tool_name: 'Write', nonce: NONCE } };
+  let asked: { hook: Record<string, unknown>; reply: ApprovalReply }[];
+  const openAsking = async () => {
+    asked = [];
+    channel = await startHookChannel(dir, (event) => reported.push(event), (hook, reply) => asked.push({ hook, reply }));
+  };
+  /** Sends `data` on one connection without ending it, and collects what comes back until the app closes it. */
+  function hold(data: string) {
+    const received: Buffer[] = [];
+    const socket = connect(channel.endpoint, () => socket.write(data));
+    socket.on('data', (chunk) => received.push(chunk));
+    socket.on('error', () => {});
+    const closed = new Promise<string>((resolve) => socket.on('close', () => resolve(Buffer.concat(received).toString('utf8'))));
+    return { socket, closed };
+  }
+
+  it('keeps the connection open past the usual cap and sends the answer back, sealed for that request', async () => {
+    await openAsking();
+    const key = readKey(dir)!;
+    const { closed } = hold(seal(key, ask));
+    await expect.poll(() => asked).toHaveLength(1);
+    expect(asked[0].hook).toEqual(ask.hook);
+    await expect.poll(() => reported).toMatchObject([{ id: 'abc', status: 'needs-approval' }]);
+
+    await new Promise((resolve) => setTimeout(resolve, CONNECTION_TIMEOUT_MS + 200));
+    asked[0].reply.respond('allow');
+
+    const answer = await closed;
+    expect(unsealDecision(key, answer)).toEqual({ nonce: NONCE, answer: 'allow' });
+    // Sealed for its purpose: it can't be passed off as an event, nor an event as it.
+    expect(unseal(key, answer)).toBeNull();
+    expect(unsealDecision(key, seal(key, ask))).toBeNull();
+  }, 10_000);
+
+  it('tells the app when the forwarder goes before an answer (the terminal answered, or it gave up)', async () => {
+    await openAsking();
+    const { socket } = hold(seal(readKey(dir)!, ask));
+    await expect.poll(() => asked).toHaveLength(1);
+    const gone = vi.fn();
+    asked[0].reply.onGone(gone);
+
+    socket.destroy();
+
+    await expect.poll(() => gone.mock.calls.length).toBe(1);
+    asked[0].reply.respond('allow'); // Too late: nothing to send to, and no error.
+  });
+
+  it('answers no decision as an empty answer, and the forwarder is not told it went', async () => {
+    await openAsking();
+    const key = readKey(dir)!;
+    const { closed } = hold(seal(key, ask));
+    await expect.poll(() => asked).toHaveLength(1);
+    const gone = vi.fn();
+    asked[0].reply.onGone(gone);
+
+    asked[0].reply.respond(null);
+
+    expect(unsealDecision(key, await closed)).toEqual({ nonce: NONCE, answer: null });
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('sends one answer only, however often respond is called', async () => {
+    await openAsking();
+    const key = readKey(dir)!;
+    const { closed } = hold(seal(key, ask));
+    await expect.poll(() => asked).toHaveLength(1);
+
+    asked[0].reply.respond('deny');
+    asked[0].reply.respond('allow');
+    asked[0].reply.respond(null);
+
+    const lines = (await closed).split('\n').filter(Boolean);
+    expect(lines).toHaveLength(1);
+    expect(unsealDecision(key, lines[0])).toEqual({ nonce: NONCE, answer: 'deny' });
+  });
+
+  it('reads a request whose sealed line comes in two pieces, the newline only in the second', async () => {
+    await openAsking();
+    const sealed = seal(readKey(dir)!, ask);
+    const socket = connect(channel.endpoint, () => {
+      socket.write(sealed.slice(0, 20));
+      setTimeout(() => socket.write(sealed.slice(20)), 100);
+    });
+    socket.on('error', () => {});
+
+    await expect.poll(() => asked).toHaveLength(1);
+    expect(asked[0].hook).toEqual(ask.hook);
+    socket.destroy();
+  });
+
+  it('takes no decision with a malformed nonce or an answer outside the three and null', () => {
+    const key = randomBytes(32);
+    for (const decision of [
+      { nonce: 'short', answer: 'allow' },
+      { nonce: NONCE.toUpperCase(), answer: 'allow' },
+      { nonce: NONCE, answer: 'yes' },
+      { nonce: NONCE, answer: undefined },
+      { nonce: NONCE },
+    ]) {
+      expect(unsealDecision(key, sealDecision(key, decision as never)), JSON.stringify(decision)).toBeNull();
+    }
+    expect(unsealDecision(key, sealDecision(key, { nonce: NONCE, answer: null }))).toEqual({ nonce: NONCE, answer: null });
+    expect(unsealDecision(randomBytes(32), sealDecision(key, { nonce: NONCE, answer: 'allow' }))).toBeNull();
+  });
+
+  it('treats a request without a well-formed nonce as an event only, and closes at once', async () => {
+    await openAsking();
+    const { closed } = hold(seal(readKey(dir)!, { hook: { ...ask.hook, nonce: 'short' } }));
+
+    expect(await closed).toBe('');
+    expect(asked).toEqual([]);
+    await expect.poll(() => reported).toHaveLength(1);
+  });
+
+  it('closes an Approval connection at its own cap, which outlasts the forwarder\'s wait', async () => {
+    expect(APPROVAL_CONNECTION_MS).toBeGreaterThan(APPROVAL_WAIT_MS);
+    await openAsking();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { closed } = hold(seal(readKey(dir)!, ask));
+      let done = false;
+      void closed.then(() => (done = true));
+      await vi.waitFor(() => expect(asked).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(APPROVAL_CONNECTION_MS - 1);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(done).toBe(true));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
