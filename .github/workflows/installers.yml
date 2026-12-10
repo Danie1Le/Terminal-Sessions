@@ -50,12 +50,26 @@ jobs:
           # The macOS app's ad-hoc signature (electron-builder.yml) is made on a PR's build too:
           # electron-builder skips signing there by default, which leaves an app Apple silicon won't run.
           CSC_FOR_PULL_REQUEST: true
-      # The packaged app starts: run as the hook forwarder with no app running, it prints {} and exits 0.
-      - name: The packaged app runs
+      # Run as the hook forwarder with no app running, it prints {} and exits 0. This path stops before
+      # the app's own start (no lock, windows or tray), so the next step starts it for real.
+      - name: The packaged app starts as the hook forwarder
         shell: bash
         run: |
           out=$(echo '{}' | "${{ matrix.exe }}" --terminal-sessions-hook "$RUNNER_TEMP/no-channel" | tr -d '\r\n')
           test "$out" = '{}'
+      # Started for real in temp folders, hooks answered and no login item: still running 10 s later.
+      - name: The packaged app starts
+        shell: bash
+        run: |
+          home="$RUNNER_TEMP/start"
+          mkdir -p "$home/userData" "$home/claude" "$home/codex"
+          echo '{"launchAtLogin":false,"claudeHooks":false}' > "$home/userData/settings.json"
+          HOME="$home" USERPROFILE="$home" CLAUDE_CONFIG_DIR="$home/claude" CODEX_HOME="$home/codex" \
+            "${{ matrix.exe }}" --user-data-dir="$home/userData" &
+          pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
       - name: The macOS app is signed ad hoc and has no Dock icon
         if: runner.os == 'macOS'
         run: |
