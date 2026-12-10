@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -57,7 +57,8 @@ process.exit(1);`,
 beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), 'ts-start-config-'));
   cpSync(join(FIXTURES, 'claude-config'), configDir, { recursive: true });
-  scratch = mkdtempSync(join(tmpdir(), 'ts-start-'));
+  // realpath: macOS's temp folder is a link (/var -> /private/var), and a child's cwd reads as the real path.
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), 'ts-start-')));
   folder = join(scratch, 'my project');
   mkdirSync(folder);
 });

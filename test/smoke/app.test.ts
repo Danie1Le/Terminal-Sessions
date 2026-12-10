@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
@@ -20,11 +20,14 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 // may build on each other only in a SEQUENTIAL describe that says why in one line.
 let app: ElectronApplication;
 let page: Page;
-const userData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+// Every temp folder by its real path: macOS's temp folder is a link (/var -> /private/var), and the
+// app, a child's cwd and Electron's userData all read the real one (#11).
+const temp = realpathSync(tmpdir());
+const userData = mkdtempSync(join(temp, 'ts-smoke-'));
 // Every launch gets a temp Claude Code config folder and home folder, so the hook installer (#7)
 // can never reach the user's real ~/.claude/settings.json, and the Peek lists the fixture
 // sessions (#56), never the user's own.
-const claudeDir = mkdtempSync(join(tmpdir(), 'ts-smoke-claude-'));
+const claudeDir = mkdtempSync(join(temp, 'ts-smoke-claude-'));
 const claudeFile = join(claudeDir, 'settings.json');
 const fixtures = join(import.meta.dirname, '..', 'fixtures');
 cpSync(join(fixtures, 'claude-config'), claudeDir, { recursive: true });
@@ -45,10 +48,10 @@ const HOUR_MS = 3_600_000;
 freshen(join(claudeDir, 'projects', 'C--work-terminal-sessions', '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22.jsonl'), 1 * HOUR_MS);
 freshen(join(claudeDir, 'projects', 'C--work-portfolio-site', '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11.jsonl'), 3 * HOUR_MS);
 freshen(join(claudeDir, 'projects', '-home-dan-dotfiles', '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33.jsonl'), 20 * HOUR_MS);
-const home = mkdtempSync(join(tmpdir(), 'ts-smoke-home-'));
+const home = mkdtempSync(join(temp, 'ts-smoke-home-'));
 // An empty temp CODEX_HOME, so the Peek never lists the user's own Codex threads (#133); the Codex
 // describe copies the synthetic fixture threads in and takes them out again.
-const codexDir = mkdtempSync(join(tmpdir(), 'ts-smoke-codex-'));
+const codexDir = mkdtempSync(join(temp, 'ts-smoke-codex-'));
 // The pretend Claude: the fake `claude` comes first on PATH and logs every call, so a run that
 // would spend the user's tokens shows up in the log instead (spec #54: no test spends tokens).
 const fakeClaudeLog = join(home, 'fake-claude-calls.jsonl');
@@ -373,6 +376,35 @@ describe('Indicator window', () => {
     expect(Math.abs(box!.y + box!.height / 2 - height / 2)).toBeLessThanOrEqual(1);
   });
 
+  // isVisibleOnAllWorkspaces reads only "can join all Spaces"; showing over full-screen apps is checked by hand (checklist D10).
+  it.runIf(process.platform === 'darwin')('puts the Indicator and the Peek on every Space (#11)', async () => {
+    const everySpace = await app.evaluate(({ BrowserWindow }, titles) => titles.map((title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisibleOnAllWorkspaces()), [INDICATOR, PEEK]);
+    expect(everySpace).toEqual([true, true]);
+  });
+
+  // Closing a Peek the hotkey focused hides the app to give focus back (#11); the dots must stay.
+  // In a copy of its own: hiding, then showing (which activates), the shared copy unsettled later tests.
+  it.runIf(process.platform === 'darwin')('keeps the Indicator on screen while the app is hidden', async () => {
+    const dir = mkdtempSync(join(temp, 'ts-smoke-hide-'));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify(answered));
+    const copy = await launchCopy(dir);
+    try {
+      const indicatorShown = (title: string) =>
+        copy.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)?.isVisible() ?? false, title);
+      await expect.poll(() => indicatorShown(INDICATOR), { timeout: 10_000 }).toBe(true);
+      const state = await copy.evaluate(async ({ app, BrowserWindow }, title) => {
+        app.hide();
+        await new Promise((settled) => setTimeout(settled, 500));
+        return { hidden: app.isHidden(), indicator: BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisible() };
+      }, INDICATOR);
+
+      expect(state).toEqual({ hidden: true, indicator: true });
+    } finally {
+      await copy.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // The fake cursor covers cursor poll -> state machine -> page, not the real OS cursor (README manual checklist).
   it('auto-hides off to the right, then reappears when the pointer enters the hot zone', async () => {
     const indicator = page.locator('#indicator');
@@ -570,7 +602,7 @@ describe('Session list (#56)', SEQUENTIAL, () => {
   });
 
   it('says so when there are no Code sessions, and lists them again once they are back', async () => {
-    const saved = mkdtempSync(join(tmpdir(), 'ts-smoke-projects-'));
+    const saved = mkdtempSync(join(temp, 'ts-smoke-projects-'));
     cpSync(projects, saved, { recursive: true });
     rmSync(projects, { recursive: true, maxRetries: 5 });
     try {
@@ -1372,7 +1404,7 @@ describe('Status from Claude Code hooks (#6, #65)', SEQUENTIAL, () => {
   });
 
   it('when the app is not running, the forwarder passes nothing on and exits 0 at once', async () => {
-    const never = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+    const never = mkdtempSync(join(temp, 'ts-smoke-'));
     try {
       const noKey = await runHook({ session_id: 's3', hook_event_name: 'Stop' }, never);
       mkdirSync(join(never, 'hook-channel'));
@@ -1549,10 +1581,14 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
       }, PEEK),
     ).toBe(true);
 
-    // Sampled, not checked once: the close countdown is 300 ms.
+    // Sampled, not checked once: the close countdown is 300 ms. The page's thread stays shown only
+    // while the Peek stays open (a close sends it back to the list); on macOS that is what's sampled,
+    // since isVisible() there follows the window's occlusion, which flickers on the headless runner (#11).
+    const stillOpen = async () => (process.platform === 'darwin' ? peekPage().locator('#thread').isVisible() : peekVisible());
+    await expect.poll(() => peekPage().locator('#thread').isVisible(), { timeout: 2_000 }).toBe(true);
     const samples: boolean[] = [];
     for (let i = 0; i < 20; i++) {
-      samples.push(await peekVisible());
+      samples.push(await stillOpen());
       await peekPage().waitForTimeout(100);
     }
     expect(samples.every(Boolean)).toBe(true);
@@ -2929,7 +2965,7 @@ describe('Approvals from the Peek (#63)', SEQUENTIAL, () => {
   });
 
   it('gives no decision at once when the app is not running, so the terminal asks as usual', async () => {
-    const never = mkdtempSync(join(tmpdir(), 'ts-smoke-never-'));
+    const never = mkdtempSync(join(temp, 'ts-smoke-never-'));
     try {
       const { stdout, ms, code } = await hookProcess(ask('Write', { file_path: 'e.txt' }), never, asTerminal).done;
       expect(stdout.trim()).toBe('{}');
@@ -3169,12 +3205,14 @@ function invokeAs(app: ElectronApplication, page: string, channel: string, value
 describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
   // A second copy with a userData folder of its own runs beside the first, which holds the default
   // hotkey, so this copy finds it taken, as if another app held it.
-  const otherUserData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+  const otherUserData = mkdtempSync(join(temp, 'ts-smoke-'));
   let other: ElectronApplication;
 
   writeFileSync(join(otherUserData, 'settings.json'), JSON.stringify(answered));
 
   const launchOther = () => launchCopy(otherUserData);
+  // macOS gives a chord to every app that registers it, so a chord another app holds can't be seen there (#11).
+  const canSeeTakenChord = process.platform !== 'darwin';
 
   /** The latest tray menu the other copy built. */
   const trayLabels = () =>
@@ -3185,7 +3223,7 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
     rmSync(otherUserData, { recursive: true, force: true });
   });
 
-  it('keeps working without a hotkey when another app holds it, and says so in the tray', async () => {
+  it.skipIf(!canSeeTakenChord)('keeps working without a hotkey when another app holds it, and says so in the tray', async () => {
     other = await launchOther();
 
     await expect
@@ -3195,14 +3233,20 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
   });
 
   it('changes the hotkey from Settings, saves it, and drops the tray note', async () => {
+    if (!other) {
+      other = await launchOther(); // macOS: the test before, which launches it, doesn't run.
+      await expect.poll(trayLabels, { timeout: 5_000 }).toContain('Settings…');
+    }
     await openSettings(other);
     const settings = await windowOf(other, 'settings.html');
-    await expect.poll(() => settings.locator('#hotkey').textContent()).toBe('None');
+    await expect.poll(() => settings.locator('#hotkey').textContent()).toBe(canSeeTakenChord ? 'None' : 'CmdShiftSpace');
 
     // The first copy holds this one: refused, with the reason, and nothing saved.
-    await settings.locator('#hotkey').click();
-    await settings.keyboard.press('Control+Shift+Space');
-    await expect.poll(() => settings.locator('#hotkey-status').textContent()).toMatch(/Space is in use by another app$/);
+    if (canSeeTakenChord) {
+      await settings.locator('#hotkey').click();
+      await settings.keyboard.press('Control+Shift+Space');
+      await expect.poll(() => settings.locator('#hotkey-status').textContent()).toMatch(/Space is in use by another app$/);
+    }
 
     await settings.locator('#hotkey').click();
     await settings.keyboard.press('Control+Alt+Shift+F9');
@@ -3230,8 +3274,11 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
       expect(await invokeAs(other, 'settings.html', 'settings:choose-hotkey', 'Control+Alt+K')).toBe('refused');
     }
     expect(await holdsF9()).toBe(true);
+  });
 
-    // Another app takes the chord while it is let go: cancelling says the hotkey is off, here and in the tray.
+  it.skipIf(!canSeeTakenChord)('says the hotkey is off when another app takes the chord while recording, and Esc cancels', async () => {
+    const settings = await windowOf(other, 'settings.html');
+    const holdsF9 = () => other.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+F9'));
     await settings.locator('#hotkey').click();
     await expect.poll(holdsF9).toBe(false);
     expect(await app.evaluate(({ globalShortcut }) => globalShortcut.register('Control+Alt+Shift+F9', () => {}))).toBe(true);
@@ -3259,7 +3306,7 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
 // Sequential: each test goes on from the fresh copy, and the answer, the test before left.
 describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   // A fresh install of its own beside the first copy; both point at the temp Claude Code settings.
-  const freshData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+  const freshData = mkdtempSync(join(temp, 'ts-smoke-'));
   let fresh: ElectronApplication;
   const before = `${JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }, null, 2)}\n`;
 
@@ -3550,7 +3597,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
 // Sequential: one install from before #62 is asked, put off, quit on, asked again, then says yes.
 describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   // An install of its own whose yes came before SessionStart was installed, in the temp Claude config.
-  const oldData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+  const oldData = mkdtempSync(join(temp, 'ts-smoke-'));
   let old: ElectronApplication | undefined;
   let claudeBefore: string | null;
   const hook = (extra: object = {}) => ({
@@ -3797,9 +3844,9 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       await expect.poll(peekVisible, { timeout: 3_000 }).toBe(false);
       await pick(theme);
 
-      // Every themed page, at once.
-      expect(await themeOf(page)).toBe(theme);
-      expect(await themeOf(settingsPage())).toBe(theme);
+      // Every themed page, at once (each hears it in its own message, so none waits on a restart).
+      await expect.poll(() => themeOf(page), { timeout: 2_000 }).toBe(theme);
+      await expect.poll(() => themeOf(settingsPage()), { timeout: 2_000 }).toBe(theme);
       expect(await settingsPage().getByRole('radio', { name: look.label }).isChecked()).toBe(true);
       expect(await groundOf(peekPage())).toBe(look.ground);
       expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(look.card);
@@ -3820,7 +3867,9 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(await statusDots(peekPage(), 'boxShadow')).toEqual({ working: EDGE, 'needs-approval': EDGE, done: EDGE });
       expect(await page.$eval('#card .status-dot', (dot) => getComputedStyle(dot).boxShadow)).toBe(EDGE);
       expect(await settingsPage().$$eval('.sample .status-dot', (dots) => dots.map((dot) => getComputedStyle(dot).boxShadow))).toEqual(Array(3).fill(['none', 'none', EDGE]).flat());
-      expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe('rgba(22, 22, 24, 0.92)');
+      // See-through but for Reduce transparency or Increase contrast, which make it opaque (tokens.css); the macOS runner has one on.
+      const opaque = await page.evaluate(() => matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches);
+      expect(await page.$eval('#indicator .dots', (dots) => getComputedStyle(dots).backgroundColor)).toBe(opaque ? 'rgb(22, 22, 24)' : 'rgba(22, 22, 24, 0.92)');
       // The Indicator window stays see-through away from the strip and the card.
       expect((await capture(INDICATOR, null, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 })).alpha).toBe(0);
 
@@ -3948,7 +3997,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
 describe('No request to claude.ai (#61)', () => {
   beforeAll(async () => {
     // The consent window: a fresh install of its own asks on start. Quitting it is no answer.
-    const freshData = mkdtempSync(join(tmpdir(), 'ts-smoke-'));
+    const freshData = mkdtempSync(join(temp, 'ts-smoke-'));
     const fresh = await launchCopy(freshData);
     await windowOf(fresh, 'consent.html', 10_000);
     await fresh.close();
