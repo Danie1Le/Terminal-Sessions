@@ -25,9 +25,10 @@ childProcess.spawn = function (command, args = [], options = {}) {
 };
 
 /**
- * Ends every fake claude still running, with all it started (a hook still waiting, holding the run's
- * folder open on Windows), and resolves once they are gone: a test that failed mid-run must leave
- * nothing that blocks the next one's cleanup.
+ * Ends every fake claude still running and resolves once they are gone (or 5 s pass): a test that
+ * failed mid-run must leave nothing that blocks the next one's cleanup. On Windows, taskkill /T ends
+ * what each started too (a hook still waiting holds the run's folder open there, so rmdir fails with
+ * EBUSY); elsewhere only the fake claude itself is killed, as a folder in use can still be removed.
  */
 globalThis.killClaudeRuns = () =>
   Promise.all(

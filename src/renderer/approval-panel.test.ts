@@ -256,6 +256,30 @@ describe('the Approval panel (#63)', () => {
     expect(elements.allow.disabled).toBe(false);
   });
 
+  it.each([
+    ['the Peek closing', 'closed'],
+    ['the page being hidden', 'visibilitychange'],
+    ['the window losing focus', 'blur'],
+  ] as const)('never answers with the release of a press that began before %s let it go', async (_, letGo) => {
+    const { peek, panel, push, page, click, arm, peekIs } = setUp();
+    peekIs('open-focused');
+    panel.show(shown());
+    page.fire('pointerdown');
+    if (letGo === 'closed') peekIs('closed');
+    else page.fire(letGo);
+    vi.advanceTimersByTime(ARM_MS * 2);
+    push([bash]);
+    arm();
+    page.fire('pointerup');
+    click('allow'); // The click that stale press brings on its release.
+    expect(peek.answer).not.toHaveBeenCalled();
+    await flush();
+    page.fire('pointerdown');
+    page.fire('pointerup');
+    click('allow'); // A press of its own, later.
+    expect(peek.answer).toHaveBeenCalledWith({ id: bash.id, answer: 'allow' });
+  });
+
   it('keeps a key held while the Peek stays open: its focus changing alone lets nothing go', () => {
     const { panel, push, page, elements, arm, peekIs } = setUp();
     peekIs('open-unfocused');
