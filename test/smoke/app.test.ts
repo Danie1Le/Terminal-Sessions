@@ -119,16 +119,28 @@ const windowOf = (copy: ElectronApplication, name: string, timeout = 5_000) =>
     { timeout },
   );
 
-/** State of the window whose page has this title, read in the main process. */
+/**
+ * State of the window whose page has this title, read in the main process. On macOS, whether it is
+ * shown comes from the app's own show and hide calls (menu-entry.cjs): isVisible() there reads the
+ * window's occlusion too, inverted, so it says false for a shown window whenever macOS reports it on
+ * screen (Electron 45 NativeWindowMac::IsVisible, #155).
+ */
 function windowState(title: string) {
   return app.evaluate(({ BrowserWindow }, title) => {
     const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title);
     if (!w) throw new Error(`no window titled ${title}`);
-    return { visible: w.isVisible(), focused: w.isFocused() };
+    const { shownByApp } = globalThis as unknown as { shownByApp: (w: Electron.BrowserWindow) => boolean };
+    return { visible: process.platform === 'darwin' ? shownByApp(w) && !w.isMinimized() : w.isVisible(), focused: w.isFocused() };
   }, title);
 }
 
 const peekVisible = async () => (await windowState(PEEK)).visible;
+/** How many times the app has shown the Peek since it started (menu-entry.cjs). */
+const peekShows = () =>
+  app.evaluate(({ BrowserWindow }, title) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+    return (globalThis as unknown as { showsOf: (w: Electron.BrowserWindow) => number }).showsOf(w);
+  }, PEEK);
 
 /** Presses a key in the Peek's page, as the keyboard would. */
 function pressInPeek(key: string) {
@@ -213,9 +225,22 @@ async function moveCursorOntoIndicator(selector = '#indicator') {
   await moveCursor(offset + box.x + box.width / 2, box.y + box.height / 2);
 }
 
-/** Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. */
+/**
+ * Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. A Peek
+ * already open is held instead, by resting the cursor on its dots: moving away first starts its
+ * 250 ms close countdown, which a slow runner lost to the steps below, so it closed (and reopened)
+ * under the test's next click (#155). It counts as held once it has outlasted that countdown
+ * without being shown again; else it is let close, and opened afresh.
+ */
 async function hoverIndicatorUntilPeekOpens(edge: Edge = currentEdge()) {
+  if (await peekVisible()) {
+    const shows = await peekShows();
+    await moveCursorOntoIndicator();
+    await new Promise((resolve) => setTimeout(resolve, 400)); // PEEK_CLOSE_GRACE_MS and a few pointer polls.
+    if ((await peekVisible()) && (await peekShows()) === shows) return;
+  }
   await moveCursorAway();
+  await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   await touchEdge(edge);
   // Wait for a pointer sample to see the edge: the hidden Indicator can't be rested on.
   await expect.poll(() => page.locator('#indicator').getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
@@ -308,25 +333,18 @@ const diag = (line: string) => process.env.DIAG_LOG && appendFileSync(process.en
 beforeEach(({ task }) => void diag(`START ${task.name}`));
 afterEach(({ task }) => void diag(`END ${task.result?.state} ${task.name}`));
 
-// A failed test can leave the app where no test starts from: the Peek open on a thread or a search
-// (Esc steps back one level at a time) or summoned by the hotkey (no pointer closes it), the app's
-// cursor on the dots, or the app closed mid-restart. Put it back, so one failure fails only its
-// own test (#97). A passing test is left as it ended: a SEQUENTIAL describe's next test may go on
-// from there. The cursor always moves away, whatever the Esc presses did.
+// A failed test can leave the app where no test starts from: the Peek open on a thread, a search or
+// a form, summoned by the hotkey, a main-process function swapped for a stand-in, a Status set, the
+// app's cursor on the dots, or the app closed mid-restart. Esc presses put back only some of that,
+// and on macOS they checked a visibility that isn't the app's (#155), so one failure failed every
+// test after it. A failed test restarts the app instead, on the same settings and files, so it fails
+// only itself (#97). A passing test is left as it ended: a SEQUENTIAL describe's next test may go on
+// from there.
 afterEach(async ({ task }) => {
   if (task.result?.state !== 'fail') return;
-  if (appClosed) return launch();
-  try {
-    // Thread, then search, then the list, then out: four presses at most, each checked.
-    for (let press = 0; press < 4 && (await peekVisible()); press++) {
-      await pressInPeek('Escape');
-      await new Promise((resolve) => setTimeout(resolve, 300)); // Its hide starts on the next view.
-    }
-  } finally {
-    await moveCursorAway();
-  }
-  await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-});
+  if (!appClosed) await app.close();
+  await launch();
+}, 30_000);
 
 afterAll(async () => {
   await app?.close();
@@ -3064,6 +3082,38 @@ describe('Background behaviour (#10)', () => {
     }, INDICATOR);
     expect(restored.indicator).toMatchObject({ y: restored.workArea.y, height: restored.workArea.height });
     expect(side(restored.indicator)).toBe(side(restored.workArea));
+  });
+
+  // The macOS Dock resizes as an app with a Dock icon starts or quits; on the hosted runner each hook's
+  // forwarder did that, and the work area went 674 <-> 675 px tall under an open Peek, closing it (#155).
+  it('keeps an open Peek open, moved in place, when only the work area changes (the Dock or taskbar)', async () => {
+    await hoverIndicatorUntilPeekOpens();
+    const shows = await peekShows();
+    /** Emits a work-area-only change, as Electron reports one, to `height` px shorter than the real work area. */
+    const shrinkWorkArea = (by: number) =>
+      app.evaluate(({ BrowserWindow, screen }, [by, title]) => {
+        const real = screen.getPrimaryDisplay.bind(screen);
+        const display = real();
+        const workArea = { ...display.workArea, height: display.workArea.height - (by as number) };
+        screen.getPrimaryDisplay = () => ({ ...real(), workArea });
+        screen.emit('display-metrics-changed', {}, screen.getPrimaryDisplay(), ['workArea']);
+        screen.getPrimaryDisplay = real;
+        return { workArea, peek: BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getBounds() };
+      }, [by, PEEK] as const);
+    try {
+      const moved = await shrinkWorkArea(1);
+      expect(moved.peek).toEqual(peekOn(currentEdge(), moved.workArea));
+      // Sampled over longer than the close grace, with the pointer still on the dots.
+      for (let i = 0; i < 6; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(await peekVisible()).toBe(true);
+      }
+      expect(await peekShows()).toBe(shows); // Never hidden and shown again.
+    } finally {
+      await shrinkWorkArea(0);
+    }
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   });
 
   it('quits a second launch at once, leaving the running copy alone', async () => {
