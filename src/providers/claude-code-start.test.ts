@@ -119,7 +119,7 @@ describe('Claude Code Provider: start (#64)', () => {
     const run = claude.start(ID, folder, 'Write the README\nwith a usage section', () => {});
     const starting = (await claude.list()).find(({ id }) => id === ID);
 
-    expect(starting).toMatchObject({ id: ID, provider: 'Claude Code', mark: 'CC', title: 'Write the README with a usage section', project: 'my project', replying: true, problem: null });
+    expect(starting).toMatchObject({ id: ID, provider: 'Claude Code', mark: 'CC', title: 'Write the README with a usage section', project: 'my project', replying: true, problem: null, canReply: false, canAnswer: true });
     expect(await run).toBeNull();
     const listed = (await claude.list()).find(({ id }) => id === ID);
     expect(listed).toMatchObject({ replying: false, canReply: true });
