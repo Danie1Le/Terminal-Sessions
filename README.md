@@ -12,7 +12,7 @@ Terminal-Sessions gets Code session Status from Claude Code [command hooks](http
 - **Don't add** adds nothing (if any of Terminal-Sessions' entries are already there, an earlier version's included, it takes exactly those out), and the app works as before; Code sessions on this computer just don't color the dots. Closing the window or pressing Esc is the same as Don't add, so it isn't asked again; turn the hooks on later in Settings. Quitting the app while it is open isn't an answer: it asks again next start. Using the Settings switch while it is open answers it.
 - Settings… in the tray has a **Code session Status** switch showing whether the entries are in the file now: off removes exactly these entries (an earlier version's too) and nothing else; on adds them (also back after you deleted them by hand). If a start can't bring them up to date, or take an earlier version's out, Settings says why, and the tray menu and tooltip say `Code session hooks: couldn’t update your Claude Code settings (see Settings)` until it is fixed.
 - If the file isn't plain JSON (comments, trailing commas or a typo) or is read-only, nothing is written and the window or Settings says so.
-- Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries, forgets your answer so a reinstall asks again, and quits; exit code 1 with the reason if it couldn't): `npx electron . --remove-hooks` from a checkout. The packaged installers ([#11](https://github.com/Danie1Le/Terminal-Sessions/issues/11)) will run it on uninstall; until then, do it yourself, or Claude Code reports the hooks as failed once the app is gone. A running copy's Settings switch reads the file again when its window gains focus, so it shows Off after this.
+- Before deleting the app, turn the switch off, or run it once with `--remove-hooks` (it removes the entries, forgets your answer so a reinstall asks again, and quits; exit code 1 with the reason if it couldn't): `npx electron . --remove-hooks` from a checkout. The Windows uninstaller runs it for you (see [Install](#install)); on macOS, run it before you drag the app to the Trash, or Claude Code reports the hooks as failed once the app is gone. A running copy's Settings switch reads the file again when its window gains focus, so it shows Off after this.
 
 The entries, for a packaged app on Windows (from a checkout, `command` is `node_modules\electron\dist\electron.exe` and `args` starts with the built `dist\main.js`; the consent window shows the exact ones). Each runs the program directly with its `args`, with no shell in between:
 
@@ -83,6 +83,20 @@ npm install
 npm start
 ```
 
+## Install
+
+`npm run dist` builds this computer's installers into `release/` (`npm run dist:win` and `npm run dist:mac` name the OS; each builds on its own OS only). The **Installers** workflow builds both on GitHub's Windows and macOS runners and keeps them as workflow artifacts (run it from the Actions tab, or push a `v*` tag); nothing is published as a release.
+
+- Windows: `Terminal-Sessions-<version>-win-x64.exe`, a one-click installer for your account only: it installs to `%LOCALAPPDATA%\Programs\terminal-sessions`, asks for no administrator rights, adds a Start menu and desktop shortcut, and starts nothing by itself. Uninstall it from Settings ▸ Apps: before removing the files, the uninstaller runs the app with `--remove-hooks`, which takes Terminal-Sessions' entries out of your Claude Code settings (it says so if it couldn't). An update over an older version keeps them.
+- macOS: `Terminal-Sessions-<version>-mac-arm64.dmg` (Apple silicon) and `-mac-x64.dmg` (Intel), each also as a `.zip`. Open the dmg and drag the app to Applications. It is a menu-bar app, with no Dock icon. To uninstall, first run `/Applications/Terminal-Sessions.app/Contents/MacOS/Terminal-Sessions --remove-hooks` in Terminal (or turn Code session Status off in Settings), then quit it and move it to the Trash.
+
+The builds are **unsigned** (no code-signing certificate), so each OS warns on first open:
+
+- Windows SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
+- macOS Gatekeeper says the app "cannot be opened because Apple cannot check it for malicious software" (it carries only an ad-hoc signature, which Apple silicon needs to run it at all). Right-click (or Control-click) the app in Applications, choose **Open**, then **Open** again; on macOS 15 and later, open System Settings ▸ Privacy & Security and click **Open Anyway** after the first try.
+
+An installed app registers itself to launch at login on its first start (tray ▸ Launch at login turns it off). It keeps its settings in the same userData folder as `npm start` (`%APPDATA%\terminal-sessions`, `~/Library/Application Support/terminal-sessions`), and its Claude Code hook entries name the installed executable, which each start keeps up to date.
+
 ## Test
 
 ```sh
@@ -145,3 +159,4 @@ The Theme (#59), by hand:
 - `src/renderer/` the Indicator page, the Peek's Session list, the Settings page; the list's 48-hour rule and counts (`listing.ts`) and the Done-read rule (`list-state.ts`), which live here on the wall clock, beside what they draw (#60); `status-dot.css` (every Status dot beside words), `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the three Themes' tokens for the Peek, the Done card and Settings; their fonts are bundled in `assets/fonts`, each with its upstream licence; `SOURCES.md` there says where each came from).
 - `test/smoke/` the one end-to-end test that launches the app.
 - `test/fixtures/` the pretend Claude: a fixture Claude config folder and a fake `claude` program.
+- `electron-builder.yml` the installers (`npm run dist`), and `build/installer.nsh` the Windows uninstaller's `--remove-hooks` step.
