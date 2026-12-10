@@ -352,6 +352,52 @@ describe('Codex Provider: thread', () => {
   });
 });
 
+/**
+ * A zstd frame that decompresses to `bytes` of 'x' from 4 bytes per 128 KiB (RLE blocks, RFC 8878):
+ * a "zstd bomb", made here rather than kept as a fixture.
+ */
+function zstdBomb(bytes: number): Buffer {
+  const BLOCK = 128 * 1024;
+  const blocks = Math.ceil(bytes / BLOCK);
+  // Magic number, a frame header with no content size or checksum, and a 128 KiB window.
+  const parts = [Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38])];
+  for (let i = 0; i < blocks; i++) {
+    const header = (BLOCK << 3) | (1 << 1) | (i === blocks - 1 ? 1 : 0); // Block size, RLE, last block.
+    parts.push(Buffer.from([header & 0xff, (header >> 8) & 0xff, (header >> 16) & 0xff, 0x78]));
+  }
+  return Buffer.concat(parts);
+}
+
+describe('Codex Provider: a compressed file that decompresses past the cap', () => {
+  const TOO_LARGE = 'This session’s file is too large to read';
+
+  it('stops decompressing past 64 MiB: its row and Thread say it is too large', async () => {
+    mkdirSync(day('2026-12-09'), { recursive: true });
+    writeFileSync(`${rollout(E)}.zst`, zstdBomb(1024 * 1024 * 1024)); // 32 KB on disk, 1 GiB decompressed.
+    const provider = createCodexProvider(home);
+
+    expect((await provider.list()).find(({ id }) => id === E)).toMatchObject({ title: 'Untitled session', problem: TOO_LARGE, replying: null });
+    expect(await provider.thread(E)).toEqual({ items: [], earlier: false, problem: TOO_LARGE });
+  });
+
+  it('never decompresses it again until it changes', async () => {
+    mkdirSync(day('2026-12-09'), { recursive: true });
+    writeFileSync(`${rollout(E)}.zst`, zstdBomb(80 * 1024 * 1024));
+    const provider = createCodexProvider(home);
+    await provider.list();
+    const once = vi.mocked(createZstdDecompress).mock.calls.length;
+
+    await provider.list();
+    await provider.thread(E);
+    await provider.thread(E);
+    expect(createZstdDecompress).toHaveBeenCalledTimes(once);
+
+    utimesSync(`${rollout(E)}.zst`, new Date('2026-12-09T09:00:00Z'), new Date('2026-12-09T09:00:00Z'));
+    await provider.thread(E);
+    expect(createZstdDecompress).toHaveBeenCalledTimes(once + 1);
+  });
+});
+
 describe('Codex Provider: cost of a list', () => {
   it('decompresses a compressed rollout once, until its size or modified time changes', async () => {
     const provider = createCodexProvider(home);
