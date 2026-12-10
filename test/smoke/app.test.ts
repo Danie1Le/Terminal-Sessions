@@ -6,7 +6,7 @@ import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -318,24 +318,21 @@ async function launch() {
     screen.getCursorScreenPoint = () => (globalThis as { fakeCursor?: Electron.Point }).fakeCursor ?? real();
   });
   await moveCursorAway();
-  // The window is shown on ready-to-show; wait so it has painted before we inspect it. Not
-  // vi.waitFor's default 1 s: the macOS runner took 3 s from ready to showing it (#155).
+  // The window is shown on ready-to-show; wait so it has painted before we inspect it, and for the
+  // Peek's page, whose title names the window the tests find it by. Not vi.waitFor's default 1 s:
+  // the macOS runner took 3 s from ready to showing the Indicator, and the Peek came later (#155).
   await vi.waitFor(
     async () => {
       page = app.windows().find((p) => p.url().endsWith('indicator.html'))!;
       if (!page || !(await windowState(INDICATOR)).visible) throw new Error('Indicator not shown yet');
+      const peekLoaded = await app.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().some((w) => w.getTitle() === title), PEEK);
+      if (!peekLoaded) throw new Error('Peek page not loaded yet');
     },
     { timeout: 10_000 },
   );
 }
 
 beforeAll(() => launch());
-
-// TEMPORARY (#155): test boundaries in the diagnostics log.
-const diag = (line: string) => process.env.DIAG_LOG && appendFileSync(process.env.DIAG_LOG, `${new Date().toISOString()} [test] ${line}
-`);
-beforeEach(({ task }) => void diag(`START ${task.name}`));
-afterEach(({ task }) => void diag(`END ${task.result?.state} ${task.name}`));
 
 // A failed test can leave the app where no test starts from: the Peek open on a thread, a search or
 // a form, summoned by the hotkey, a main-process function swapped for a stand-in, a Status set, the
@@ -2408,8 +2405,11 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     expect(await pendingSteps()).toEqual([]);
 
     // A crash midway, after its start and prompt hooks, as the real claude's would send them; a
-    // crash sends no SessionEnd, yet the app's own claude has exited, so it is released and Idle.
-    setMode({ mode: 'crash', delayMs: 1_500 });
+    // crash sends no SessionEnd, yet the app's own claude has exited, so it is released and Idle. It
+    // crashes when told, not after a set time: the two hooks took longer than 1.5 s on the macOS runner (#155).
+    const crashNow = join(home, 'crash-now');
+    rmSync(crashNow, { force: true });
+    setMode({ mode: 'crash', untilFile: crashNow });
     await peekPage().locator('#back').click();
     await openThread(REPLY.title);
     const call = calls().length + 1;
@@ -2420,6 +2420,7 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     await peekPage().locator('#back').click();
     await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 3_000 }).toBe('working');
 
+    writeFileSync(crashNow, '');
     await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 5_000 }).toBe('idle');
     await row(REPLY.title).click();
     expect(await replyNote()).toBe('Claude Code stopped before it was done (exit code 3)');
@@ -3377,8 +3378,11 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   const savedChoice = () => JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')).claudeHooks;
   /** Our handlers in the Claude Code settings: each runs the forwarder (#65). */
   const ourHandlers = () => readFileSync(claudeFile, 'utf8').match(/"--terminal-sessions-hook"/g) ?? [];
-  /** Clicks a consent button that closes the window: in page, as Playwright's click fails if the page closes under it. */
-  const answer = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
+  /**
+   * Clicks a consent button that closes the window: in page, as Playwright's click fails if the page
+   * closes under it, and just after the evaluate returns, which the closing page beat on the macOS runner (#155).
+   */
+  const answer = (consent: Page, button: string) => consent.evaluate((button) => void setTimeout(() => document.querySelector<HTMLElement>(button)!.click()), button);
 
   afterAll(async () => {
     await fresh?.close();
@@ -3682,8 +3686,11 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   )}\n`;
   const consentOpen = () => old!.windows().some((p) => p.url().endsWith('consent.html'));
   const saved = () => JSON.parse(readFileSync(join(oldData, 'settings.json'), 'utf8'));
-  /** Clicks a consent button that closes the window, in page (Playwright's click fails if the page closes under it). */
-  const answer = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
+  /**
+   * Clicks a consent button that closes the window: in page, as Playwright's click fails if the page
+   * closes under it, and just after the evaluate returns, which the closing page beat on the macOS runner (#155).
+   */
+  const answer = (consent: Page, button: string) => consent.evaluate((button) => void setTimeout(() => document.querySelector<HTMLElement>(button)!.click()), button);
 
   beforeAll(() => {
     claudeBefore = existsSync(claudeFile) ? readFileSync(claudeFile, 'utf8') : null;
