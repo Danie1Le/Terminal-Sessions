@@ -7,6 +7,7 @@ import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/o
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
 import { IPC, type FolderChoice, type HotkeyStatus, type PageRect, type ReplyUpdate, type Started } from '../shared/ipc';
 import type { SessionSummary, ThreadItem } from '../providers/provider';
+import { isApprovalChoice } from '../shared/approval';
 import { isSessionId } from '../shared/session-id';
 import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
@@ -14,6 +15,8 @@ import { watchDisplays } from './display-events';
 import { quitOnStopSignal } from './stop-signals';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { folderProblem, normalFolder } from './folder-choice';
+import { createApprovals } from './approvals';
+import { approvalWiring } from './approval-wiring';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
@@ -112,11 +115,12 @@ else app.whenReady().then(() => {
   // The windows are destroyed while the app quits; nothing may draw into or measure them after.
   let quitting = false;
   app.on('before-quit', () => {
+    quitting = true;
     tray?.destroy();
+    approvals.clear(); // Each waiting hook gets no decision: the terminal asks as usual.
     hookChannel?.close();
     stopWatchingSessions();
     stopReplies.abort();
-    quitting = true;
     clearInterval(pointerPoll);
     clearTimeout(wakeTimer);
   });
@@ -204,6 +208,13 @@ else app.whenReady().then(() => {
   onValidFrom(IPC.draft, peek.webContents, isBoolean, (held) => dispatch({ type: 'draftChanged', empty: !held }));
   handleFrom(IPC.openClaude, peek.isPage, isUndefined, () => openClaudeApp((url) => shell.openExternal(url)));
 
+  // Approvals answered from the Peek (#63, ADR 0003): each one a blocking PermissionRequest hook of a
+  // session run in a terminal sent, held while its forwarder waits. The page gets the list each time
+  // it changes, and sends back an answer only from a click; each one-time id takes one answer.
+  const approvals = createApprovals({ onChange: () => !quitting && peek.showApprovals(approvals.list()) });
+  const approvalHooks = approvalWiring({ approvals, listed: () => listed, dispatch });
+  handleFrom(IPC.answer, peek.isPage, isApprovalChoice, approvalHooks.answer);
+
   /** Feeds one event to the state machine and draws the result. */
   function dispatch(event: OverlayEvent) {
     if (!replying.heard(event)) return; // A finished reply's late hook: its Working is gone already.
@@ -258,7 +269,7 @@ else app.whenReady().then(() => {
   // else still works; the tray says why the dots never change. Nothing else can be listening in its
   // place: the forwarder seals every message with this start's key.
   const channelFolder = path.join(app.getPath('userData'), 'hook-channel');
-  startHookChannel(channelFolder, dispatch).then(
+  startHookChannel(channelFolder, approvalHooks.onEvent, approvalHooks.onApproval).then(
     (channel) => (quitting ? channel.close() : (hookChannel = channel)),
     (error: Error) => {
       console.warn('Could not open the Claude Code hook channel:', error);

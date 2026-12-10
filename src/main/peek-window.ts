@@ -8,6 +8,7 @@ import { themeArgs, type Theme } from '../shared/themes';
 import { onSignalFrom } from './ipc-input';
 import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
+import type { Approval } from '../shared/approval';
 /** Window opacity: spec #1 asks for 85-90% opaque when idle, fully opaque while hovered or typed in. */
 const OPACITY = { idle: 0.88, active: 1 } as const;
 /**
@@ -25,7 +26,7 @@ const FRAME_MS = 16;
  * `render` shows it without taking keyboard focus, so hovering never steals typing from the active
  * app; only the hotkey (#5) focuses it. What happens in it (focus, Esc) is reported to `dispatch` as
  * Overlay events; main.ts hit-tests the pointer against the same placement. `place` moves it to
- * another edge or display while it is closed (#18, #10). `showSessions` draws the latest list.
+ * another edge or display while it is closed (#18, #10). `showSessions` draws the latest list, `showApprovals` the Approvals waiting (#63).
  * `isPage` tells its page's IPC apart from any other page's. Its page starts in `theme` (#59).
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void, theme: Theme) {
@@ -60,13 +61,21 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   /** The latest view, sent again on (re)load: the page colours each row by its Status and opens the card's session (#60). */
   let view: OverlayView | null = null;
   const sendView = () => view && !win.isDestroyed() && win.webContents.send(IPC.view, view);
+  /** The Approvals the app holds for the Peek to answer (#63), sent again on (re)load. */
+  let approvals: Approval[] = [];
+  const sendApprovals = () => !win.isDestroyed() && win.webContents.send(IPC.approvals, approvals);
   win.webContents.on('did-finish-load', () => {
     sendSessions();
     sendView();
+    sendApprovals();
   });
   function showSessions(next: SessionSummary[]) {
     sessions = next;
     sendSessions();
+  }
+  function showApprovals(next: Approval[]) {
+    approvals = next;
+    sendApprovals();
   }
 
   // Alt+F4 (Windows) or Cmd+W (macOS) would destroy the Peek for good, so a close outside quitting
@@ -152,5 +161,5 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   const isPage = isPageOf(() => win);
 
   // The window itself: the parent the folder dialog opens over (#64).
-  return { window: win, webContents: win.webContents, render, place, focus, showSessions, isPage };
+  return { window: win, webContents: win.webContents, render, place, focus, showSessions, showApprovals, isPage };
 }
