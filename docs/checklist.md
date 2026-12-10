@@ -10,7 +10,9 @@ temporary userData folder, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` holding copies o
 the fake `claude` on `PATH`, and real OS key presses and mouse moves where the item says so. The
 installer items ran the built `Terminal-Sessions-0.1.0-win-x64.exe` for real.
 
-Totals for the last run: **46 pass, 0 fail, 17 needs Daniel**.
+Totals for the last run: **47 pass, 0 fail, 20 needs Daniel** (K1 and D1–D19, tracked in #147).
+
+Out of scope: #11's "sign-in persists". The Peek no longer embeds claude.ai (#54, ADR 0002), so there is no sign-in to keep.
 
 ## First run and hooks
 
@@ -27,11 +29,12 @@ Totals for the last run: **46 pass, 0 fail, 17 needs Daniel**.
 | --- | --- | --- | --- |
 | I1 | The Indicator sits at the right edge, centred in the work area | Fresh install: the dots are on the right edge, halfway down. | Pass, scripted |
 | I2 | It hides about 4 s after start; the edge brings it back; it hides ~4 s after leaving | Watch it go; touch the right edge; move away and time it. | Pass, scripted (3.9 s) |
-| I3 | A quick pass over the dots doesn't open the Peek; resting ~300 ms does, without taking focus | Sweep across the dots, then rest on them while typing in another app: the Peek opens and your typing still goes to that app. | Pass, scripted |
+| I3 | A quick pass over the dots doesn't open the Peek; resting ~300 ms does, without taking focus | Sweep across the dots, then rest on them while typing in another app: the Peek opens and your typing still goes to that app. | Pass, scripted with the app's test pointer; the foreground window stayed the same |
 | P1 | The Peek turns fully opaque while hovered | Rest the pointer in the Peek. | Pass, scripted |
 | P2 | Moving out closes the Peek; resting on the dots opens it again on the list | | Pass, scripted |
 | P3 | Alt+F4 hides the Peek rather than destroying it | Open it by the hotkey, press Alt+F4, open it again. | Pass, scripted |
-| R1 | The real mouse on the edge, then resting on the dots, opens the Peek and the app in front keeps focus | Use the mouse, not a script. | Pass, scripted with real OS mouse moves |
+| R1 | The OS pointer on the edge, then resting on the dots, opens the Peek and the app in front keeps focus | Move the pointer itself (not the app's test pointer) to the edge, then onto the dots. | Pass, scripted with OS pointer moves (`SetCursorPos`) |
+| C1 | Clicks away from the dots go through the Indicator's window to the app underneath | Put a window under the right edge and click near the top of the edge, away from the dots: that window gets the click. | Pass on Windows, scripted with a real OS click on a window of our own; macOS: D19 |
 
 ## Session list and Threads
 
@@ -57,7 +60,7 @@ Totals for the last run: **46 pass, 0 fail, 17 needs Daniel**.
 
 | # | Behaviour | How to check | Result |
 | --- | --- | --- | --- |
-| K1 | Ctrl+Shift+Space opens the Peek focused; again closes it and gives focus back | Type in Notepad, press the chord, Tab into the list, press it again, keep typing: the text lands in Notepad. | Pass for an ordinary window in front (scripted, OS key events, a window of our own). Not shown with the Claude app in front: there the hidden Peek still read as the foreground window afterwards; see D1. |
+| K1 | Ctrl+Shift+Space opens the Peek focused; again closes it and gives focus back | Type in Notepad, press the chord, Tab into the list, press it again, keep typing: the text lands in Notepad. | Needs Daniel (possible bug). Scripted with OS key events, focus came back to a window of our own, but with the Claude app in front the hidden Peek still read as the foreground window afterwards. D1 checks it with a real keyboard; if it fails there, it is a bug. |
 | K2 | Esc closes a Peek the hotkey opened | | Pass, scripted |
 | K3 | Settings records a new hotkey; the new chord works and the old one doesn't | Tray ▸ Settings…, click the field, press Ctrl+Alt+Shift+K. | Pass, scripted |
 
@@ -79,7 +82,7 @@ Totals for the last run: **46 pass, 0 fail, 17 needs Daniel**.
 | --- | --- | --- | --- |
 | G1 | Reply from the Peek to a Code session run in a terminal that no process holds: Working, then Done | Run `claude` in a terminal, exit, then reply from its Thread. | Pass, scripted with the fake `claude` |
 | G2 | The Approval of a Code session run in a terminal shows in the Peek; Allow answers the hook | Ask `claude` to run `npm test`; answer in the Peek with Always. The rule `Bash(npm test)` lands in the project's local settings. | Pass, scripted |
-| G3 | New session from the Peek: listed as Working, streams, then Done | New session ▸ Choose… a folder ▸ send a prompt. | Pass, scripted (folder dialog stubbed) |
+| G3 | New session from the Peek: listed as Working, streams, then Done | New session ▸ Choose… a folder ▸ send a prompt. | Pass, scripted: the script answered the folder dialog in place of the OS one |
 | G4 | Open Claude on a Code session from the desktop app opens `claude://code/new` | | Pass, scripted (the link was caught, not opened); see D11 |
 
 ## Theme
@@ -103,10 +106,11 @@ Totals for the last run: **46 pass, 0 fail, 17 needs Daniel**.
 | W2 | It installs for this account only, with no administrator prompt | Run it: no UAC prompt; the app lands in `%LOCALAPPDATA%\Programs\terminal-sessions` with Start menu and desktop shortcuts. | Pass (silent install) |
 | W3 | The installed app runs, and its start points the hook entries at the installed exe | Start it with the hooks on. | Pass (with a temp userData set to `launchAtLogin: false`, so the test registered no login item) |
 | W4 | The hook command runs from the installed path | Pipe `{}` into `Terminal-Sessions.exe --terminal-sessions-hook <folder>`: it prints `{}` and exits 0. | Pass (~80 ms) |
-| W5 | Uninstalling runs `--remove-hooks` | Settings ▸ Apps ▸ Terminal-Sessions ▸ Uninstall. Our entries are gone from the Claude Code settings file; your other settings stay. | Pass (silent uninstall) |
+| W5 | Uninstalling runs `--remove-hooks` | Run `Uninstall Terminal-Sessions.exe /S` (Settings ▸ Apps runs the same silent uninstall after its prompt). Our entries are gone from the Claude Code settings file; your other settings stay. | Pass (silent uninstall); through Settings ▸ Apps: D18 |
 | W6 | Uninstalling leaves nothing behind but userData | The install folder, shortcuts, uninstall key, `%LOCALAPPDATA%\terminal-sessions-updater` and the login item (Task Manager ▸ Startup apps) are gone. | Pass; the login-item step ran against a registry key of its own, since the test registers none (D6 checks it for real) |
-| W7 | Installing and uninstalling never touches login items | The `Run` key, `StartupApproved` and the Startup folders are as before. | Pass |
-| W8 | The packaged apps start on CI | The Installers workflow runs each built app as the forwarder; on macOS it also checks the ad-hoc signature and `LSUIElement`. | Pass |
+| W7 | A silent install and uninstall never touch login items | The `Run` key, `StartupApproved` and the Startup folders are as before. A double-click install starts the app, whose first start registers the login item (D6). | Pass |
+| W8 | The packaged apps start on CI | The Installers workflow runs each built app as the hook forwarder, then starts it for real in temp folders and checks it still runs 10 s later; on macOS it also checks the ad-hoc signature and `LSUIElement`. Only the arm64 macOS app runs there. | Pass |
+| W9 | A hook removal that fails on uninstall is logged | Put a trailing comma in the Claude Code `settings.json`, then uninstall. The one-click uninstaller is silent, so it shows nothing: the file is left as it was, and `%TEMP%\Terminal-Sessions-uninstall.log` says why. | Pass (silent uninstall, temp `CLAUDE_CONFIG_DIR`) |
 
 ## Needs Daniel
 
@@ -114,14 +118,14 @@ These need a person, a real keyboard, the Claude app or a Mac. Each says exactly
 
 | # | Behaviour | Steps |
 | --- | --- | --- |
-| D1 | Hotkey with a real keyboard, from the Claude app | With the Claude desktop app in front and its message box focused, press Ctrl+Shift+Space, Tab into the list, press Ctrl+Shift+Space again, and type a word. It should land in Claude's box. Scripted, focus came back to an ordinary window but not to the Claude app, so this may be a bug; synthetic key events meet Windows' foreground rules differently from a real keyboard. |
+| D1 | Hotkey with a real keyboard, from the Claude app | With the Claude desktop app in front and its message box focused, press Ctrl+Shift+Space, Tab into the list, press Ctrl+Shift+Space again, and type a word. It should land in Claude's box. This settles K1. Scripted, focus came back to an ordinary window but not to the Claude app, so this may be a bug; synthetic key events meet Windows' foreground rules differently from a real keyboard. |
 | D2 | A real Ctrl-C | Start a reply from the Peek; while it is Working, press Ctrl-C in the terminal that ran `npm start`. The app quits without leaving a `claude` child (Task Manager) and starts clean next time. |
 | D3 | Windows contrast themes | Settings ▸ Accessibility ▸ Contrast themes ▸ Night sky. The dots, the Peek and Settings stay readable, and the Peek is opaque. |
 | D4 | AZERTY | Add the French keyboard, switch to it, record Ctrl+Shift+A in Settings: it saves as A and works. |
 | D5 | SmartScreen on a downloaded installer | Download the Windows artifact from the Installers workflow, run it: "Windows protected your PC" ▸ More info ▸ Run anyway installs it. |
 | D6 | Launch at login on an installed build | Install, start once, sign out and in: the Indicator appears. Tray ▸ Launch at login off, sign out and in: it doesn't. Turn it on again, uninstall: Task Manager ▸ Startup apps no longer lists Terminal-Sessions. |
-| D7 | macOS look | On a Mac, open the Peek over a busy window: it is slightly see-through (92 %), with no blur, since the app draws none on either OS. With Reduce transparency on, it is opaque. Say whether macOS should blur what is behind it (vibrancy): that would be new work. |
-| D8 | macOS hotkey focus | In TextEdit, press Cmd+Shift+Space: the Peek takes keyboard focus (Tab moves into the list). Press it again and type: the text lands in TextEdit. The app takes focus with `app.focus({ steal: true })` and hands it back with `app.hide()` then `app.show()` (#144). |
+| D7 | macOS look | On a Mac, open the Peek over a busy window: it is slightly see-through (about 81 % opaque idle, the window at 88 % over a 92 % surface; 92 % hovered), with no blur, since the app draws none on either OS. With Reduce transparency on, it is opaque. Say whether macOS should blur what is behind it (vibrancy): that would be new work. |
+| D8 | macOS hotkey focus | In TextEdit, press Cmd+Shift+Space: the Peek takes keyboard focus (Tab moves into the list). Press it again and type: the text lands in TextEdit. Also with Settings focused first: closing the Peek leaves focus in Settings. The app takes focus with `app.focus({ steal: true })` and, only when it took it from another app, hands it back with `app.hide()` (#144). Not yet seen on a Mac. |
 | D9 | Real dock and undock | With the Indicator on the right, plug in or unplug a monitor: the dots stay on the right edge of the primary display. |
 | D10 | Visible on every Space and over full-screen apps (macOS) | Make a second Space and a full-screen app: the edge still brings the Indicator back on each, and the Peek opens there. Both windows call `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })` (#144); macOS CI checks the flag, not the look. |
 | D11 | Open Claude opens the Claude app | On a desktop-app session, click Open Claude: the Claude app comes forward on a new Code session. |
@@ -130,4 +134,6 @@ These need a person, a real keyboard, the Claude app or a Mac. Each says exactly
 | D14 | Gatekeeper | Download the macOS artifact, open the dmg, drag to Applications, open: refused. Right-click ▸ Open ▸ Open (macOS 15: Privacy & Security ▸ Open Anyway) starts it. |
 | D15 | macOS uninstall | With the hooks on, run `/Applications/Terminal-Sessions.app/Contents/MacOS/Terminal-Sessions --remove-hooks`: exit 0, our entries gone from `~/.claude/settings.json`. Quit, drag to the Trash. |
 | D16 | macOS hotkey taken by another app | macOS gives a chord to every app that registers it, so Settings can't say it is in use (the smoke test is skipped on macOS). Check that Cmd+Shift+Space works, and note what happens if another app also uses it. |
+| D18 | Uninstall from Settings ▸ Apps | Install by double-click (it starts the app), turn the hooks on in Settings, then Settings ▸ Apps ▸ Terminal-Sessions ▸ Uninstall and confirm. Our entries are gone from `~/.claude/settings.json`, and Task Manager ▸ Startup apps no longer lists Terminal-Sessions. |
+| D19 | Click-through on macOS | Put a window under the right edge and click near the top of the edge, away from the dots: that window gets the click. |
 | D17 | The whole list above, on a Mac | Run the scripted items by hand on macOS: the CI smoke suite covers them headless, not with a real pointer. |
