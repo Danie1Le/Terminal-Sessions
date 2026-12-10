@@ -181,6 +181,11 @@ export interface OverlayView {
    * set, so it can open a released session unheard.
    */
   released: string[];
+  /**
+   * Whether our SessionStart hook is in the Claude Code settings (sessionStartHook). Without it no
+   * session is released, so the Peek asks for the hooks where a reply could otherwise go.
+   */
+  startHooked: boolean;
 }
 
 /** A running Overlay state machine. */
@@ -482,6 +487,7 @@ export function createOverlay(clock: Clock): Overlay {
       peekOpacity: pointerInPeek || peekFocused || summoned ? 'active' : 'idle',
       peekSession,
       released: startHeard ? [...released] : [],
+      startHooked: startHeard,
     }),
     nextWakeAt: () => {
       let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);

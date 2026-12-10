@@ -41,6 +41,8 @@ export const IPC = {
   escape: 'peek:escape',
   /** Peek page -> main (invoke): opens the Claude desktop app (main/claude-app.ts); answers whether it could (#58). */
   openClaude: 'peek:open-claude',
+  /** Peek page -> main: opens the hooks consent window, for a session only the hooks would let the Peek reply to. */
+  openHooks: 'peek:open-hooks',
   /** Peek page -> main (invoke): a Reply to send to its session (#62); how it goes comes back as ReplyUpdates. */
   send: 'peek:send',
   /** main -> Peek page: a ReplyUpdate, each time a reply sent from the Peek moves on (#62). */
@@ -210,6 +212,8 @@ export interface PeekApi {
   escape(): void;
   /** Opens the Claude desktop app; false when it couldn't be opened. */
   openClaude(): Promise<boolean>;
+  /** Opens the hooks consent window: replying from the Peek needs our hooks (#62). */
+  openHooks(): void;
   /** Sends a reply to its session (#62); onReply hears how it goes. Rejects only for input main refuses. */
   send(reply: Reply): Promise<void>;
   onReply(listener: (update: ReplyUpdate) => void): void;

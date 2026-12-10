@@ -333,6 +333,8 @@ else app.whenReady().then(() => {
       if (problem) console.warn(problem);
     },
   );
+  // A terminal-run session can't be replied to from the Peek with the hooks off: its foot opens this.
+  onSignalFrom(IPC.openHooks, peek.webContents, consentWindow.open);
   const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
   handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);
   const answer = () => {

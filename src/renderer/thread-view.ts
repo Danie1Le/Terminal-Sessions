@@ -4,7 +4,10 @@ import { createApprovalPanel } from './approval-panel';
 import { createComposer } from './composer';
 import { byId, element } from './element';
 import { where } from './list-state';
-import { changeText, followsNewest, threadState, type Step } from './thread-state';
+import { changeText, followsNewest, hooksAsked, threadState, type Step } from './thread-state';
+
+/** What the foot says, for a session run in a terminal, while our hooks are off (hooksAsked). */
+const HOOKS_NEEDED = 'Replying from here needs the app’s Code session hooks';
 
 /**
  * The Peek's thread view (#58): one session's header, its newest steps and its foot, an Approval
@@ -20,6 +23,12 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
   const openNote = byId('open-note');
   /** What the foot says while Open Claude works, as the page first draws it. */
   const replyHint = openNote.textContent ?? '';
+  const openClaude = byId('open-claude');
+  const openHooks = byId('open-hooks');
+  /** Whether our SessionStart hook is in (OverlayView.startHooked). */
+  let startHooked = false;
+  /** Whether the foot asks for the hooks now (hooksAsked), rather than offering Open Claude. */
+  let asking = false;
   /** The session shown, or null while hidden. */
   let shown: SessionSummary | null = null;
   /** Counts reads, so an answer that arrives after another session was shown is dropped. */
@@ -131,7 +140,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     shown = session;
     drawHead(session);
     draw(null);
-    openNote.textContent = replyHint;
+    drawOpenFoot(true);
     composer.show(session);
     approval.show(session);
     view.hidden = false;
@@ -160,6 +169,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     if (!fresh) return;
     shown = fresh;
     drawHead(fresh);
+    drawOpenFoot();
     composer.follow(fresh);
     approval.follow(fresh);
     if (fresh.lastActivity !== readActivity) void read(false);
@@ -172,10 +182,31 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     if (pending !== null) resume();
     else onCurrent(); // Scrolled down to a reply already drawn: its Done counts as read now.
   });
-  byId('open-claude').addEventListener('click', async () => {
+  /**
+   * The foot shown in place of the composer: Open Claude, or for a terminal-run session while our
+   * hooks are off, a note that replying from here needs them and a button to the consent window.
+   * Redrawn only when that changes, or when `opening`, so Open Claude's own note stays until then.
+   */
+  function drawOpenFoot(opening = false) {
+    const ask = shown !== null && hooksAsked(shown, startHooked);
+    if (ask === asking && !opening) return;
+    asking = ask;
+    openNote.textContent = ask ? HOOKS_NEEDED : replyHint;
+    openClaude.hidden = ask;
+    openHooks.hidden = !ask;
+  }
+
+  openHooks.addEventListener('click', () => peek.openHooks());
+  openClaude.addEventListener('click', async () => {
     const opened = await peek.openClaude();
     openNote.textContent = opened ? replyHint : 'Couldn’t open the Claude app. Is it installed?';
   });
 
-  return { show, hide, follow, focus, setReleased: composer.setReleased, started: composer.started, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
+  /** Whether our SessionStart hook is in now (OverlayView.startHooked). */
+  function setStartHooked(next: boolean) {
+    startHooked = next;
+    drawOpenFoot();
+  }
+
+  return { show, hide, follow, focus, setReleased: composer.setReleased, setStartHooked, started: composer.started, isShown: () => shown !== null, shownId: () => shown?.id ?? null, current };
 }

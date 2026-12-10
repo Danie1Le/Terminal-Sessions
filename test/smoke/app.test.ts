@@ -591,6 +591,8 @@ describe('Thread view (#58)', SEQUENTIAL, () => {
   const longFolder = join(projects, 'C--work-long-threads');
   const LONG_CWD = 'C:\\work\\long-threads';
   const SPIKE = 'Review the spike #2 write-up';
+  /** A session run in the Claude desktop app: the Peek never replies to it. */
+  const DESKTOP = 'Move the contact form to its own route';
   /** Each step of the open thread as the user reads it: who said what, or a tool's one line. */
   const steps = () =>
     peekPage().$$eval('#items > li', (items) =>
@@ -973,7 +975,7 @@ describe('Thread view (#58)', SEQUENTIAL, () => {
       };
     });
     await hoverIndicatorUntilPeekOpens();
-    await row(SPIKE).click();
+    await row(DESKTOP).click();
 
     await peekPage().locator('#open-claude').click();
 
@@ -989,6 +991,33 @@ describe('Thread view (#58)', SEQUENTIAL, () => {
     await peekPage().locator('#open-claude').click();
 
     await expect.poll(() => peekPage().locator('#open-note').textContent()).toBe('Couldn’t open the Claude app. Is it installed?');
+    await peekPage().locator('#back').click();
+  });
+
+  it("asks for the hooks, not Open Claude, for a terminal-run session while they are off, and opens their consent window", async () => {
+    await hoverIndicatorUntilPeekOpens();
+    await row(SPIKE).click();
+
+    // This app was told no to the hooks: no session can be released, so the Claude app is no answer.
+    expect(await peekPage().locator('#open-note').textContent()).toBe('Replying from here needs the app’s Code session hooks');
+    expect(await peekPage().locator('#open-claude').isVisible()).toBe(false);
+    expect(await peekPage().locator('#composer').isVisible()).toBe(false);
+    await peekPage().locator('#open-hooks').click();
+
+    const consent = await windowOf(app, 'consent.html');
+    expect(await consent.locator('h1').textContent()).toBe('Show the Status of your Code sessions?');
+    // Closed unanswered: still no hooks, and still nothing written to the Claude Code settings.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('consent.html'))?.close());
+    await expect.poll(() => app.windows().some((p) => p.url().endsWith('consent.html'))).toBe(false);
+    expect(existsSync(claudeFile) && readFileSync(claudeFile, 'utf8').includes('terminal-sessions-hook')).toBe(false);
+
+    // A session run in the desktop app keeps Open Claude, hooks or not.
+    await hoverIndicatorUntilPeekOpens();
+    if (await peekPage().locator('#thread').isVisible()) await peekPage().locator('#back').click();
+    await row(DESKTOP).click();
+    expect(await peekPage().locator('#open-claude').isVisible()).toBe(true);
+    expect(await peekPage().locator('#open-hooks').isVisible()).toBe(false);
+    expect(await peekPage().locator('#open-note').textContent()).toBe('Reply in the Claude app: find this session in its Code list');
     await peekPage().locator('#back').click();
   });
 

@@ -439,6 +439,7 @@ window.peek.onSessions((next) => {
 });
 window.peek.onView((view) => {
   thread.setReleased(view.released); // A composer only for a session no process holds (#62).
+  thread.setStartHooked(view.startHooked); // Without our hooks, nothing is; the foot says so.
   if (JSON.stringify(view.statuses) !== JSON.stringify(statuses)) {
     statuses = view.statuses;
     draw();

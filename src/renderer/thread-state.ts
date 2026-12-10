@@ -43,6 +43,14 @@ export function composerShown(session: Pick<SessionSummary, 'id' | 'canReply'>, 
 }
 
 /**
+ * Whether the thread's foot asks for the hooks rather than offering Open Claude: for a session the
+ * Peek could reply to (run in a terminal) while our SessionStart hook is out, as then no session is
+ * ever released (#62). The Claude app can't tell whether a terminal holds such a session, so
+ * pointing there would mislead; a desktop-app session keeps Open Claude.
+ */
+export const hooksAsked = (session: Pick<SessionSummary, 'canReply'>, startHooked: boolean) => session.canReply && !startHooked;
+
+/**
  * Whether the thread read from the session's file already holds the reply `sent` from here, as its
  * newest message from the user (#62): from then on the file shows the answer, so the steps streamed
  * meanwhile go. A long reply is matched by the start the thread keeps of it.

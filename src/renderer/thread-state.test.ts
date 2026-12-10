@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../providers/provider';
-import { changeText, composerShown, followsNewest, sentShown, threadState } from './thread-state';
+import { changeText, composerShown, followsNewest, hooksAsked, sentShown, threadState } from './thread-state';
 
 const thread = (items: Thread['items'], extra: Partial<Thread> = {}): Thread => ({ items, earlier: false, problem: null, ...extra });
 const you = (text: string) => ({ kind: 'you' as const, text });
@@ -102,5 +102,18 @@ describe('sentShown (#62)', () => {
   it('matches a long reply by the start the thread keeps of it', () => {
     const long = 'x'.repeat(20_000);
     expect(sentShown(thread([you(`${'x'.repeat(9_999)}…`)]), long)).toBe(true);
+  });
+});
+
+describe('hooksAsked', () => {
+  it('asks for the hooks in place of Open Claude for a terminal-run session while the SessionStart hook is out', () => {
+    expect(hooksAsked({ canReply: true }, false)).toBe(true);
+  });
+
+  it('keeps Open Claude for a session the Peek can never reply to, and once the hook is in', () => {
+    // A desktop-app session: only the Claude app can continue it, hooks or not.
+    expect(hooksAsked({ canReply: false }, false)).toBe(false);
+    // With the hook in, a session still not replyable is held by a process: the hooks can't help.
+    expect(hooksAsked({ canReply: true }, true)).toBe(false);
   });
 });
