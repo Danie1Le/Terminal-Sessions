@@ -18,7 +18,7 @@ const text = () => ({ textContent: '', hidden: false });
 const button = () => fake({ disabled: false, hidden: false, textContent: '', setAttribute: () => {} });
 
 const SESSION = '11111111-2222-4333-8444-555555555555';
-const shown = (canReply = true) => ({ id: SESSION, canReply }) as SessionSummary;
+const shown = (canAnswer = true) => ({ id: SESSION, canAnswer }) as SessionSummary;
 const write: Approval = { id: 'a'.repeat(32), session: SESSION, tool: 'Write', input: '{\n  "file_path": "x.txt"\n}', reason: null, rule: 'Write', since: 1_000 };
 const flush = () => new Promise((resolve) => setTimeout(resolve));
 

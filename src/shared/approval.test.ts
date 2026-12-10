@@ -6,9 +6,10 @@ describe('alwaysRule: the one rule "Always in this project" adds (#63)', () => {
     expect(alwaysRule('Bash', { command: 'npm test', description: 'Run tests' })).toEqual({ toolName: 'Bash', ruleContent: 'npm test' });
   });
 
-  it('is the tool alone for a tool with no command, as the spike saw Claude Code accept it', () => {
-    expect(alwaysRule('Write', { file_path: 'C:\\x\\a.txt', content: 'hi' })).toEqual({ toolName: 'Write' });
-    expect(alwaysRule('mcp__github__create_issue', {})).toEqual({ toolName: 'mcp__github__create_issue' });
+  it('is none for any other tool: its rule would be the bare tool name, allowing every call of it (#63 ruling)', () => {
+    expect(alwaysRule('Write', { file_path: 'C:\\x\\a.txt', content: 'hi' })).toBeNull();
+    expect(alwaysRule('Edit', { file_path: 'a.ts' })).toBeNull();
+    expect(alwaysRule('mcp__github__create_issue', {})).toBeNull();
   });
 
   it('offers none for a Bash command a rule could read wider than shown, or for odd tool names', () => {

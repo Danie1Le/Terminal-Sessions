@@ -67,8 +67,6 @@ export interface PermissionRule {
   ruleContent?: string;
 }
 
-/** A tool name Claude Code could have sent: letters, digits, `_` and `-` (MCP tools: mcp__server__tool). */
-const TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 /**
  * A Bash command a rule matches exactly and nothing more: one line, no wildcard, no parentheses
  * (which end the rule's text), no control or direction characters, not over 200 characters.
@@ -76,14 +74,14 @@ const TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 const EXACT_COMMAND = /^[^*()\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]{1,200}$/;
 
 /**
- * The one rule "Always in this project" adds for `tool` run with `input` (#63 ruling: exactly the
- * rule the user saw): the exact command for Bash, the tool alone for any other (as the spike saw
- * Claude Code accept). None when a rule could read wider than what is shown: a Bash command with a
- * wildcard, parentheses or more than one line, or Bash with no command (which would allow every one).
+ * The one rule "Always in this project" adds for `tool` run with `input` (#63 rulings: exactly the
+ * rule the user saw, and only a narrow one): the exact command for Bash. None for any other tool,
+ * whose rule would be its bare name and allow every call of it, nor when a rule could read wider
+ * than what is shown: a Bash command with a wildcard, parentheses or more than one line, or Bash
+ * with no command (which would allow every one).
  */
 export function alwaysRule(tool: string, input: unknown): PermissionRule | null {
-  if (!TOOL_NAME.test(tool)) return null;
-  if (tool !== 'Bash') return { toolName: tool };
+  if (tool !== 'Bash') return null;
   const command = isObject(input) ? input.command : undefined;
   if (typeof command !== 'string' || command.trim() === '' || !EXACT_COMMAND.test(command)) return null;
   return { toolName: tool, ruleContent: command };
