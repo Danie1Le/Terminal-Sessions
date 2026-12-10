@@ -17,6 +17,7 @@ import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
 import { alwaysRule, approvalOutput, APPROVAL_WAIT_MS, REASON_MAX, ruleText, toolInputText, type ApprovalAnswer, type PermissionRule } from '../shared/approval';
 import type { ApprovalField, StatusField } from '../shared/hook-fields';
+import { isTerminalEntrypoint } from '../shared/entrypoint';
 import { isObject } from '../shared/is-object';
 
 /** The argument that makes the app's executable act as the forwarder; the channel folder follows it. */
@@ -68,7 +69,9 @@ export async function runForwarder(argv: string[], env: NodeJS.ProcessEnv = proc
   const dir = channelFolderOf(argv);
   const input = readInput();
   const hook = dir && input !== null ? parsed(input) : null;
-  const approval = hook?.hook_event_name === 'PermissionRequest';
+  // Only a session run in a terminal is answered from the Peek, so another's is never held (#63 ruling).
+  const entrypoint = env[ENTRYPOINT_ENV];
+  const approval = hook?.hook_event_name === 'PermissionRequest' && (entrypoint === undefined || isTerminalEntrypoint(entrypoint));
   print(approval ? await askApproval(hook, dir!, env) : '{}');
   if (dir && input !== null && !approval) await forwardHook(input, dir);
 }
