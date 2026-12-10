@@ -6,7 +6,7 @@ import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
 // Launches the built app (run via `npm run test:smoke`, which builds first). Needs a display, not
@@ -301,6 +301,12 @@ async function launch() {
 }
 
 beforeAll(() => launch());
+
+// TEMPORARY (#155): test boundaries in the diagnostics log.
+const diag = (line: string) => process.env.DIAG_LOG && appendFileSync(process.env.DIAG_LOG, `${new Date().toISOString()} [test] ${line}
+`);
+beforeEach(({ task }) => void diag(`START ${task.name}`));
+afterEach(({ task }) => void diag(`END ${task.result?.state} ${task.name}`));
 
 // A failed test can leave the app where no test starts from: the Peek open on a thread or a search
 // (Esc steps back one level at a time) or summoned by the hotkey (no pointer closes it), the app's
