@@ -108,6 +108,11 @@ const clickTrayItem = (copy: ElectronApplication, ...labels: string[]) =>
   }, labels);
 /** Clicks Settings… in the latest tray menu `copy` built. */
 const openSettings = (copy: ElectronApplication) => clickTrayItem(copy, 'Settings…');
+/**
+ * Clicks a consent button that closes the window: in page, as Playwright's click fails if the page
+ * closes under it, and just after the evaluate returns, which the closing page beat on the macOS runner (#155).
+ */
+const answerConsent = (consent: Page, button: string) => consent.evaluate((button) => void setTimeout(() => document.querySelector<HTMLElement>(button)!.click()), button);
 /** The open window of `copy` whose page URL ends with `name`, once it is there. */
 const windowOf = (copy: ElectronApplication, name: string, timeout = 5_000) =>
   vi.waitFor(
@@ -119,16 +124,30 @@ const windowOf = (copy: ElectronApplication, name: string, timeout = 5_000) =>
     { timeout },
   );
 
-/** State of the window whose page has this title, read in the main process. */
+/**
+ * State of the window whose page has this title, read in the main process. On macOS, `visible` is
+ * the app's intent, from its own show and hide calls (menu-entry.cjs), not whether the window is on
+ * screen: isVisible() there reads the window's occlusion too, inverted, so it says false for a shown
+ * window whenever macOS reports it on screen (Electron 45 NativeWindowMac::IsVisible, #155). So a
+ * macOS run misses a window shown or hidden another way (`focus()` on a hidden window, `app.show()`,
+ * `app.hide()`); whether a window is really on screen is checked on Windows, which keeps isVisible().
+ */
 function windowState(title: string) {
   return app.evaluate(({ BrowserWindow }, title) => {
     const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title);
     if (!w) throw new Error(`no window titled ${title}`);
-    return { visible: w.isVisible(), focused: w.isFocused() };
+    const { shownByApp } = globalThis as unknown as { shownByApp: (w: Electron.BrowserWindow) => boolean };
+    return { visible: process.platform === 'darwin' ? shownByApp(w) && !w.isMinimized() : w.isVisible(), focused: w.isFocused() };
   }, title);
 }
 
 const peekVisible = async () => (await windowState(PEEK)).visible;
+/** How many times the app has shown the Peek since it started (menu-entry.cjs). */
+const peekShows = () =>
+  app.evaluate(({ BrowserWindow }, title) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!;
+    return (globalThis as unknown as { showsOf: (w: Electron.BrowserWindow) => number }).showsOf(w);
+  }, PEEK);
 
 /** Presses a key in the Peek's page, as the keyboard would. */
 function pressInPeek(key: string) {
@@ -193,9 +212,12 @@ function currentEdge(): Edge {
 async function useEdge(edge: Edge) {
   if (currentEdge() === edge) return;
   await clickTrayItem(app, 'Position', edge === 'left' ? 'Left' : 'Right');
-  await vi.waitFor(() => {
-    if (currentEdge() !== edge) throw new Error(`not on the ${edge} edge yet`);
-  });
+  await vi.waitFor(
+    () => {
+      if (currentEdge() !== edge) throw new Error(`not on the ${edge} edge yet`);
+    },
+    { timeout: 5_000 },
+  );
 }
 
 /** Touches the screen edge the app draws on (or `edge`). */
@@ -213,9 +235,25 @@ async function moveCursorOntoIndicator(selector = '#indicator') {
   await moveCursor(offset + box.x + box.width / 2, box.y + box.height / 2);
 }
 
-/** Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. */
+/**
+ * Moves the cursor off the overlay, along the edge and onto the dots, until the Peek opens. A Peek
+ * already open is held instead, by resting the cursor on its dots: moving away first starts its
+ * 250 ms close countdown, which a slow runner lost to the steps below, so it closed (and reopened)
+ * under the test's next click (#155). It counts as held once it has outlasted that countdown
+ * without being shown again; else it is let close, and opened afresh.
+ */
+/** The Peek's close grace, src/overlay/overlay.ts PEEK_CLOSE_GRACE_MS: a wait that proves it stayed open must outlast it. */
+const CLOSE_GRACE_MS = 250;
+
 async function hoverIndicatorUntilPeekOpens(edge: Edge = currentEdge()) {
+  if (await peekVisible()) {
+    const shows = await peekShows();
+    await moveCursorOntoIndicator();
+    await new Promise((resolve) => setTimeout(resolve, CLOSE_GRACE_MS + 150)); // And a few pointer polls.
+    if ((await peekVisible()) && (await peekShows()) === shows) return;
+  }
   await moveCursorAway();
+  await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
   await touchEdge(edge);
   // Wait for a pointer sample to see the edge: the hidden Indicator can't be rested on.
   await expect.poll(() => page.locator('#indicator').getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
@@ -287,40 +325,65 @@ async function launch() {
   launched.once('close', () => {
     if (app === launched) appClosed = true; // Not once a later launch has taken its place.
   });
+  // `screen` throws before the app is ready, which the macOS runner wasn't yet when launch resolved (#155).
+  await app.evaluate(({ app }) => app.whenReady());
   // The main process polls the cursor for hover; feed it a fake one, so the real cursor can't interfere.
   await app.evaluate(({ screen }) => {
     const real = screen.getCursorScreenPoint.bind(screen);
     screen.getCursorScreenPoint = () => (globalThis as { fakeCursor?: Electron.Point }).fakeCursor ?? real();
   });
   await moveCursorAway();
-  // The window is shown on ready-to-show; wait so it has painted before we inspect it.
-  await vi.waitFor(async () => {
-    page = app.windows().find((p) => p.url().endsWith('indicator.html'))!;
-    if (!page || !(await windowState(INDICATOR)).visible) throw new Error('Indicator not shown yet');
-  });
+  // The window is shown on ready-to-show; wait so it has painted before we inspect it, and for the
+  // Peek's page, whose title names the window the tests find it by. Not vi.waitFor's default 1 s:
+  // the macOS runner took 3 s from ready to showing the Indicator, and the Peek came later (#155).
+  await vi.waitFor(
+    async () => {
+      page = app.windows().find((p) => p.url().endsWith('indicator.html'))!;
+      if (!page || !(await windowState(INDICATOR)).visible) throw new Error('Indicator not shown yet');
+      const peekLoaded = await app.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().some((w) => w.getTitle() === title), PEEK);
+      if (!peekLoaded) throw new Error('Peek page not loaded yet');
+    },
+    { timeout: 10_000 },
+  );
 }
 
 beforeAll(() => launch());
 
-// A failed test can leave the app where no test starts from: the Peek open on a thread or a search
-// (Esc steps back one level at a time) or summoned by the hotkey (no pointer closes it), the app's
-// cursor on the dots, or the app closed mid-restart. Put it back, so one failure fails only its
-// own test (#97). A passing test is left as it ended: a SEQUENTIAL describe's next test may go on
-// from there. The cursor always moves away, whatever the Esc presses did.
+// A failed test can leave the app where no test starts from: the Peek open on a thread, a search or
+// a form, summoned by the hotkey, a main-process function swapped for a stand-in, a Status set, the
+// app's cursor on the dots, or the app closed mid-restart. Esc presses put back only some of that,
+// and on macOS they checked a visibility that isn't the app's (#155), so one failure failed every
+// test after it. A failed test restarts the app instead, on the same settings and files, so it fails
+// only itself (#97). A passing test is left as it ended: a SEQUENTIAL describe's next test may go on
+// from there.
 afterEach(async ({ task }) => {
   if (task.result?.state !== 'fail') return;
-  if (appClosed) return launch();
+  if (!appClosed) await closeOrKill(app);
+  await launch();
+}, 30_000);
+
+/**
+ * Closes a copy of the app, or kills it if closing throws or takes over 10 s (a hung main process),
+ * so the restart after a failed test still fits the hook's 30 s. It waits for the process to exit
+ * either way: a copy still running would hold the single-instance lock, and the next launch quit.
+ */
+async function closeOrKill(copy: ElectronApplication) {
+  const closing = copy.close();
+  closing.catch(() => {}); // Abandoned below if it hangs.
+  let timer: NodeJS.Timeout | undefined;
   try {
-    // Thread, then search, then the list, then out: four presses at most, each checked.
-    for (let press = 0; press < 4 && (await peekVisible()); press++) {
-      await pressInPeek('Escape');
-      await new Promise((resolve) => setTimeout(resolve, 300)); // Its hide starts on the next view.
+    await Promise.race([closing, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('close took over 10 s')), 10_000)))]);
+  } catch {
+    const child = copy.process();
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill('SIGKILL');
+      await exited;
     }
   } finally {
-    await moveCursorAway();
+    clearTimeout(timer);
   }
-  await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-});
+}
 
 afterAll(async () => {
   await app?.close();
@@ -389,6 +452,9 @@ describe('Indicator window', () => {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify(answered));
     const copy = await launchCopy(dir);
     try {
+      // isVisible(), not the app's own show calls: app.hide() hides windows natively, which those
+      // don't see. Its occlusion term (windowState) can only turn a true into a false, so a true here
+      // still means the window is shown.
       const indicatorShown = (title: string) =>
         copy.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)?.isVisible() ?? false, title);
       await expect.poll(() => indicatorShown(INDICATOR), { timeout: 10_000 }).toBe(true);
@@ -1507,10 +1573,8 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
     await card().click();
     await expect.poll(() => app.evaluate(() => (globalThis as { peekShown?: boolean }).peekShown), { timeout: 2_000 }).toBe(true);
   }
-  /** Waits for the Done card to show, then for it to go; resolves with how long it was up (ms). */
-  async function cardLifetime() {
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
-    const shown = performance.now();
+  /** Waits for the Done card, first seen up at `shown` (performance.now()), to go; resolves with how long it was up (ms). */
+  async function cardLifetime(shown: number) {
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000, interval: 50 }).toBe('hidden');
     return performance.now() - shown;
   }
@@ -1527,6 +1591,8 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
     await runHook({ session_id: SPIKE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\terminal-sessions', last_assistant_message: `## Result\n\n${REPLY}` });
 
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
+    // Timed from here: the reads below took about 2 s on the macOS runner, which cut the lifetime short (#155).
+    const shown = performance.now();
     expect(await card().locator('.card-name').textContent()).toBe('terminal-sessions');
     expect(await card().locator('.card-status').textContent()).toBe('Done');
     const line = card().locator('.card-line');
@@ -1534,7 +1600,7 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
     // Clamped to 3 lines of 18 px, the rest cut with an ellipsis.
     expect((await line.boundingBox())!.height).toBeLessThanOrEqual(3 * 18 + 1);
     expect(await line.evaluate((p) => p.scrollHeight > p.clientHeight)).toBe(true);
-    const lifetime = await cardLifetime();
+    const lifetime = await cardLifetime(shown);
     expect(lifetime).toBeGreaterThan(3_500); // Already up for a moment when the first poll saw it.
     expect(lifetime).toBeLessThan(6_000);
   });
@@ -1686,10 +1752,12 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
       await newSteps.click();
 
       await expect.poll(heldStatus, { timeout: 3_000 }).toBe('idle'); // Shown now: read.
-    } finally {
       await peekPage().locator('#back').click();
       await pressInPeek('Escape');
       await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    } finally {
+      // Only the file: after a failure the app restarts (afterEach), and a click on a closed Peek
+      // here waited out the test timeout, hiding what failed.
       rmSync(heldFile, { force: true });
     }
   });
@@ -2416,8 +2484,11 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     expect(await pendingSteps()).toEqual([]);
 
     // A crash midway, after its start and prompt hooks, as the real claude's would send them; a
-    // crash sends no SessionEnd, yet the app's own claude has exited, so it is released and Idle.
-    setMode({ mode: 'crash', delayMs: 1_500 });
+    // crash sends no SessionEnd, yet the app's own claude has exited, so it is released and Idle. It
+    // crashes when told, not after a set time: the two hooks took longer than 1.5 s on the macOS runner (#155).
+    const crashNow = join(home, 'crash-now');
+    rmSync(crashNow, { force: true });
+    setMode({ mode: 'crash', untilFile: crashNow });
     await peekPage().locator('#back').click();
     await openThread(REPLY.title);
     const call = calls().length + 1;
@@ -2428,6 +2499,7 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     await peekPage().locator('#back').click();
     await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 3_000 }).toBe('working');
 
+    writeFileSync(crashNow, '');
     await expect.poll(() => listRow().getAttribute('data-status'), { timeout: 5_000 }).toBe('idle');
     await row(REPLY.title).click();
     expect(await replyNote()).toBe('Claude Code stopped before it was done (exit code 3)');
@@ -3067,7 +3139,8 @@ describe('Background behaviour (#10)', () => {
   afterAll(() => useEdge(found));
 
   it.each(['left', 'right'] as const)('re-places the overlay on the %s edge when the primary display changes', async (edge) => {
-    // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the saved edge stays.
+    // Stands in for docking or a resolution change (no changed metrics named, so not the work area
+    // alone): the work area shrinks and shifts; the saved edge stays.
     await useEdge(edge);
     /** Where the Indicator window's outer side is: the work area's left on the left edge, its right on the right. */
     const side = ({ x, width }: Electron.Rectangle) => (edge === 'left' ? x : x + width);
@@ -3094,6 +3167,41 @@ describe('Background behaviour (#10)', () => {
     }, INDICATOR);
     expect(restored.indicator).toMatchObject({ y: restored.workArea.y, height: restored.workArea.height });
     expect(side(restored.indicator)).toBe(side(restored.workArea));
+  });
+
+  // The macOS Dock resizes as an app with a Dock icon starts or quits; on the hosted runner each hook's
+  // forwarder did that, and the work area went 674 <-> 675 px tall under an open Peek, closing it (#155).
+  it('keeps an open Peek open, moved in place, when only the work area changes (the Dock or taskbar)', async () => {
+    await hoverIndicatorUntilPeekOpens();
+    const shows = await peekShows();
+    /** Emits a work-area-only change, as Electron reports one, to `by` px shorter than the real work area. */
+    const shrinkWorkArea = (by: number) =>
+      app.evaluate(({ BrowserWindow, screen }, [by, title]) => {
+        const real = screen.getPrimaryDisplay.bind(screen);
+        const display = real();
+        const workArea = { ...display.workArea, height: display.workArea.height - (by as number) };
+        screen.getPrimaryDisplay = () => ({ ...real(), workArea });
+        screen.emit('display-metrics-changed', {}, screen.getPrimaryDisplay(), ['workArea']);
+        screen.getPrimaryDisplay = real;
+        return { workArea, peek: BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getBounds() };
+      }, [by, PEEK] as const);
+    try {
+      const moved = await shrinkWorkArea(1);
+      expect(moved.peek).toEqual(peekOn(currentEdge(), moved.workArea));
+      // Sampled over longer than the close grace, with the pointer still on the dots.
+      for (let waited = 0; waited < CLOSE_GRACE_MS + 350; waited += 100) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(await peekVisible()).toBe(true);
+      }
+      expect(await peekShows()).toBe(shows); // Never hidden and shown again.
+    } finally {
+      await shrinkWorkArea(0);
+    }
+    // Any other change still closes it first (#10), here bounds too, as on docking: with the pointer
+    // still on the dots, nothing else would close it.
+    await app.evaluate(({ screen }) => void screen.emit('display-metrics-changed', {}, screen.getPrimaryDisplay(), ['bounds', 'workArea']));
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await moveCursorAway();
   });
 
   it('quits a second launch at once, leaving the running copy alone', async () => {
@@ -3353,8 +3461,6 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   const savedChoice = () => JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')).claudeHooks;
   /** Our handlers in the Claude Code settings: each runs the forwarder (#65). */
   const ourHandlers = () => readFileSync(claudeFile, 'utf8').match(/"--terminal-sessions-hook"/g) ?? [];
-  /** Clicks a consent button that closes the window: in page, as Playwright's click fails if the page closes under it. */
-  const answer = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
 
   afterAll(async () => {
     await fresh?.close();
@@ -3401,7 +3507,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     expect(notes).toMatch(/stay in your Claude Code settings while Terminal-Sessions isn’t running/);
     expect(existsSync(claudeFile)).toBe(false);
 
-    await answer(consent, '#decline');
+    await answerConsent(consent, '#decline');
 
     await expect.poll(consentOpen).toBe(false);
     expect(existsSync(claudeFile)).toBe(false);
@@ -3459,7 +3565,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     writeFileSync(claudeFile, before);
     const consent = await freshWindow('consent.html');
 
-    await answer(consent, '#accept');
+    await answerConsent(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
     expect(ourHandlers()).toHaveLength(8);
@@ -3658,8 +3764,6 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   )}\n`;
   const consentOpen = () => old!.windows().some((p) => p.url().endsWith('consent.html'));
   const saved = () => JSON.parse(readFileSync(join(oldData, 'settings.json'), 'utf8'));
-  /** Clicks a consent button that closes the window, in page (Playwright's click fails if the page closes under it). */
-  const answer = (consent: Page, button: string) => consent.evaluate((button) => document.querySelector<HTMLElement>(button)!.click(), button);
 
   beforeAll(() => {
     claudeBefore = existsSync(claudeFile) ? readFileSync(claudeFile, 'utf8') : null;
@@ -3686,7 +3790,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     expect(await consent.locator('#closing').textContent()).toMatch(/same as Not now: nothing changes, and Terminal-Sessions asks again next start/);
     expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
 
-    await answer(consent, '#decline');
+    await answerConsent(consent, '#decline');
 
     await expect.poll(consentOpen).toBe(false);
     expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
@@ -3714,7 +3818,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     const consent = await windowOf(old, 'consent.html');
     await expect.poll(() => consent.locator('#accept').isEnabled()).toBe(true);
 
-    await answer(consent, '#accept');
+    await answerConsent(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
     const { SessionStart, PermissionRequest, ...rest } = JSON.parse(readFileSync(claudeFile, 'utf8')).hooks;
@@ -3746,7 +3850,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     expect(await consent.locator('.entry .meaning').textContent()).toMatch(/waits for your answer in the Peek/);
     expect(await consent.locator('.entry .handler').textContent()).toMatch(/at most 600 s/);
 
-    await answer(consent, '#decline');
+    await answerConsent(consent, '#decline');
 
     await expect.poll(consentOpen).toBe(false);
     expect(readFileSync(claudeFile, 'utf8')).toBe(since62);
@@ -3915,13 +4019,15 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       await runHook({ session_id: FIXTURE.dotfiles, hook_event_name: 'UserPromptSubmit', cwd: '/home/dan/dotfiles' });
       await runHook({ session_id: FIXTURE.portfolio, hook_event_name: 'Stop', cwd: 'C:\\work\\portfolio-site', last_assistant_message: 'The contact form now lives at /contact with its own validation. All 38 tests pass; one warning is left about the unused mailer import.' });
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 3_000 }).toBe('visible');
-      await page.waitForTimeout(300); // Its fade-in.
+      // Its fade-in ends, then it is drawn: polled, not a set wait, which the macOS runner outran mid-fade (#155).
+      await card().evaluate((card) => Promise.all(card.getAnimations({ subtree: true }).map((animation) => animation.finished)));
       const box = (await card().boundingBox())!;
       // With a 16 px margin for its shadow; the pixel read is just inside its left edge, mid-height.
       const margin = 16;
       const around = { x: Math.floor(box.x) - margin, y: Math.floor(box.y) - margin, width: Math.ceil(box.width) + 2 * margin, height: Math.ceil(box.height) + 2 * margin };
-      const cardShot = await capture(INDICATOR, `${theme}-done-card`, { x: margin + 4, y: margin + box.height / 2 }, around);
-      expect(cardShot.pixel).toBe(look.card);
+      const inside = { x: margin + 4, y: margin + box.height / 2 };
+      await expect.poll(async () => (await capture(INDICATOR, null, inside, around)).pixel, { timeout: 2_000 }).toBe(look.card);
+      await capture(INDICATOR, `${theme}-done-card`, inside, around);
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
       // The list and a thread, in the open Peek.

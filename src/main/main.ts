@@ -262,10 +262,17 @@ else app.whenReady().then(() => {
   }
 
   // Keeps the overlay on the primary display's chosen edge when displays change (#10): docking, a
-  // resolution or scaling change, a moved taskbar or a new primary display. An open Peek closes
-  // first, as on an edge move.
-  watchDisplays(screen, () => {
-    if (!quitting) replaceOverlay(layout.edge, replaceSteps);
+  // resolution or scaling change or a new primary display. An open Peek closes first, as on an edge
+  // move. A change to the work area alone (the Dock, menu bar or taskbar, moved or resized) moves
+  // both windows in place and leaves an open Peek open: the macOS Dock resizes whenever an app with a
+  // Dock icon starts or quits, which closed the Peek under the user's pointer (#155). The Indicator's
+  // hit area stays known: its page reports where the dots went after the move.
+  watchDisplays(screen, (workAreaOnly) => {
+    if (quitting) return;
+    if (!workAreaOnly) return replaceOverlay(layout.edge, replaceSteps);
+    layout = placement(layout.edge, screen.getPrimaryDisplay().workArea);
+    indicator.place(layout);
+    peek.place(layout);
   });
 
   // Messages sent before the page loads are dropped: once it has, tell it its edge, then draw, so
