@@ -54,6 +54,7 @@ describe('Claude Code Provider: list', () => {
         preview: 'Checked 14 claims against the two logs. Two needed a fix.',
         problem: null,
         canReply: true,
+        canAnswer: true,
       },
       {
         id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11',
@@ -66,6 +67,7 @@ describe('Claude Code Provider: list', () => {
         preview: 'The contact form now lives at /contact with its own validation. All 38 tests pass.',
         problem: null,
         canReply: false,
+        canAnswer: false,
       },
       {
         // No title yet: the first thing the user typed, past meta and slash-command lines, on one
@@ -80,6 +82,7 @@ describe('Claude Code Provider: list', () => {
         preview: 'Done: the profile now loads from the repo on both machines.',
         problem: null,
         canReply: true,
+        canAnswer: true,
       },
     ]);
   });
@@ -310,8 +313,8 @@ describe('Claude Code Provider: which sessions it can reply to (#62)', () => {
     ['claude -p', ['sdk-cli']],
     ['a terminal, then claude -p (a reply sent before)', ['cli', 'sdk-cli', 'sdk-cli']],
     ['a terminal, past lines that say nothing (titles, older versions)', ['cli', undefined]],
-  ])('can reply to a session run in %s', async (_case, entrypoints) => {
-    expect(await sessionWith(...entrypoints)).toMatchObject({ canReply: true });
+  ])('can reply to a session run in %s, and answer its Approvals', async (_case, entrypoints) => {
+    expect(await sessionWith(...entrypoints)).toMatchObject({ canReply: true, canAnswer: true });
   });
 
   it.each([
@@ -321,18 +324,18 @@ describe('Claude Code Provider: which sessions it can reply to (#62)', () => {
     ['VS Code', ['claude-vscode']],
     ['an app on the Agent SDK', ['sdk-ts']],
     ['something that says nothing', [undefined, undefined]],
-  ])('cannot reply to a session run in %s: only the terminal is known safe', async (_case, entrypoints) => {
-    expect(await sessionWith(...entrypoints)).toMatchObject({ canReply: false });
+  ])('cannot reply to a session run in %s, nor answer its Approvals: only the terminal is known safe', async (_case, entrypoints) => {
+    expect(await sessionWith(...entrypoints)).toMatchObject({ canReply: false, canAnswer: false });
   });
 
   it('cannot reply to a session whose file it cannot read', async () => {
     writeFileSync(join(projects(), 'C--work-portfolio-site', 'host.jsonl'), 'not json\n');
-    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false, problem: expect.any(String) });
+    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false, canAnswer: false, problem: expect.any(String) });
   });
 
-  it('cannot reply to a session whose file names no folder to run in', async () => {
+  it('cannot reply to a session whose file names no folder to run in, but can answer its Approvals (the terminal holds the folder)', async () => {
     writeFileSync(join(projects(), 'C--work-portfolio-site', 'host.jsonl'), `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'Hi' }, entrypoint: 'cli' })}\n`);
-    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false });
+    expect((await createClaudeCodeProvider(configDir).list()).find((s) => s.id === 'host')).toMatchObject({ canReply: false, canAnswer: true });
   });
 });
 

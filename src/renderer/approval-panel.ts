@@ -40,11 +40,11 @@ const TICK_MS = 1_000;
 
 /**
  * The Approval the thread of `session` shows (#63 ruling): the oldest waiting for it, and only for
- * a session run in a terminal (canReply, #62's entrypoint rule). The desktop app's and unknown
+ * a session run in a terminal (canAnswer, #62's entrypoint rule). The desktop app's and unknown
  * sessions show Open Claude instead.
  */
-export function panelApproval(session: Pick<SessionSummary, 'id' | 'canReply'> | null, approvals: readonly Approval[]): Approval | null {
-  if (session === null || !session.canReply) return null;
+export function panelApproval(session: Pick<SessionSummary, 'id' | 'canAnswer'> | null, approvals: readonly Approval[]): Approval | null {
+  if (session === null || !session.canAnswer) return null;
   return approvals.find((approval) => approval.session === session.id) ?? null; // The list comes oldest first.
 }
 
@@ -65,7 +65,7 @@ export function waited(since: number, now: number): string {
  * takes (the terminal answered first) just goes, with no error.
  */
 export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = pageElements(), now: () => number = Date.now) {
-  let shown: Pick<SessionSummary, 'id' | 'canReply'> | null = null;
+  let shown: Pick<SessionSummary, 'id' | 'canAnswer'> | null = null;
   let approvals: Approval[] = [];
   /** The id an answer was sent for, while main has yet to say. */
   let sending: string | null = null;
@@ -125,7 +125,7 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
   });
 
   /** Shows the panel for `session`'s Approval, if one waits. */
-  function show(session: Pick<SessionSummary, 'id' | 'canReply'>) {
+  function show(session: Pick<SessionSummary, 'id' | 'canAnswer'>) {
     shown = session;
     draw();
   }
