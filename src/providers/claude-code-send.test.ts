@@ -246,22 +246,41 @@ describe('Claude Code Provider: send fails with a short note (#62)', () => {
   });
 
   it('when claude takes too long: it is stopped, and the session can be sent to again', async () => {
+    // The timeout is a fake timer, run out only once claude has started: a slow start on a busy
+    // machine can't make either send run out of time (it flaked with a real 500 ms one).
+    const realTimeout = globalThis.setTimeout;
     setMode({ mode: 'hang' });
-    const claude = provider({ timeoutMs: 500 });
+    const claude = provider({ timeoutMs: 30 * 60_000 });
     await claude.list();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const sent = claude.send(TERMINAL, 'hi', () => {});
+      while (calls().length === 0) await new Promise((resolve) => realTimeout(resolve, 20));
+      vi.advanceTimersByTime(30 * 60_000);
+      expect(await sent).toBe('No answer in time, so Claude Code was stopped');
 
-    expect(await claude.send(TERMINAL, 'hi', () => {})).toBe('No answer in time, so Claude Code was stopped');
-    setMode({ reply: 'Back.' });
-    expect(await claude.send(TERMINAL, 'again', () => {})).toBeNull();
+      setMode({ reply: 'Back.' });
+      expect(await claude.send(TERMINAL, 'again', () => {})).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('when claude takes too long: what it started (a tool, a build) is stopped with it', async () => {
     const toolPidFile = join(configDir, 'tool.pid');
+    const realTimeout = globalThis.setTimeout;
     setMode({ mode: 'hang', toolPidFile });
-    const claude = provider({ timeoutMs: 1_000 });
+    const claude = provider({ timeoutMs: 30 * 60_000 });
     await claude.list();
-
-    expect(await claude.send(TERMINAL, 'hi', () => {})).toBe('No answer in time, so Claude Code was stopped');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const sent = claude.send(TERMINAL, 'hi', () => {});
+      while (!existsSync(toolPidFile)) await new Promise((resolve) => realTimeout(resolve, 20));
+      vi.advanceTimersByTime(30 * 60_000);
+      expect(await sent).toBe('No answer in time, so Claude Code was stopped');
+    } finally {
+      vi.useRealTimers();
+    }
     const tool = Number(readFileSync(toolPidFile, 'utf8'));
     const running = () => {
       try {
