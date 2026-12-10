@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { afterEach, describe } from 'vitest';
 import { createClaudeCodeProvider } from './claude-code';
 import { providerContract } from './provider-contract';
+import { createProviderSet } from './provider-set';
 
-// Claude Code against the Provider contract (#132), on a copy of the fixture Claude config folder.
+// Claude Code against the Provider contract (#132), on a copy of the fixture Claude config folder,
+// alone and inside the Provider set as main runs it.
 const FIXTURE = join(import.meta.dirname, '..', '..', 'test', 'fixtures', 'claude-config');
 /** No `claude` at all: whatever the contract sends can never run the real one. */
 const NO_CLAUDE = { claude: () => null };
@@ -28,5 +30,12 @@ describe('Provider contract: Claude Code', () => {
   providerContract(() => {
     const { configDir, change } = fixture();
     return { provider: createClaudeCodeProvider(configDir, NO_CLAUDE), change };
+  });
+});
+
+describe('Provider contract: the Provider set with Claude Code only (main)', () => {
+  providerContract(() => {
+    const { configDir, change } = fixture();
+    return { provider: createProviderSet([createClaudeCodeProvider(configDir, NO_CLAUDE)]), change };
   });
 });
