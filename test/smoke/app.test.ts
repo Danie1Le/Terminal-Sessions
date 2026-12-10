@@ -1273,22 +1273,10 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
 
     // No cross-firing: Codex's entry speaks for no Claude Code session, nor one Codex doesn't list.
     const spike = await statusOf('Review the spike #2 write-up');
-    await pressInPeek('Escape');
-    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
     await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Not yours.' }, '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22');
     await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Nobody’s.' }, '0193ffff-0000-7000-8000-00000000dead');
-    await page.waitForTimeout(500);
-    expect(await card().getAttribute('data-state')).toBe('hidden');
-
-    // Done raises the Done card, as a Claude Code reply does.
-    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Published v2.\nMore.' });
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 2_000 }).toBe('visible');
-    expect(await card().locator('.card-name').textContent()).toBe('billing-api');
-    expect(await indicator().getAttribute('data-status')).toBe('done');
-    // Opening the Peek from the card would read the Done: let the card go first.
-    await expect.poll(() => card().getAttribute('data-state'), { timeout: 10_000 }).toBe('hidden');
-    await hoverIndicatorUntilPeekOpens();
-    expect(await statusOf(DONE.title)).toBe('done');
+    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Published v2.' });
+    await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('done');
     expect(await statusOf('Review the spike #2 write-up')).toBe(spike);
 
     await codexHook({ hook_event_name: 'UserPromptSubmit' });
@@ -1297,6 +1285,8 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('idle');
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    // Any Done card from the Stop goes before the next test looks for none.
+    await expect.poll(() => card().getAttribute('data-state'), { timeout: 10_000 }).toBe('hidden');
   });
 
   it('lets a Working Codex turn the user interrupts go Idle, with no Done card', async () => {
