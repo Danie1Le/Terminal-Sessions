@@ -56,7 +56,7 @@ describe('Provider set: list', () => {
   });
 });
 
-describe('Provider set: one owner per session', () => {
+describe('Provider set: one Provider per session', () => {
   it('routes a thread to the Provider that listed the session', async () => {
     const set = createProviderSet([fake('claude-code', [row('claude-code', 'a', 30)]), fake('codex', [row('codex', 'b', 20)])]);
     await set.list();
@@ -80,6 +80,15 @@ describe('Provider set: one owner per session', () => {
     await set.send('same', 'hi', () => {});
     expect(claudeCode.send).toHaveBeenCalledTimes(1);
     expect(codex.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps both rows of an id one Provider lists twice, as that Provider drew them, and logs nothing', async () => {
+    const log = vi.fn();
+    // Claude Code lists by file: one session id in two project folders is two rows.
+    const set = createProviderSet([fake('claude-code', [row('claude-code', 'same', 30), row('claude-code', 'same', 10)])], { log });
+
+    expect((await set.list()).map(({ lastActivity }) => lastActivity)).toEqual([30, 10]);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("gives an id no Provider listed the gone note: never another Provider's session", async () => {
@@ -106,7 +115,7 @@ describe('Provider set: one owner per session', () => {
 });
 
 describe('Provider set: send', () => {
-  it("passes the owner's send everything and answers with its answer", async () => {
+  it("passes its Provider's send everything and answers with its answer", async () => {
     const codex = fake('codex', [row('codex', 'b', 20)]);
     const set = createProviderSet([fake('claude-code', []), codex]);
     await set.list();
@@ -125,14 +134,15 @@ describe('Provider set: send', () => {
 });
 
 describe('Provider set: start', () => {
-  it('goes to the first Provider that can start one, which owns the session from then on', async () => {
+  it('goes to the first Provider that can start one, past any that cannot', async () => {
     const start = vi.fn(async () => null);
-    const second = fake('second', [], { start });
-    const set = createProviderSet([fake('read-only', [], { send: undefined }), second]);
+    const later = vi.fn(async () => 'later started');
+    const set = createProviderSet([fake('read-only', [], { send: undefined }), fake('second', [], { start }), fake('third', [], { start: later })]);
     const onSteps = () => {};
 
     expect(await set.start('new', 'C:\\work', 'hi', onSteps, 'marker')).toBeNull();
     expect(start).toHaveBeenCalledWith('new', 'C:\\work', 'hi', onSteps, 'marker');
+    expect(later).not.toHaveBeenCalled();
   });
 
   it('routes the thread of a session it is starting to its Provider, before any list holds it', async () => {
