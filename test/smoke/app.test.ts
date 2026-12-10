@@ -376,6 +376,11 @@ describe('Indicator window', () => {
     expect(Math.abs(box!.y + box!.height / 2 - height / 2)).toBeLessThanOrEqual(1);
   });
 
+  it.runIf(process.platform === 'darwin')('shows the Indicator and the Peek on every Space, over full-screen apps too (#11)', async () => {
+    const everySpace = await app.evaluate(({ BrowserWindow }, titles) => titles.map((title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisibleOnAllWorkspaces()), [INDICATOR, PEEK]);
+    expect(everySpace).toEqual([true, true]);
+  });
+
   // The fake cursor covers cursor poll -> state machine -> page, not the real OS cursor (README manual checklist).
   it('auto-hides off to the right, then reappears when the pointer enters the hot zone', async () => {
     const indicator = page.locator('#indicator');
@@ -3179,7 +3184,7 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
 
   const launchOther = () => launchCopy(otherUserData);
   // macOS gives a chord to every app that registers it, so a chord another app holds can't be seen there (#11).
-  const takenSeen = process.platform !== 'darwin';
+  const canSeeTakenChord = process.platform !== 'darwin';
 
   /** The latest tray menu the other copy built. */
   const trayLabels = () =>
@@ -3190,7 +3195,7 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
     rmSync(otherUserData, { recursive: true, force: true });
   });
 
-  it.skipIf(!takenSeen)('keeps working without a hotkey when another app holds it, and says so in the tray', async () => {
+  it.skipIf(!canSeeTakenChord)('keeps working without a hotkey when another app holds it, and says so in the tray', async () => {
     other = await launchOther();
 
     await expect
@@ -3206,10 +3211,10 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
     }
     await openSettings(other);
     const settings = await windowOf(other, 'settings.html');
-    await expect.poll(() => settings.locator('#hotkey').textContent()).toBe(takenSeen ? 'None' : 'CmdShiftSpace');
+    await expect.poll(() => settings.locator('#hotkey').textContent()).toBe(canSeeTakenChord ? 'None' : 'CmdShiftSpace');
 
     // The first copy holds this one: refused, with the reason, and nothing saved.
-    if (takenSeen) {
+    if (canSeeTakenChord) {
       await settings.locator('#hotkey').click();
       await settings.keyboard.press('Control+Shift+Space');
       await expect.poll(() => settings.locator('#hotkey-status').textContent()).toMatch(/Space is in use by another app$/);
@@ -3241,9 +3246,11 @@ describe('Hotkey in Settings (#5)', SEQUENTIAL, () => {
       expect(await invokeAs(other, 'settings.html', 'settings:choose-hotkey', 'Control+Alt+K')).toBe('refused');
     }
     expect(await holdsF9()).toBe(true);
+  });
 
-    // Another app takes the chord while it is let go: cancelling says the hotkey is off, here and in the tray.
-    if (!takenSeen) return;
+  it.skipIf(!canSeeTakenChord)('says the hotkey is off when another app takes the chord while recording, and Esc cancels', async () => {
+    const settings = await windowOf(other, 'settings.html');
+    const holdsF9 = () => other.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+F9'));
     await settings.locator('#hotkey').click();
     await expect.poll(holdsF9).toBe(false);
     expect(await app.evaluate(({ globalShortcut }) => globalShortcut.register('Control+Alt+Shift+F9', () => {}))).toBe(true);
