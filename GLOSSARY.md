@@ -61,7 +61,7 @@ What happened in one Code session as the Peek shows it: the user's messages, the
 _Avoid_: transcript (the file it is read from), conversation, history
 
 **Reply** (from the Peek):
-A message the user types under a released Code session's Thread and sends with their own `claude`. Until sent or cleared it is that session's draft.
+A message the user types under a released Code session's Thread and sends with their own `claude`. A Provider whose tool itself refuses to resume a held Code session needs no Released (research 0004). Until sent or cleared it is that session's draft.
 _Avoid_: prompt, composer message
 
 **Session list**:

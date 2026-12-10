@@ -136,7 +136,7 @@ The Theme (#59), by hand:
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Unit tests sit beside each module they test (`*.test.ts`).
 - `src/main/` Electron main process: tray, Indicator, Peek and Settings windows, the global hotkey (`hotkey.ts`), the Claude Code hook forwarder (`hook-forwarder.ts`), channel (`hook-channel.ts`) and adapter (`hook-adapter.ts`), Open Claude's one fixed link (`claude-app.ts`), cursor hit-testing (`pointer-regions.ts`), wiring the state machine to timers and IPC.
-- `src/providers/` the Provider seam (`provider.ts`) and the Claude Code Provider, which reads its transcript files.
+- `src/providers/` the Provider seam (`provider.ts`), its contract tests (`provider-contract.ts`), the Provider set that routes each session to its Provider (`provider-set.ts`), and the Claude Code Provider, which reads its transcript files.
 - `src/shared/` what the main process and the pages share: the IPC contract (`ipc.ts`), the Theme ids (`themes.ts`), the session-id rule (`session-id.ts`), and two small checks (`is-object.ts`, `folder-name.ts`).
 - `src/renderer/` the Indicator page, the Peek's Session list, the Settings page; the list's 48-hour rule and counts (`listing.ts`) and the Done-read rule (`list-state.ts`), which live here on the wall clock, beside what they draw (#60); `status-dot.css` (every Status dot beside words), `tokens.css` (the design tokens every overlay surface shares) and `themes.css` (the three Themes' tokens for the Peek, the Done card and Settings; their fonts are bundled in `assets/fonts`, each with its upstream licence; `SOURCES.md` there says where each came from).
 - `test/smoke/` the one end-to-end test that launches the app.
