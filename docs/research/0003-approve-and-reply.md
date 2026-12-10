@@ -23,7 +23,7 @@ Real `claude` calls: **12** that reached the model (runs 1-12 below). Two more l
 - a `-p` rejected at argument parsing (bad `--session-id`)
 
 **Follow-up runs 9-12 (interactive).**
-- They ran in `C:\Users\danie\Downloads\Terminal-Sessions`, which `~/.claude.json` already marks as trusted (`hasTrustDialogAccepted: true`, the only key read). No trust dialog was answered.
+- They ran in the repo folder, which `~/.claude.json` already marks as trusted (`hasTrustDialogAccepted: true`, the only key read). No trust dialog was answered.
 - The interactive CLI ran under a small ConPTY host (`pty.ps1` in the temp folder). It wrote the screen to a log and typed text from a file.
 - The prompts created nothing in the repo; the Write target was `%TEMP%\ts-spike55\g.txt`.
 
