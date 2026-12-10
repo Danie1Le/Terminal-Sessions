@@ -17,6 +17,11 @@ export interface ContractSubject {
   provider: Provider;
   /** Changes the fixture data the way the tool would (a new session, say), so `list` answers differently. */
   change(): void | Promise<void>;
+  /**
+   * How often its watch looks for changes, in ms, if it polls (Claude Code: 1 s, the default): a
+   * watch's stop is checked for longer than that, so a stop that does nothing can't pass.
+   */
+  pollMs?: number;
 }
 
 /** How long a watch may take to tell: Providers poll, and a loaded CI machine is slow. */
@@ -77,7 +82,7 @@ export function providerContract(make: () => ContractSubject | Promise<ContractS
   });
 
   it('tells soon after a watch starts and when the data changes, and never after its stop', async () => {
-    const { provider, change } = await make();
+    const { provider, change, pollMs = 1_000 } = await make();
     let calls = 0;
     const stop = provider.watch(() => calls++);
     await expect.poll(() => calls, { timeout: TELL_MS }).toBe(1);
@@ -87,7 +92,7 @@ export function providerContract(make: () => ContractSubject | Promise<ContractS
 
     stop();
     await change();
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await new Promise((resolve) => setTimeout(resolve, pollMs * 1.5));
     expect(calls).toBe(2);
   });
 }
