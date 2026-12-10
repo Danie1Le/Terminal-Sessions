@@ -24,7 +24,7 @@
  * One connection carries one message from the forwarder, then the app closes it. An Approval (#63)
  * is the exception: its forwarder waits on the connection, and the app sends the user's answer back
  * on it, sealed for that purpose and naming the request's one-time nonce, so neither an event nor an
- * answer to another request can pass for it (ADR 0003).
+ * answer to another request can pass for it (#63; ADR 0003 records it with the threat model).
  */
 import { execFile } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
