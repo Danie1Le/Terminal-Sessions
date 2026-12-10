@@ -10,7 +10,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { folderName } from '../shared/folder-name';
-import { oneLine, parse, text } from './claude-code-entries';
+import { oneLine, parse, text } from './entries';
 import { isSubagent, newestReply, payloadOf, threadItems, turnOpen, userTexts } from './codex-entries';
 import { GONE, type Provider, type SessionSummary, type Thread } from './provider';
 import { last, noThread, plainFile, pollWatch, readEnds, readThread, UNREADABLE } from './transcript-file';
