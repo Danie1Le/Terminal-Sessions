@@ -150,6 +150,8 @@ The Theme (#59), by hand:
 - Tray ▸ Settings… ▸ Terminal dark: the Peek, the Done card and Settings switch at once, and stay switched after a restart.
 - Windows: turn on a contrast theme (Settings ▸ Accessibility ▸ Contrast themes): the chosen Theme's tile still stands out, with a heavier edge and a check.
 
+[docs/checklist.md](docs/checklist.md) lists every user-facing behaviour with how to check it, and the last run's result (Windows 11 so far).
+
 ## Layout
 
 - `src/overlay/` the Overlay state machine: pure, events in, view model out, injected clock. Unit tests sit beside each module they test (`*.test.ts`).
