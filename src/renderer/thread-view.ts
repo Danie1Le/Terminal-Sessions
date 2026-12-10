@@ -4,10 +4,13 @@ import { createApprovalPanel } from './approval-panel';
 import { createComposer } from './composer';
 import { byId, element } from './element';
 import { where } from './list-state';
-import { changeText, followsNewest, hooksAsked, threadState, type Step } from './thread-state';
+import { changeText, followsNewest, openFoot, threadState, type Step } from './thread-state';
 
-/** What the foot says, for a session run in a terminal, while our hooks are off (hooksAsked). */
-const HOOKS_NEEDED = 'Replying from here needs the app’s Code session hooks';
+/** What the foot says for a session run in a terminal (openFoot): with our hooks off, and with them on. */
+const FOOT_NOTES = {
+  hooks: 'Replying from here needs Terminal-Sessions’ Code session hooks',
+  terminal: 'Replying from here works once this session closes in a terminal with the hooks on',
+} as const;
 
 /**
  * The Peek's thread view (#58): one session's header, its newest steps and its foot, an Approval
@@ -27,8 +30,8 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
   const openHooks = byId('open-hooks');
   /** Whether our SessionStart hook is in (OverlayView.startHooked). */
   let startHooked = false;
-  /** Whether the foot asks for the hooks now (hooksAsked), rather than offering Open Claude. */
-  let asking = false;
+  /** The foot drawn now (openFoot). */
+  let foot: ReturnType<typeof openFoot> = 'claude';
   /** The session shown, or null while hidden. */
   let shown: SessionSummary | null = null;
   /** Counts reads, so an answer that arrives after another session was shown is dropped. */
@@ -183,17 +186,18 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     else onCurrent(); // Scrolled down to a reply already drawn: its Done counts as read now.
   });
   /**
-   * The foot shown in place of the composer: Open Claude, or for a terminal-run session while our
-   * hooks are off, a note that replying from here needs them and a button to the consent window.
-   * Redrawn only when that changes, or when `opening`, so Open Claude's own note stays until then.
+   * The foot shown in place of the composer (openFoot): Open Claude; for a terminal-run session with
+   * our hooks off, why replying from here needs them and a button to their consent window; with
+   * them on, that replying from here waits for its terminal. Redrawn only when that changes, or
+   * when `opening`, so Open Claude's own note stays until then.
    */
   function drawOpenFoot(opening = false) {
-    const ask = shown !== null && hooksAsked(shown, startHooked);
-    if (ask === asking && !opening) return;
-    asking = ask;
-    openNote.textContent = ask ? HOOKS_NEEDED : replyHint;
-    openClaude.hidden = ask;
-    openHooks.hidden = !ask;
+    const next = shown === null ? 'claude' : openFoot(shown, startHooked);
+    if (next === foot && !opening) return;
+    foot = next;
+    openNote.textContent = next === 'claude' ? replyHint : FOOT_NOTES[next];
+    openClaude.hidden = next !== 'claude';
+    openHooks.hidden = next !== 'hooks';
   }
 
   openHooks.addEventListener('click', () => peek.openHooks());

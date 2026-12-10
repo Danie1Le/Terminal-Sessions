@@ -17,7 +17,7 @@ import { moveOverlay, replaceOverlay } from './edge-move';
 import { folderProblem, normalFolder } from './folder-choice';
 import { createApprovals } from './approvals';
 import { approvalWiring } from './approval-wiring';
-import { createHookChoice, removeHooksAndForget } from './hook-choice';
+import { createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
@@ -315,26 +315,39 @@ else app.whenReady().then(() => {
     // Settings shows the reason; the tray makes sure it's seen without opening Settings.
     onStartupProblem: (problem) => tray?.setNote('hookSettings', problem && 'Code session hooks: couldn’t update your Claude Code settings (see Settings)'),
   });
-  // Closing it unanswered (or Esc) is Don't add, so it isn't asked again at every login; Settings
-  // turns them on later. If our entries can't be taken out, nothing is saved and it asks next start.
-  // Quitting (tray Quit, logoff) is no answer: nothing is written and the next start asks again.
+  // Asked about on first run (closing it unanswered, or Esc, is Don't add so it isn't asked again
+  // at every login, but only while none of ours are in the file: a close never takes hooks out,
+  // #137 ruling), on a newer version's events (#62: Add adds just those; Not now or closing it
+  // changes nothing and asks again next start), or from the Peek's foot (#137: closing it changes
+  // nothing). Quitting (tray Quit, logoff, a stop signal) is no answer: nothing is written (#53).
   // Using the Settings switch while it is open answers it, even if that change fails, so closing
   // it after can never undo what the user just did there.
-  // With hooks on and this version installing events the yes didn't cover (#62), it asks about just
-  // those: Add adds them; Not now, closing it or quitting (tray Quit, logoff, a stop signal: no
-  // answer, as #53) changes nothing, leaves replies off and asks again next start.
+  /** Why the consent window is open now, set each time it opens (hookChoice.closedUnanswered). */
+  let asking: ConsentAsk = 'first-run';
+  /** Whether the open consent window has been answered, by its buttons or the Settings switch. */
   let answered = false;
-  let askingNew = false;
+  let consentShown = false;
   const consentWindow = createLocalWindow(
     { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
     (quitting) => {
-      if (answered || quitting || askingNew) return;
-      const { problem } = hookChoice.decline();
+      consentShown = false;
+      if (answered || quitting) return;
+      const problem = hookChoice.closedUnanswered(asking)?.problem;
       if (problem) console.warn(problem);
     },
   );
-  // A terminal-run session can't be replied to from the Peek with the hooks off: its foot opens this.
-  onSignalFrom(IPC.openHooks, peek.webContents, consentWindow.open);
+  /** Opens the consent window asking `why`, or brings the open one forward as it was asked. */
+  function askHooks(why: ConsentAsk) {
+    if (!consentShown) {
+      asking = why;
+      answered = false;
+      consentShown = true;
+    }
+    consentWindow.open();
+  }
+  // A terminal-run session can't be replied to from the Peek with the hooks off: its foot opens
+  // this, on just the events missing if hooks are on (#62), worked out now, never kept from start.
+  onSignalFrom(IPC.openHooks, peek.webContents, () => askHooks(hookChoice.newEvents().length > 0 ? 'new-events' : 'peek'));
   const isHooksPage = (sender: Electron.WebContents) => consentWindow.isPage(sender) || settingsWindow.isPage(sender);
   handleFrom(IPC.hooksStatus, isHooksPage, isUndefined, hookChoice.status);
   const answer = () => {
@@ -342,7 +355,7 @@ else app.whenReady().then(() => {
     consentWindow.close();
   };
   handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
-    const status = askingNew ? (yes ? hookChoice.addNew() : hookChoice.status()) : yes ? hookChoice.turn(true) : hookChoice.decline();
+    const status = asking === 'new-events' ? (yes ? hookChoice.addNew() : hookChoice.status()) : yes ? hookChoice.turn(true) : hookChoice.decline();
     checkStartHook();
     if (status.problem === null) answer();
     return status;
@@ -366,11 +379,8 @@ else app.whenReady().then(() => {
   const { problem: startupProblem } = hookChoice.refresh();
   checkStartHook();
   if (startupProblem) console.warn(startupProblem);
-  if (settings.claudeHooks === null) consentWindow.open();
-  else if (hookChoice.newEvents().length > 0) {
-    askingNew = true;
-    consentWindow.open();
-  }
+  if (settings.claudeHooks === null) askHooks('first-run');
+  else if (hookChoice.newEvents().length > 0) askHooks('new-events');
 
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());

@@ -23,6 +23,12 @@ export interface HookChoiceDeps {
   log?(message: string): void;
 }
 
+/**
+ * Why the consent window is open (#137): the first-run question at start, a newer version's events
+ * at start (#62), or the Peek's Turn on hooks button. It decides what Add does and what closing means.
+ */
+export type ConsentAsk = 'first-run' | 'new-events' | 'peek';
+
 /** Shown when the Claude Code settings agree with a choice the app's own settings couldn't keep. */
 const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it applies until the app quits.";
 
@@ -137,6 +143,17 @@ export function createHookChoice({ file, forwarder, saved, savedEvents = null, s
      * there. With none there the file isn't written at all.
      */
     decline: (): HooksStatus => turn(false),
+    /**
+     * The consent window closed unanswered (#137 ruling): a close never takes hooks out. Only the
+     * first-run question with none of ours in the file counts it as Don't add, which saves the no,
+     * so it isn't asked at every start, and writes nothing to the file. Opened from the Peek, on
+     * newer events, with ours there or a file it can't read: no answer, nothing written or saved
+     * (null). Asked from the Peek or not, an explicit Don't add still takes ours out (decline).
+     */
+    closedUnanswered(asked: ConsentAsk): HooksStatus | null {
+      if (asked !== 'first-run' || inFile().on !== false) return null;
+      return turn(false);
+    },
     /**
      * At start. With hooks on: brings the entries up to date (where the app is; an earlier version's
      * http hooks, #65), in place; not back, if removed by hand. Off or not chosen yet: takes an

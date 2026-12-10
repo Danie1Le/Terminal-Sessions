@@ -228,7 +228,7 @@ export function createOverlay(clock: Clock): Overlay {
   /** The sessions whose newest hook event was SessionEnd, oldest first, at most MAX_CODE_SESSIONS (OverlayView.released). */
   const released = new Set<string>();
   /** Whether a session going held again would be heard (the SessionStart hook is installed). */
-  let startHeard = false;
+  let startHooked = false;
   /** The sessions whose SessionStart was heard under the current hooks and no SessionEnd since: only their end releases them. */
   const opened = new Set<string>();
   /**
@@ -421,7 +421,7 @@ export function createOverlay(clock: Clock): Overlay {
           break;
         case 'status':
           released.delete(event.id); // Any hook event but SessionEnd comes from a process holding it.
-          if (event.opened && startHeard) {
+          if (event.opened && startHooked) {
             opened.delete(event.id);
             opened.add(event.id);
             if (opened.size > MAX_CODE_SESSIONS) opened.delete(opened.values().next().value!);
@@ -461,11 +461,11 @@ export function createOverlay(clock: Clock): Overlay {
           break;
         case 'sessionStartHook':
           // What was heard under other hooks can't be trusted: a session may have been opened unheard.
-          if (event.installed !== startHeard) {
+          if (event.installed !== startHooked) {
             released.clear();
             opened.clear();
           }
-          startHeard = event.installed;
+          startHooked = event.installed;
           break;
         case 'tick':
           for (const [id, { expiresAt }] of statuses) if (expiresAt !== null && now >= expiresAt) statuses.delete(id);
@@ -486,8 +486,8 @@ export function createOverlay(clock: Clock): Overlay {
       // All false while closed: they are only set while open, and cleared on close.
       peekOpacity: pointerInPeek || peekFocused || summoned ? 'active' : 'idle',
       peekSession,
-      released: startHeard ? [...released] : [],
-      startHooked: startHeard,
+      released: startHooked ? [...released] : [],
+      startHooked,
     }),
     nextWakeAt: () => {
       let next = earliest(hideAt, openAt, closeAt, card?.until ?? null);

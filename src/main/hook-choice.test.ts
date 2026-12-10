@@ -506,3 +506,66 @@ describe('a newer version that installs more hook events (#62)', () => {
     expect(hooks.newEvents()).toEqual(['SessionStart', 'PermissionRequest']);
   });
 });
+
+describe('closing the consent window unanswered (#137 ruling)', () => {
+  const ALL = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PostToolUse', 'SessionEnd'];
+  /** Hooks on from a yes covering every event, then SessionStart taken out by hand: the Peek asks for the hooks again. */
+  function onWithoutSessionStart() {
+    choice(null).hooks.turn(true);
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    delete settings.hooks.SessionStart;
+    writeFileSync(file, JSON.stringify(settings));
+    return readFileSync(file, 'utf8');
+  }
+
+  it('opened from the Peek, changes nothing: no hook taken out, no choice saved', () => {
+    const before = onWithoutSessionStart();
+    const { hooks, save } = choice(true, FWD, true, ALL);
+
+    expect(hooks.closedUnanswered('peek')).toBeNull();
+
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('on newer events, changes nothing either', () => {
+    const before = onWithoutSessionStart();
+    const { hooks, save } = choice(true);
+
+    expect(hooks.closedUnanswered('new-events')).toBeNull();
+
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('on the first-run question, never takes out hooks of ours already there: no answer, asked again next start', () => {
+    const before = onWithoutSessionStart();
+    const { hooks, save } = choice(null);
+
+    expect(hooks.closedUnanswered('first-run')).toBeNull();
+
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("on the first-run question with none of ours there, is Don't add: the no is saved, the file isn't written", () => {
+    const before = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } });
+    writeFileSync(file, before);
+    const { hooks, save } = choice(null);
+
+    expect(hooks.closedUnanswered('first-run')).toMatchObject({ on: false, problem: null });
+
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(save).toHaveBeenCalledWith({ claudeHooks: false });
+  });
+
+  it('on the first-run question with a file it cannot read, is no answer', () => {
+    writeFileSync(file, '{ not json');
+    const { hooks, save } = choice(null);
+
+    expect(hooks.closedUnanswered('first-run')).toBeNull();
+
+    expect(readFileSync(file, 'utf8')).toBe('{ not json');
+    expect(save).not.toHaveBeenCalled();
+  });
+});
