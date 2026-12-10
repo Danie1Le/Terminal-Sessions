@@ -61,6 +61,9 @@ const env = {
   PATH: `${join(fixtures, 'fake-claude')}${delimiter}${process.env.PATH}`,
   FAKE_CLAUDE_LOG: fakeClaudeLog,
   FAKE_CLAUDE_MODE_FILE: fakeClaudeMode,
+  // The fake claude runs our hooks with the user's own profile, as Claude Code would (#63): Electron
+  // started with the temp USERPROFILE crashes at start (see hookEnv).
+  FAKE_HOOK_ENV: JSON.stringify({ HOME: process.env.HOME ?? '', USERPROFILE: process.env.USERPROFILE ?? '' }),
   NETWORK_LOG: networkLog,
 };
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
@@ -1066,6 +1069,11 @@ const hookEnv = { ...process.env };
  * and how long it took.
  */
 function runHook(payload: object, channelData = userData, extraEnv: Record<string, string> = {}) {
+  return hookProcess(payload, channelData, extraEnv).done;
+}
+
+/** runHook, keeping hold of the forwarder: a PermissionRequest's waits for the Peek's answer (#63), and Claude Code may kill it. */
+function hookProcess(payload: object, channelData = userData, extraEnv: Record<string, string> = {}) {
   const started = performance.now();
   const forwarder = spawn(electronBinary, [join(import.meta.dirname, '..', '..', 'dist', 'main.js'), '--terminal-sessions-hook', join(channelData, 'hook-channel')], {
     env: { ...hookEnv, ...extraEnv },
@@ -1073,9 +1081,10 @@ function runHook(payload: object, channelData = userData, extraEnv: Record<strin
   let stdout = '';
   forwarder.stdout.on('data', (chunk) => (stdout += chunk));
   forwarder.stdin.end(JSON.stringify({ cwd: 'C:\\code\\overlay', transcript_path: 'x.jsonl', prompt: 'private', ...payload }));
-  return new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) =>
+  const done = new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) =>
     forwarder.on('close', (code) => resolve({ code, stdout, ms: performance.now() - started })),
   );
+  return { forwarder, done };
 }
 const indicator = () => page.locator('#indicator');
 const card = () => page.locator('#card');
@@ -2445,6 +2454,271 @@ describe('New session from the Peek (#64)', SEQUENTIAL, () => {
   });
 });
 
+// Sequential: the tests share the two sessions' transcripts and the Claude Code settings set in beforeAll.
+describe('Approvals from the Peek (#63)', SEQUENTIAL, () => {
+  const projects = join(claudeDir, 'projects');
+  const folder = join(projects, 'C--work-approve-app');
+  const workdir = join(home, 'approve-app');
+  /** A session run in a terminal, and one the desktop app ran. */
+  const TERMINAL = { id: 'c63a0000-0000-4000-8000-000000000001', title: 'Approve from the Peek' };
+  const DESKTOP = { id: 'c63a0000-0000-4000-8000-000000000002', title: 'Approve in the app' };
+  const panel = () => peekPage().locator('#approval');
+  const panelVisible = () => panel().isVisible();
+  const listRow = (title: string) => peekPage().locator('#sessions > li', { hasText: title });
+  const asTerminal = { CLAUDE_CODE_ENTRYPOINT: 'cli' };
+  /** What Claude Code hands our PermissionRequest hook for `tool` (research 0003). */
+  const ask = (tool: string, input: object, session = TERMINAL.id) => ({ session_id: session, hook_event_name: 'PermissionRequest', cwd: workdir, tool_name: tool, tool_input: input, permission_suggestions: [] });
+  const decisionOf = (stdout: string) => JSON.parse(stdout.trim()).hookSpecificOutput?.decision ?? null;
+  const calls = (): ({ args: string[] } | { approval: string })[] =>
+    existsSync(fakeClaudeLog) ? readFileSync(fakeClaudeLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  /** Our hooks as install leaves them (#63: PermissionRequest blocks, 600 s), running the built app's forwarder. */
+  const ourHook = (timeout = 5) => [{ hooks: [{ type: 'command', command: electronBinary, args: [join(import.meta.dirname, '..', '..', 'dist', 'main.js'), '--terminal-sessions-hook', join(userData, 'hook-channel')], timeout }] }];
+  const hooksOn = { hooks: { SessionStart: ourHook(), PermissionRequest: ourHook(600), PostToolUse: ourHook(), Stop: ourHook() } };
+  let settingsBefore: string | null;
+  let waiting: ReturnType<typeof hookProcess>[] = [];
+
+  /** Asks for an Approval as Claude Code would, keeping the forwarder to kill or wait for. */
+  function hold(payload: object, env: Record<string, string> = asTerminal) {
+    const run = hookProcess(payload, userData, env);
+    waiting.push(run);
+    return run;
+  }
+
+  async function openThread(title: string) {
+    if (!(await peekVisible())) await hoverIndicatorUntilPeekOpens();
+    if (await peekPage().locator('#thread').isVisible()) await peekPage().locator('#back').click();
+    if (await peekPage().locator('#new').isVisible()) await peekPage().locator('#new-back').click();
+    await expect.poll(() => listRow(title).count(), { timeout: 5_000 }).toBe(1);
+    await listRow(title).locator('.row').click();
+    await expect.poll(() => peekPage().locator('#thread-title').textContent()).toBe(title);
+  }
+
+  beforeAll(() => {
+    settingsBefore = existsSync(claudeFile) ? readFileSync(claudeFile, 'utf8') : null;
+    writeFileSync(claudeFile, JSON.stringify(hooksOn));
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(workdir, { recursive: true });
+    for (const [session, entrypoint] of [[TERMINAL, 'cli'], [DESKTOP, 'claude-desktop']] as const) {
+      const line = (entry: object) => `${JSON.stringify({ sessionId: session.id, cwd: workdir, entrypoint, timestamp: new Date().toISOString(), ...entry })}\n`;
+      writeFileSync(
+        join(folder, `${session.id}.jsonl`),
+        line({ type: 'custom-title', customTitle: session.title }) +
+          line({ type: 'user', message: { role: 'user', content: 'Save the notes' } }) +
+          line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'notes.txt' } }], stop_reason: 'tool_use' } }),
+      );
+    }
+    rmSync(fakeClaudeLog, { force: true });
+  });
+  afterEach(async () => {
+    for (const run of waiting) run.forwarder.kill();
+    await Promise.all(waiting.map((run) => run.done));
+    waiting = [];
+  });
+  afterAll(async () => {
+    await pressInPeek('Escape');
+    await pressInPeek('Escape');
+    await moveCursorAway();
+    rmSync(folder, { recursive: true, force: true });
+    rmSync(workdir, { recursive: true, force: true });
+    for (const name of readdirSync(projects)) if (name.includes('approve-new')) rmSync(join(projects, name), { recursive: true, force: true });
+    for (const name of readdirSync(home)) if (name.startsWith('approve-new')) rmSync(join(home, name), { recursive: true, force: true });
+    rmSync(fakeClaudeMode, { force: true });
+    rmSync(fakeClaudeLog, { force: true });
+    if (settingsBefore === null) rmSync(claudeFile, { force: true });
+    else writeFileSync(claudeFile, settingsBefore);
+    await forgetStatuses(TERMINAL.id, DESKTOP.id);
+  }, 30_000);
+
+  it("shows a terminal session's Approval in its thread: the tool, its input, why, how long it has waited and the rule Always adds; nothing takes focus", async () => {
+    hold(ask('Bash', { command: 'npm test', description: 'Run the tests' }));
+    await expect.poll(() => listRow(TERMINAL.title).getAttribute('data-status'), { timeout: 5_000 }).toBe('needs-approval');
+    await openThread(TERMINAL.title);
+
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+    expect(await peekPage().locator('#approval-title').textContent()).toBe('Claude Code wants to use Bash');
+    expect(await peekPage().locator('#approval-input').textContent()).toBe('npm test');
+    expect(await peekPage().locator('#approval-reason').textContent()).toBe('Run the tests');
+    expect(await peekPage().locator('#approval-waited').textContent()).toMatch(/^Waiting \d+ s$/);
+    expect(await peekPage().locator('#approval-rule').textContent()).toBe('Always adds Bash(npm test) to this project’s local Claude Code settings');
+    expect(await peekPage().evaluate(() => document.getElementById('approval')!.contains(document.activeElement))).toBe(false);
+  });
+
+  it('Allow reaches the session, the panel goes, and the Status moves on with its next hook', async () => {
+    const run = hold(ask('Bash', { command: 'npm test' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+
+    await peekPage().locator('#approval-allow').click();
+
+    expect(decisionOf((await run.done).stdout)).toEqual({ behavior: 'allow' });
+    await expect.poll(panelVisible).toBe(false);
+    await runHook({ session_id: TERMINAL.id, hook_event_name: 'PostToolUse', tool_name: 'Bash', cwd: workdir });
+    await expect.poll(() => listRow(TERMINAL.title).getAttribute('data-status')).toBe('working');
+  });
+
+  it('Deny reaches the session with a message for the Agent; Done follows', async () => {
+    const run = hold(ask('Write', { file_path: join(workdir, 'notes.txt'), content: 'hi' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+
+    await peekPage().locator('#approval-deny').click();
+
+    expect(decisionOf((await run.done).stdout)).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/denied/) });
+    await expect.poll(panelVisible).toBe(false);
+    await runHook({ session_id: TERMINAL.id, hook_event_name: 'Stop', cwd: workdir, last_assistant_message: 'I could not write it.' });
+    await expect.poll(() => listRow(TERMINAL.title).getAttribute('data-status')).not.toBe('needs-approval');
+  });
+
+  it('Always in this project adds exactly the rule shown, to the project’s local settings', async () => {
+    const run = hold(ask('Bash', { command: 'npm run lint' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+    expect(await peekPage().locator('#approval-rule').textContent()).toContain('Bash(npm run lint)');
+
+    await peekPage().locator('#approval-always').click();
+
+    expect(decisionOf((await run.done).stdout)).toEqual({
+      behavior: 'allow',
+      updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm run lint' }], behavior: 'allow', destination: 'localSettings' }],
+    });
+  });
+
+  it('offers no Always for a command no exact rule fits', async () => {
+    hold(ask('Bash', { command: 'rm -rf build/*' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+    expect(await peekPage().locator('#approval-always').isVisible()).toBe(false);
+    expect(await peekPage().locator('#approval-allow').isVisible()).toBe(true);
+  });
+
+  it('answered in the terminal first (Claude Code ends the hook): the panel clears, with no error', async () => {
+    const run = hold(ask('Write', { file_path: 'a.txt', content: 'a' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+
+    run.forwarder.kill();
+
+    await expect.poll(panelVisible, { timeout: 3_000 }).toBe(false);
+    expect(await peekPage().locator('#approval-note').textContent()).toBe('');
+    expect(await peekPage().locator('#thread').isVisible()).toBe(true);
+  });
+
+  it('answered elsewhere, seen by the tool having run (PostToolUse): the panel clears and the waiting hook gives no decision', async () => {
+    const run = hold(ask('Write', { file_path: 'b.txt', content: 'b' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+
+    await runHook({ session_id: TERMINAL.id, hook_event_name: 'PostToolUse', tool_name: 'Write', cwd: workdir });
+
+    await expect.poll(panelVisible, { timeout: 3_000 }).toBe(false);
+    expect((await run.done).stdout.trim()).toBe('{}');
+  });
+
+  it('takes one answer per id, only from the Peek, and only from a real click', async () => {
+    type Seen = { approvalsSeen?: { id: string }[] };
+    await peekPage().evaluate(() => window.peek.onApprovals((list) => ((window as Seen).approvalsSeen = list)));
+    const run = hold(ask('Write', { file_path: 'c.txt', content: 'c' }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+    const id = await peekPage().evaluate(() => (window as Seen).approvalsSeen![0].id);
+
+    // A click a script makes is not the user's: nothing is sent.
+    await peekPage().evaluate(() => document.getElementById('approval-allow')!.click());
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await panelVisible()).toBe(true);
+    // Another page can't answer, nor can a made-up id.
+    expect(await invokeAs(app, 'indicator.html', 'peek:answer', { id, answer: 'allow' })).toBe('refused');
+    expect(await invokeAs(app, 'peek.html', 'peek:answer', { id: 'f'.repeat(32), answer: 'allow' })).toBe(false);
+
+    expect(await invokeAs(app, 'peek.html', 'peek:answer', { id, answer: 'deny' })).toBe(true);
+    expect(await invokeAs(app, 'peek.html', 'peek:answer', { id, answer: 'allow' })).toBe(false);
+    expect(decisionOf((await run.done).stdout).behavior).toBe('deny');
+  });
+
+  it('draws a huge, HTML-like input with control characters as clipped text, expandable, never as markup', async () => {
+    const content = `<img src=x onerror="document.title='owned'">\u001b[2J\u0007${'line\n'.repeat(5_000)}`;
+    hold(ask('Write', { file_path: '<script>alert(1)</script>.txt', content }));
+    await expect.poll(panelVisible, { timeout: 5_000 }).toBe(true);
+
+    const input = peekPage().locator('#approval-input');
+    const text = (await input.textContent())!;
+    expect(text).toContain('<img src=x onerror=');
+    expect(text).toContain('<script>alert(1)</script>.txt');
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    expect(await peekPage().locator('#approval img, #approval script').count()).toBe(0);
+    expect(await peekPage().title()).toBe('Terminal-Sessions Peek');
+    expect(await panel().getAttribute('data-clipped')).toBe('true');
+    const clipped = (await input.boundingBox())!.height;
+    await peekPage().locator('#approval-more').click();
+    expect(await panel().getAttribute('data-clipped')).toBe('false');
+    expect((await input.boundingBox())!.height).toBeGreaterThan(clipped);
+  });
+
+  it("gives no decision at once for a desktop-app session, which shows Open Claude, not the panel", async () => {
+    const run = hold(ask('Write', { file_path: 'd.txt', content: 'd' }, DESKTOP.id), { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' });
+    const { stdout, ms } = await run.done;
+    expect(stdout.trim()).toBe('{}');
+    expect(ms).toBeLessThan(3_000);
+
+    await openThread(DESKTOP.title);
+    expect(await panelVisible()).toBe(false);
+    expect(await peekPage().locator('#open-foot').isVisible()).toBe(true);
+  });
+
+  it('gives no decision at once when the app is not running, so the terminal asks as usual', async () => {
+    const never = mkdtempSync(join(tmpdir(), 'ts-smoke-never-'));
+    try {
+      const { stdout, ms, code } = await hookProcess(ask('Write', { file_path: 'e.txt' }), never, asTerminal).done;
+      expect(stdout.trim()).toBe('{}');
+      expect(code).toBe(0);
+      expect(ms).toBeLessThan(3_000);
+    } finally {
+      rmSync(never, { recursive: true, force: true });
+    }
+  });
+
+  /** Starts a new session from the Peek in `newFolder`, which the fake claude runs in approval mode, and waits for its panel. */
+  async function startAsking(newFolder: string) {
+    mkdirSync(newFolder, { recursive: true });
+    rmSync(fakeClaudeLog, { force: true });
+    writeFileSync(fakeClaudeMode, JSON.stringify({ mode: 'approval', tool: 'Bash', input: { command: 'npm test' }, reply: 'Tests pass.' }));
+    if (!(await peekVisible())) await hoverIndicatorUntilPeekOpens();
+    if (await peekPage().locator('#thread').isVisible()) await peekPage().locator('#back').click();
+    await peekPage().locator('#new-session').click();
+    await app.evaluate(({ dialog }, path) => {
+      (dialog as unknown as { showOpenDialog: () => Promise<Electron.OpenDialogReturnValue> }).showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    }, newFolder);
+    await peekPage().locator('#choose-folder').click();
+    await expect.poll(() => peekPage().locator('#folder-path').textContent()).toBe(newFolder);
+    await peekPage().locator('#first-message').fill('Run the tests');
+    await peekPage().locator('#start').click();
+    await expect.poll(panelVisible, { timeout: 10_000 }).toBe(true);
+  }
+  /** The steps the started session's thread shows, from the file and as streamed. */
+  const threadSteps = () => peekPage().$$eval('#items > li .text, #pending > li .text', (texts) => texts.map((text) => text.textContent));
+
+  it.each([
+    ['allow', 'Tests pass.'],
+    ['deny', 'I couldn’t'],
+  ] as const)('with the fake claude: %s from the panel reaches the new session, and its turn ends Done', async (answer, said) => {
+    await startAsking(join(home, `approve-new-${answer}`));
+
+    await peekPage().locator(`#approval-${answer}`).click();
+
+    await expect.poll(() => peekPage().locator('#reply-text').textContent(), { timeout: 10_000 }).toBe('Done');
+    expect(await panelVisible()).toBe(false);
+    expect((await threadSteps()).at(-1)).toContain(said.replace('’', "'"));
+  });
+
+  it('with the fake claude: a new session asks, Always lets it run, writes the rule to that folder and the turn ends Done', async () => {
+    const newFolder = join(home, 'approve-new');
+    await startAsking(newFolder);
+    expect(await peekPage().locator('#approval-input').textContent()).toBe('npm test');
+    await peekPage().locator('#approval-always').click();
+
+    await expect.poll(() => calls().some((call) => 'approval' in call), { timeout: 10_000 }).toBe(true);
+    const asked = calls().find((call): call is { approval: string } => 'approval' in call)!;
+    expect(decisionOf(asked.approval).updatedPermissions[0].rules).toEqual([{ toolName: 'Bash', ruleContent: 'npm test' }]);
+    await expect.poll(() => existsSync(join(newFolder, '.claude', 'settings.local.json')), { timeout: 10_000 }).toBe(true);
+    expect(JSON.parse(readFileSync(join(newFolder, '.claude', 'settings.local.json'), 'utf8'))).toEqual({ permissions: { allow: ['Bash(npm test)'] } });
+    await expect.poll(() => peekPage().locator('#reply-text').textContent(), { timeout: 10_000 }).toBe('Done');
+    expect(await panelVisible()).toBe(false);
+  });
+});
+
 describe('Background behaviour (#10)', () => {
   let found: Edge;
   beforeAll(() => (found = currentEdge()));
@@ -2745,7 +3019,9 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     expect(edges.map(([status]) => status)).toContain('done');
     expect(edges.filter(([, shadow]) => shadow !== 'none')).toEqual([]);
     const entries = JSON.parse((await consent.locator('#json').textContent())!);
-    expect(Object.keys(entries.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
+    expect(Object.keys(entries.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PostToolUse', 'SessionEnd']);
+    // The Approval hook blocks while the Peek is asked (#63): Claude Code lets it run 10 minutes.
+    expect(entries.hooks.PermissionRequest[0].hooks[0].timeout).toBe(600);
     // This executable as the forwarder, in exec form; from a checkout, Electron runs the built main.js.
     expect(entries.hooks.Notification).toEqual([
       {
@@ -2764,6 +3040,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     const notes = await consent.locator('.notes').textContent();
     expect(notes).toMatch(/your prompt, each tool’s input and output, and the reply/);
     expect(notes).toMatch(/keeps only the Code session’s id/);
+    expect(notes).toMatch(/For an Approval it also sends what the tool would run/);
     expect(notes).toMatch(/the reply’s first\s+sentences, 240 characters at most,/);
     expect(notes).not.toMatch(/Remote Control|first\s+line/);
     expect(notes).toMatch(/sealed with a key kept where only your account can/);
@@ -2791,7 +3068,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
     expect(await toggle.getAttribute('aria-checked')).toBe('true');
-    expect(ourHandlers()).toHaveLength(7);
+    expect(ourHandlers()).toHaveLength(8);
     expect(JSON.parse(readFileSync(claudeFile, 'utf8')).hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say done' }] });
     expect(savedChoice()).toBe(true);
 
@@ -2832,7 +3109,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await answer(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
-    expect(ourHandlers()).toHaveLength(7);
+    expect(ourHandlers()).toHaveLength(8);
     expect(savedChoice()).toBe(true);
     await fresh.close();
 
@@ -2931,7 +3208,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
     await toggle.click();
     await expect.poll(() => settings.locator('#hooks-status').textContent()).toBe('Hooks added');
-    expect(ourHandlers()).toHaveLength(7);
+    expect(ourHandlers()).toHaveLength(8);
     expect(savedChoice()).toBe(true); // A real answer, given after the removal.
   });
 
@@ -3043,13 +3320,14 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     else writeFileSync(claudeFile, claudeBefore);
   });
 
-  it('asks about only the new SessionStart entry, writing nothing; Not now changes nothing', async () => {
+  it('asks about only the new SessionStart and PermissionRequest entries, writing nothing; Not now changes nothing', async () => {
     old = await launchCopy(oldData);
     const consent = await windowOf(old, 'consent.html');
 
     await expect.poll(() => consent.locator('#title').textContent()).toBe('Add the new Code session hooks?');
-    expect(Object.keys(JSON.parse((await consent.locator('#json').textContent())!).hooks)).toEqual(['SessionStart']);
-    expect(await consent.locator('.entry .event').allTextContents()).toEqual(['SessionStart']);
+    expect(Object.keys(JSON.parse((await consent.locator('#json').textContent())!).hooks)).toEqual(['SessionStart', 'PermissionRequest']);
+    expect(await consent.locator('.entry .event').allTextContents()).toEqual(['SessionStart', 'PermissionRequest']);
+    expect(await consent.locator('#lede').textContent()).toMatch(/replying to a Code session and answering an Approval from the Peek stay off/);
     expect(await consent.locator('#decline').textContent()).toBe('Not now');
     expect(await consent.locator('#accept').textContent()).toBe('Add');
     expect(await consent.locator('#closing').textContent()).toMatch(/same as Not now: nothing changes, and Terminal-Sessions asks again next start/);
@@ -3077,7 +3355,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     expect(saved()).toEqual({ claudeHooks: true });
   });
 
-  it('Add adds just SessionStart, leaves every other hook as it was, and is not asked again', async () => {
+  it('Add adds just SessionStart and PermissionRequest, leaves every other hook as it was, and is not asked again', async () => {
     await old!.close();
     old = await launchCopy(oldData);
     const consent = await windowOf(old, 'consent.html');
@@ -3086,17 +3364,39 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     await answer(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
-    const { SessionStart, ...rest } = JSON.parse(readFileSync(claudeFile, 'utf8')).hooks;
+    const { SessionStart, PermissionRequest, ...rest } = JSON.parse(readFileSync(claudeFile, 'utf8')).hooks;
     expect(SessionStart).toEqual([hook()]);
+    expect(PermissionRequest).toEqual([{ hooks: [{ ...hook().hooks[0], timeout: 600 }] }]);
     expect(rest).toEqual(JSON.parse(before62).hooks);
     expect(existsSync(`${claudeFile}.terminal-sessions-backup`)).toBe(true);
-    expect(saved().claudeHookEvents).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd']);
+    expect(saved().claudeHookEvents).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PostToolUse', 'SessionEnd']);
 
     await old.close();
     old = await launchCopy(oldData);
     await windowOf(old, 'indicator.html');
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     expect(consentOpen()).toBe(false);
+  });
+
+  it('after a yes from #62, asks about PermissionRequest alone (#63); Not now leaves Approvals off and writes nothing', async () => {
+    await old!.close();
+    const settings = JSON.parse(readFileSync(claudeFile, 'utf8'));
+    delete settings.hooks.PermissionRequest;
+    const since62 = `${JSON.stringify(settings, null, 2)}\n`;
+    writeFileSync(claudeFile, since62);
+    writeFileSync(join(oldData, 'settings.json'), JSON.stringify({ claudeHooks: true, claudeHookEvents: ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PostToolUse', 'SessionEnd'] }));
+
+    old = await launchCopy(oldData);
+    const consent = await windowOf(old, 'consent.html');
+    await expect.poll(() => consent.locator('.entry .event').allTextContents()).toEqual(['PermissionRequest']);
+    expect(await consent.locator('#lede').textContent()).toMatch(/Until they are, answering an Approval from the Peek stays off/);
+    expect(await consent.locator('.entry .meaning').textContent()).toMatch(/waits for your answer in the Peek/);
+    expect(await consent.locator('.entry .handler').textContent()).toMatch(/at most 600 s/);
+
+    await answer(consent, '#decline');
+
+    await expect.poll(consentOpen).toBe(false);
+    expect(readFileSync(claudeFile, 'utf8')).toBe(since62);
   });
 });
 
