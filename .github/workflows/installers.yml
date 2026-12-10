@@ -27,10 +27,12 @@ jobs:
         include:
           - os: windows-latest
             script: dist:win
+            exe: release/win-unpacked/Terminal-Sessions.exe
             files: |
               release/*.exe
           - os: macos-latest
             script: dist:mac
+            exe: release/mac-arm64/Terminal-Sessions.app/Contents/MacOS/Terminal-Sessions
             files: |
               release/*.dmg
               release/*.zip
@@ -44,6 +46,22 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run ${{ matrix.script }}
+        env:
+          # The macOS app's ad-hoc signature (electron-builder.yml) is made on a PR's build too:
+          # electron-builder skips signing there by default, which leaves an app Apple silicon won't run.
+          CSC_FOR_PULL_REQUEST: true
+      # The packaged app starts: run as the hook forwarder with no app running, it prints {} and exits 0.
+      - name: The packaged app runs
+        shell: bash
+        run: |
+          out=$(echo '{}' | "${{ matrix.exe }}" --terminal-sessions-hook "$RUNNER_TEMP/no-channel" | tr -d '\r\n')
+          test "$out" = '{}'
+      - name: The macOS app is signed ad hoc and has no Dock icon
+        if: runner.os == 'macOS'
+        run: |
+          app=release/mac-arm64/Terminal-Sessions.app
+          codesign --verify --deep --strict "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installers-${{ runner.os }}
