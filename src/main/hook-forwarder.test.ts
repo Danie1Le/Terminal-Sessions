@@ -15,6 +15,7 @@ import {
   forwardHook,
   forwarderCommand,
   HOOK_FLAG,
+  MAX_DECISION_BYTES,
   MAX_INPUT_BYTES,
   readInput,
   runForwarder,
@@ -326,6 +327,13 @@ describe('an Approval waits for the Peek (#63)', () => {
     expect(await askApproval(writeAsk, dir)).toBe('{}');
   });
 
+  it('gives no decision at once when the channel streams more than a decision could be, with no newline', async () => {
+    await squat((socket) => socket.once('data', () => socket.write(Buffer.alloc(MAX_DECISION_BYTES + 1, 0x41))));
+    const started = performance.now();
+    expect(await askApproval(writeAsk, dir)).toBe('{}');
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it('waits up to APPROVAL_WAIT_MS, then gives no decision before the hook\'s own timeout would deny', async () => {
     expect(APPROVAL_WAIT_MS).toBeLessThan(APPROVAL_HOOK_TIMEOUT_S * 1000);
     expect(APPROVAL_HOOK_TIMEOUT_S * 1000 - APPROVAL_WAIT_MS).toBeGreaterThanOrEqual(10_000); // Margin for the forwarder's own start.
@@ -352,7 +360,8 @@ describe('an Approval waits for the Peek (#63)', () => {
     const output = askApproval(odd, dir);
     await expect.poll(() => asked.length).toBe(1);
     const input = asked[0].hook.tool_input as string;
-    expect(input).toHaveLength(INPUT_MAX);
+    expect(input.length).toBeLessThanOrEqual(INPUT_MAX);
+    expect(input).toMatch(/characters not shown here/);
     expect(input).toContain('<img src=x onerror=alert(1)>');
     expect(input).toContain('\\u001b[2J'); // JSON keeps it escaped; the app shows what is left as visible marks.
     asked[0].reply.respond(null);
