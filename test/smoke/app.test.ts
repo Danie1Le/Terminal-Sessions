@@ -108,6 +108,11 @@ const clickTrayItem = (copy: ElectronApplication, ...labels: string[]) =>
   }, labels);
 /** Clicks Settings… in the latest tray menu `copy` built. */
 const openSettings = (copy: ElectronApplication) => clickTrayItem(copy, 'Settings…');
+/**
+ * Clicks a consent button that closes the window: in page, as Playwright's click fails if the page
+ * closes under it, and just after the evaluate returns, which the closing page beat on the macOS runner (#155).
+ */
+const answerConsent = (consent: Page, button: string) => consent.evaluate((button) => void setTimeout(() => document.querySelector<HTMLElement>(button)!.click()), button);
 /** The open window of `copy` whose page URL ends with `name`, once it is there. */
 const windowOf = (copy: ElectronApplication, name: string, timeout = 5_000) =>
   vi.waitFor(
@@ -120,10 +125,12 @@ const windowOf = (copy: ElectronApplication, name: string, timeout = 5_000) =>
   );
 
 /**
- * State of the window whose page has this title, read in the main process. On macOS, whether it is
- * shown comes from the app's own show and hide calls (menu-entry.cjs): isVisible() there reads the
- * window's occlusion too, inverted, so it says false for a shown window whenever macOS reports it on
- * screen (Electron 45 NativeWindowMac::IsVisible, #155).
+ * State of the window whose page has this title, read in the main process. On macOS, `visible` is
+ * the app's intent, from its own show and hide calls (menu-entry.cjs), not whether the window is on
+ * screen: isVisible() there reads the window's occlusion too, inverted, so it says false for a shown
+ * window whenever macOS reports it on screen (Electron 45 NativeWindowMac::IsVisible, #155). So a
+ * macOS run misses a window shown or hidden another way (`focus()` on a hidden window, `app.show()`,
+ * `app.hide()`); whether a window is really on screen is checked on Windows, which keeps isVisible().
  */
 function windowState(title: string) {
   return app.evaluate(({ BrowserWindow }, title) => {
@@ -235,11 +242,14 @@ async function moveCursorOntoIndicator(selector = '#indicator') {
  * under the test's next click (#155). It counts as held once it has outlasted that countdown
  * without being shown again; else it is let close, and opened afresh.
  */
+/** The Peek's close grace, src/overlay/overlay.ts PEEK_CLOSE_GRACE_MS: a wait that proves it stayed open must outlast it. */
+const CLOSE_GRACE_MS = 250;
+
 async function hoverIndicatorUntilPeekOpens(edge: Edge = currentEdge()) {
   if (await peekVisible()) {
     const shows = await peekShows();
     await moveCursorOntoIndicator();
-    await new Promise((resolve) => setTimeout(resolve, 400)); // PEEK_CLOSE_GRACE_MS and a few pointer polls.
+    await new Promise((resolve) => setTimeout(resolve, CLOSE_GRACE_MS + 150)); // And a few pointer polls.
     if ((await peekVisible()) && (await peekShows()) === shows) return;
   }
   await moveCursorAway();
@@ -348,9 +358,32 @@ beforeAll(() => launch());
 // from there.
 afterEach(async ({ task }) => {
   if (task.result?.state !== 'fail') return;
-  if (!appClosed) await app.close();
+  if (!appClosed) await closeOrKill(app);
   await launch();
 }, 30_000);
+
+/**
+ * Closes a copy of the app, or kills it if closing throws or takes over 10 s (a hung main process),
+ * so the restart after a failed test still fits the hook's 30 s. It waits for the process to exit
+ * either way: a copy still running would hold the single-instance lock, and the next launch quit.
+ */
+async function closeOrKill(copy: ElectronApplication) {
+  const closing = copy.close();
+  closing.catch(() => {}); // Abandoned below if it hangs.
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([closing, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('close took over 10 s')), 10_000)))]);
+  } catch {
+    const child = copy.process();
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill('SIGKILL');
+      await exited;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 afterAll(async () => {
   await app?.close();
@@ -419,6 +452,9 @@ describe('Indicator window', () => {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify(answered));
     const copy = await launchCopy(dir);
     try {
+      // isVisible(), not the app's own show calls: app.hide() hides windows natively, which those
+      // don't see. Its occlusion term (windowState) can only turn a true into a false, so a true here
+      // still means the window is shown.
       const indicatorShown = (title: string) =>
         copy.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)?.isVisible() ?? false, title);
       await expect.poll(() => indicatorShown(INDICATOR), { timeout: 10_000 }).toBe(true);
@@ -3065,7 +3101,8 @@ describe('Background behaviour (#10)', () => {
   afterAll(() => useEdge(found));
 
   it.each(['left', 'right'] as const)('re-places the overlay on the %s edge when the primary display changes', async (edge) => {
-    // Stands in for docking or a moved taskbar: the work area shrinks and shifts; the saved edge stays.
+    // Stands in for docking or a resolution change (no changed metrics named, so not the work area
+    // alone): the work area shrinks and shifts; the saved edge stays.
     await useEdge(edge);
     /** Where the Indicator window's outer side is: the work area's left on the left edge, its right on the right. */
     const side = ({ x, width }: Electron.Rectangle) => (edge === 'left' ? x : x + width);
@@ -3099,7 +3136,7 @@ describe('Background behaviour (#10)', () => {
   it('keeps an open Peek open, moved in place, when only the work area changes (the Dock or taskbar)', async () => {
     await hoverIndicatorUntilPeekOpens();
     const shows = await peekShows();
-    /** Emits a work-area-only change, as Electron reports one, to `height` px shorter than the real work area. */
+    /** Emits a work-area-only change, as Electron reports one, to `by` px shorter than the real work area. */
     const shrinkWorkArea = (by: number) =>
       app.evaluate(({ BrowserWindow, screen }, [by, title]) => {
         const real = screen.getPrimaryDisplay.bind(screen);
@@ -3114,7 +3151,7 @@ describe('Background behaviour (#10)', () => {
       const moved = await shrinkWorkArea(1);
       expect(moved.peek).toEqual(peekOn(currentEdge(), moved.workArea));
       // Sampled over longer than the close grace, with the pointer still on the dots.
-      for (let i = 0; i < 6; i++) {
+      for (let waited = 0; waited < CLOSE_GRACE_MS + 350; waited += 100) {
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(await peekVisible()).toBe(true);
       }
@@ -3122,8 +3159,11 @@ describe('Background behaviour (#10)', () => {
     } finally {
       await shrinkWorkArea(0);
     }
-    await pressInPeek('Escape');
+    // Any other change still closes it first (#10), here bounds too, as on docking: with the pointer
+    // still on the dots, nothing else would close it.
+    await app.evaluate(({ screen }) => void screen.emit('display-metrics-changed', {}, screen.getPrimaryDisplay(), ['bounds', 'workArea']));
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    await moveCursorAway();
   });
 
   it('quits a second launch at once, leaving the running copy alone', async () => {
@@ -3383,11 +3423,6 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
   const savedChoice = () => JSON.parse(readFileSync(join(freshData, 'settings.json'), 'utf8')).claudeHooks;
   /** Our handlers in the Claude Code settings: each runs the forwarder (#65). */
   const ourHandlers = () => readFileSync(claudeFile, 'utf8').match(/"--terminal-sessions-hook"/g) ?? [];
-  /**
-   * Clicks a consent button that closes the window: in page, as Playwright's click fails if the page
-   * closes under it, and just after the evaluate returns, which the closing page beat on the macOS runner (#155).
-   */
-  const answer = (consent: Page, button: string) => consent.evaluate((button) => void setTimeout(() => document.querySelector<HTMLElement>(button)!.click()), button);
 
   afterAll(async () => {
     await fresh?.close();
@@ -3434,7 +3469,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     expect(notes).toMatch(/stay in your Claude Code settings while Terminal-Sessions isn’t running/);
     expect(existsSync(claudeFile)).toBe(false);
 
-    await answer(consent, '#decline');
+    await answerConsent(consent, '#decline');
 
     await expect.poll(consentOpen).toBe(false);
     expect(existsSync(claudeFile)).toBe(false);
@@ -3492,7 +3527,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
     writeFileSync(claudeFile, before);
     const consent = await freshWindow('consent.html');
 
-    await answer(consent, '#accept');
+    await answerConsent(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
     expect(ourHandlers()).toHaveLength(8);
@@ -3691,11 +3726,6 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   )}\n`;
   const consentOpen = () => old!.windows().some((p) => p.url().endsWith('consent.html'));
   const saved = () => JSON.parse(readFileSync(join(oldData, 'settings.json'), 'utf8'));
-  /**
-   * Clicks a consent button that closes the window: in page, as Playwright's click fails if the page
-   * closes under it, and just after the evaluate returns, which the closing page beat on the macOS runner (#155).
-   */
-  const answer = (consent: Page, button: string) => consent.evaluate((button) => void setTimeout(() => document.querySelector<HTMLElement>(button)!.click()), button);
 
   beforeAll(() => {
     claudeBefore = existsSync(claudeFile) ? readFileSync(claudeFile, 'utf8') : null;
@@ -3722,7 +3752,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     expect(await consent.locator('#closing').textContent()).toMatch(/same as Not now: nothing changes, and Terminal-Sessions asks again next start/);
     expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
 
-    await answer(consent, '#decline');
+    await answerConsent(consent, '#decline');
 
     await expect.poll(consentOpen).toBe(false);
     expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
@@ -3750,7 +3780,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     const consent = await windowOf(old, 'consent.html');
     await expect.poll(() => consent.locator('#accept').isEnabled()).toBe(true);
 
-    await answer(consent, '#accept');
+    await answerConsent(consent, '#accept');
 
     await expect.poll(consentOpen).toBe(false);
     const { SessionStart, PermissionRequest, ...rest } = JSON.parse(readFileSync(claudeFile, 'utf8')).hooks;
@@ -3782,7 +3812,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     expect(await consent.locator('.entry .meaning').textContent()).toMatch(/waits for your answer in the Peek/);
     expect(await consent.locator('.entry .handler').textContent()).toMatch(/at most 600 s/);
 
-    await answer(consent, '#decline');
+    await answerConsent(consent, '#decline');
 
     await expect.poll(consentOpen).toBe(false);
     expect(readFileSync(claudeFile, 'utf8')).toBe(since62);

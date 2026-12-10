@@ -1,6 +1,7 @@
 // Starts the built app with every menu it builds recorded on globalThis.trayMenus, so a smoke test
 // can choose a tray item: the OS gives tests no way to click the tray itself. Its requests are
-// recorded too (network-log.cjs), like the first copy's.
+// recorded too (network-log.cjs), like the first copy's, and so are its windows' show and hide calls
+// (below), which the smoke tests read for visibility on macOS.
 const { BrowserWindow, Menu } = require('electron');
 
 const build = Menu.buildFromTemplate.bind(Menu);
