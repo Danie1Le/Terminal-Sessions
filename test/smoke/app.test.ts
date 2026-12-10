@@ -1570,10 +1570,14 @@ describe('Status and the Done card on the Peek (#60)', SEQUENTIAL, () => {
       }, PEEK),
     ).toBe(true);
 
-    // Sampled, not checked once: the close countdown is 300 ms.
+    // Sampled, not checked once: the close countdown is 300 ms. The page's thread stays shown only
+    // while the Peek stays open (a close sends it back to the list); on macOS that is what's sampled,
+    // since isVisible() there follows the window's occlusion, which flickers on the headless runner (#11).
+    const stillOpen = async () => (process.platform === 'darwin' ? peekPage().locator('#thread').isVisible() : peekVisible());
+    await expect.poll(() => peekPage().locator('#thread').isVisible(), { timeout: 2_000 }).toBe(true);
     const samples: boolean[] = [];
     for (let i = 0; i < 20; i++) {
-      samples.push(await peekVisible());
+      samples.push(await stillOpen());
       await peekPage().waitForTimeout(100);
     }
     expect(samples.every(Boolean)).toBe(true);
