@@ -22,7 +22,7 @@ import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
 import { findClaude, installFolders, isFolder, NOT_INSTALLED, replyArgs, runClaude, startArgs, type ClaudeCommand } from './claude-code-runner';
-import type { Provider, SessionSummary, Thread } from './provider';
+import { GONE, type OnSteps, type Provider, type SessionSummary, type Thread } from './provider';
 
 
 const NAME = 'Claude Code';
@@ -43,8 +43,6 @@ const WATCH_POLL_MS = 1_000;
 const UNREADABLE = 'Couldn’t read this session’s file';
 /** What the thread view says when the newest step alone is bigger than THREAD_BYTES. */
 const TOO_BIG = 'The newest step is too big to show here';
-/** What the thread view says when the session's file has gone since the list was drawn. */
-const GONE = 'This session’s file is gone';
 /** A row's title when its file names none. */
 const UNTITLED = 'Untitled session';
 /** How long a reply may run before it is stopped: long enough for real work, never for ever (#62). */
@@ -85,7 +83,7 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv, home: string): string {
 interface Seen extends TranscriptFile, Summarized {}
 
 /** The Claude Code Provider over the config folder `configDir` (claudeConfigDir), sending replies as `options` say. */
-export function createClaudeCodeProvider(configDir: string, options: Partial<ClaudeCodeOptions> = {}): Provider {
+export function createClaudeCodeProvider(configDir: string, options: Partial<ClaudeCodeOptions> = {}): Provider & Required<Pick<Provider, 'send' | 'start'>> {
   const env = options.env ?? process.env;
   const { timeoutMs = REPLY_TIMEOUT_MS, signal, log = console.info } = options;
   const claude =
@@ -166,7 +164,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
    * A reply to session `id`, by the newest list: only to one it holds that a terminal ran, in the
    * folder its file names, never two at once. The id is only compared with listed file names.
    */
-  async function send(id: string, text: string, onSteps: Parameters<Provider['send']>[2], marker?: string): Promise<string | null> {
+  async function send(id: string, text: string, onSteps: OnSteps, marker?: string): Promise<string | null> {
     if (text.trim() === '') return NOTHING_TO_SEND;
     const seen = [...cache.values()].find(({ summary }) => summary.id === id);
     // Claude Code's ids are UUIDs: anything else (one reading as an option, `-p`) never reaches argv.
@@ -191,7 +189,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
    * that failed with only its prompt written (dropFailedStart). The checks come first, so a refused
    * start is never listed.
    */
-  async function start(id: string, folder: string, text: string, onSteps: Parameters<Provider['start']>[3], marker?: string): Promise<string | null> {
+  async function start(id: string, folder: string, text: string, onSteps: OnSteps, marker?: string): Promise<string | null> {
     if (text.trim() === '') return NOTHING_TO_SEND;
     // A fresh UUID only: never one that reads as an option, nor one a session has or is starting with.
     if (!UUID.test(id) || starting.has(id) || [...cache.values()].some(({ summary }) => summary.id === id)) return NOT_STARTED;
@@ -233,7 +231,8 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     }
   }
 
-  return { list, thread, watch, send, start };
+  // Claude Code forks a session a second process resumes (research 0003): replies need Released.
+  return { key: 'claude-code', guardsResume: false, list, thread, watch, send, start };
 }
 
 /** A transcript file and what its stat said. */
