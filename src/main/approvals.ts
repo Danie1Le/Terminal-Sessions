@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { isTerminalEntrypoint } from '../providers/claude-code';
+import { isTerminalEntrypoint } from '../shared/entrypoint';
 import { INPUT_MAX, NAME_MAX, plainField, REASON_MAX, type Approval, type ApprovalAnswer } from '../shared/approval';
 import { isSessionId } from '../shared/session-id';
 
@@ -35,12 +35,12 @@ export function approvalRequest(hook: Record<string, unknown>): ApprovalRequest 
 /**
  * Whether the Peek answers an Approval for a session (#63 ruling, #62's entrypoint rule): only one
  * run in a terminal, by the forwarder's `entrypoint` (CLAUDE_CODE_ENTRYPOINT) and, once the session
- * is `listed`, by its transcript too (canReply). The desktop app's sessions and anything unknown get
+ * is `listed`, by its transcript too (canAnswer). The desktop app's sessions and anything unknown get
  * no decision at once, so the app or terminal asks as usual and the Peek shows Open Claude.
  */
-export function answeredHere(entrypoint: unknown, listed: { canReply: boolean } | undefined): boolean {
+export function answeredHere(entrypoint: unknown, listed: { canAnswer: boolean } | undefined): boolean {
   if (entrypoint !== undefined && !isTerminalEntrypoint(entrypoint)) return false;
-  if (listed !== undefined) return listed.canReply;
+  if (listed !== undefined) return listed.canAnswer;
   return entrypoint !== undefined;
 }
 
