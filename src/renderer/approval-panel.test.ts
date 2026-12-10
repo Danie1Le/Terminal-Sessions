@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '../providers/provider';
 import type { Approval, ApprovalChoice } from '../shared/approval';
+import type { OverlayView } from '../overlay/overlay';
 import type { PeekApi } from '../shared/ipc';
 import { ARM_MS, createApprovalPanel, panelApproval, waited, type ApprovalPanelElements } from './approval-panel';
 
@@ -48,8 +49,10 @@ function setUp() {
   };
   const page = fake({});
   let push: (approvals: Approval[]) => void = () => {};
+  let view: (view: Pick<OverlayView, 'peek'>) => void = () => {};
   const peek = {
     onApprovals: (listener: (approvals: Approval[]) => void) => (push = listener),
+    onView: (listener: typeof view) => (view = listener),
     answer: vi.fn((_choice: ApprovalChoice) => Promise.resolve(true)),
   };
   const panel = createApprovalPanel(peek as unknown as PeekApi, elements as unknown as ApprovalPanelElements, Date.now, page as unknown as EventTarget);
@@ -64,7 +67,9 @@ function setUp() {
   };
   /** Waits for the buttons to arm. */
   const arm = () => vi.advanceTimersByTime(ARM_MS);
-  return { elements, peek, panel, page, push: (approvals: Approval[]) => push(approvals), click, arm };
+  /** Main says the Peek is now `state`, as its view does. */
+  const peekIs = (state: OverlayView['peek']) => view({ peek: state });
+  return { elements, peek, panel, page, push: (approvals: Approval[]) => push(approvals), click, arm, peekIs };
 }
 
 describe('the Approval panel (#63)', () => {
@@ -222,6 +227,68 @@ describe('the Approval panel (#63)', () => {
     expect(elements.allow.disabled).toBe(true);
     page.fire('blur');
     expect(elements.allow.disabled).toBe(false);
+  });
+
+  it.each([
+    ['closes (Esc closes it on keydown, and its keyup goes to whatever is in front next)', 'closed'],
+    ['opens again', 'open-unfocused'],
+  ] as const)('counts held keys and presses let go when the Peek %s, so a stale hold never keeps a later Approval off', (_, state) => {
+    const { panel, push, page, elements, arm, peekIs } = setUp();
+    peekIs(state === 'closed' ? 'open-focused' : 'closed');
+    panel.show(shown());
+    page.fire('keydown', { code: 'Escape', repeat: false });
+    page.fire('pointerdown');
+    peekIs(state);
+    push([bash]);
+    arm();
+    expect(elements.allow.disabled).toBe(false);
+  });
+
+  it('counts held keys and presses let go when the page is hidden or shown (visibilitychange)', () => {
+    const { panel, push, page, elements, arm } = setUp();
+    panel.show(shown());
+    page.fire('keydown', { code: 'Escape', repeat: false });
+    page.fire('pointerdown');
+    push([bash]);
+    arm();
+    expect(elements.allow.disabled).toBe(true);
+    page.fire('visibilitychange');
+    expect(elements.allow.disabled).toBe(false);
+  });
+
+  it.each([
+    ['the Peek closing', 'closed'],
+    ['the page being hidden', 'visibilitychange'],
+    ['the window losing focus', 'blur'],
+  ] as const)('never answers with the release of a press that began before %s let it go', async (_, letGo) => {
+    const { peek, panel, push, page, click, arm, peekIs } = setUp();
+    peekIs('open-focused');
+    panel.show(shown());
+    page.fire('pointerdown');
+    if (letGo === 'closed') peekIs('closed');
+    else page.fire(letGo);
+    vi.advanceTimersByTime(ARM_MS * 2);
+    push([bash]);
+    arm();
+    page.fire('pointerup');
+    click('allow'); // The click that stale press brings on its release.
+    expect(peek.answer).not.toHaveBeenCalled();
+    await flush();
+    page.fire('pointerdown');
+    page.fire('pointerup');
+    click('allow'); // A press of its own, later.
+    expect(peek.answer).toHaveBeenCalledWith({ id: bash.id, answer: 'allow' });
+  });
+
+  it('keeps a key held while the Peek stays open: its focus changing alone lets nothing go', () => {
+    const { panel, push, page, elements, arm, peekIs } = setUp();
+    peekIs('open-unfocused');
+    panel.show(shown());
+    page.fire('keydown', { code: 'Enter', repeat: false });
+    peekIs('open-focused');
+    push([bash]);
+    arm();
+    expect(elements.allow.disabled).toBe(true);
   });
 
   it('a double-click on Allow answers the first of two queued Approvals only (main sends the next before it says taken)', async () => {

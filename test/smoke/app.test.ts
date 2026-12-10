@@ -2515,15 +2515,19 @@ describe('Approvals from the Peek (#63)', SEQUENTIAL, () => {
     waiting = [];
   });
   afterAll(async () => {
+    // A failed test can leave a fake claude waiting on its Approval, holding its folder open: end
+    // ours first, so the cleanup below never fails and no later describe sees what this one left.
+    await app.evaluate(() => (globalThis as unknown as { killClaudeRuns: () => Promise<void> }).killClaudeRuns());
     await pressInPeek('Escape');
     await pressInPeek('Escape');
     await moveCursorAway();
-    rmSync(folder, { recursive: true, force: true });
-    rmSync(workdir, { recursive: true, force: true });
-    for (const name of readdirSync(projects)) if (name.includes('approve-new')) rmSync(join(projects, name), { recursive: true, force: true });
-    for (const name of readdirSync(home)) if (name.startsWith('approve-new')) rmSync(join(home, name), { recursive: true, force: true });
-    rmSync(fakeClaudeMode, { force: true });
-    rmSync(fakeClaudeLog, { force: true });
+    const remove = (path: string) => rmSync(path, { recursive: true, force: true, maxRetries: 10 });
+    remove(folder);
+    remove(workdir);
+    for (const name of readdirSync(projects)) if (name.includes('approve-new')) remove(join(projects, name));
+    for (const name of readdirSync(home)) if (name.startsWith('approve-new')) remove(join(home, name));
+    remove(fakeClaudeMode);
+    remove(fakeClaudeLog);
     if (settingsBefore === null) rmSync(claudeFile, { force: true });
     else writeFileSync(claudeFile, settingsBefore);
     await forgetStatuses(TERMINAL.id, DESKTOP.id);
@@ -2541,6 +2545,20 @@ describe('Approvals from the Peek (#63)', SEQUENTIAL, () => {
     expect(await peekPage().locator('#approval-waited').textContent()).toMatch(/^Waiting \d+ s$/);
     expect(await peekPage().locator('#approval-rule').textContent()).toBe('Always adds Bash(npm test) to this project’s local Claude Code settings');
     expect(await peekPage().evaluate(() => document.getElementById('approval')!.contains(document.activeElement))).toBe(false);
+  });
+
+  it('arms a new Approval after the Peek was closed with Esc, whose keyup it never saw', async () => {
+    // pressInPeek sends keyDown alone: as with a real Esc, the Peek closes on it and the keyup goes elsewhere.
+    await pressInPeek('Escape'); // Thread to list.
+    await pressInPeek('Escape'); // List out of the Peek.
+    await expect.poll(peekVisible).toBe(false);
+    const run = hold(ask('Bash', { command: 'npm run build' }));
+    await openThread(TERMINAL.title);
+    await expect.poll(() => peekPage().locator('#approval-input').textContent(), { timeout: 5_000 }).toBe('npm run build');
+
+    await peekPage().locator('#approval-allow').click({ timeout: 5_000 });
+
+    expect(decisionOf((await run.done).stdout)).toEqual({ behavior: 'allow' });
   });
 
   it('Allow reaches the session, the panel goes, and the Status moves on with its next hook', async () => {
