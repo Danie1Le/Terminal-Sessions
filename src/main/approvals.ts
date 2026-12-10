@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { isTerminalEntrypoint } from '../shared/entrypoint';
 import { INPUT_MAX, NAME_MAX, plainField, REASON_MAX, type Approval, type ApprovalAnswer } from '../shared/approval';
+import type { ApprovalField, StatusField } from '../shared/hook-fields';
 import { isSessionId } from '../shared/session-id';
 
 /** An Approval as the hook channel hears it, before the app gives it an id and a time. */
@@ -20,15 +21,19 @@ const RULE_MAX = 300;
  * is capped and made plain text here (plainField), whatever the forwarder did.
  */
 export function approvalRequest(hook: Record<string, unknown>): ApprovalRequest | null {
-  const tool = plainField(hook.tool_name, NAME_MAX);
-  if (!isSessionId(hook.session_id) || tool === null) return null;
+  // By the names the forwarder sends (shared/hook-fields.ts), so the two can't drift.
+  const field = (name: StatusField | ApprovalField) => hook[name];
+  const session = field('session_id');
+  const tool = plainField(field('tool_name'), NAME_MAX);
+  const call = field('tool_call');
+  if (!isSessionId(session) || tool === null) return null;
   return {
-    session: hook.session_id,
+    session,
     tool,
-    input: plainField(hook.tool_input, INPUT_MAX) ?? '',
-    reason: plainField(hook.reason, REASON_MAX),
-    rule: plainField(hook.rule, RULE_MAX),
-    ...(isCall(hook.tool_call) && { call: hook.tool_call }),
+    input: plainField(field('tool_input'), INPUT_MAX) ?? '',
+    reason: plainField(field('reason'), REASON_MAX),
+    rule: plainField(field('rule'), RULE_MAX),
+    ...(isCall(call) && { call }),
   };
 }
 
@@ -96,22 +101,31 @@ export function createApprovals({ now = Date.now, newId = () => randomBytes(16).
       onChange();
       return id;
     },
-    /** The user's answer from the Peek: passed on once per id. Answers the session it was for, or null if `id` waits no more. */
-    answer: (id: string, answer: ApprovalAnswer): string | null => take([id], answer)?.session ?? null,
+    /**
+     * The user's answer from the Peek: passed on once per id, and only for the request the Peek
+     * shows (its session's oldest), so a click can't answer one queued behind it. Always only when
+     * the request offers a rule. Answers the session it was for, or null if it isn't taken.
+     */
+    answer(id: string, answer: ApprovalAnswer): string | null {
+      const entry = held.get(id);
+      if (!entry || (answer === 'always' && entry.approval.rule === null)) return null;
+      const shown = [...held.values()].find(({ approval }) => approval.session === entry.approval.session);
+      if (shown !== entry) return null;
+      return take([id], answer)?.session ?? null;
+    },
     /** The forwarder waiting for `id` went: nothing to tell it. */
     gone: (id: string) => void take([id]),
     /**
      * Hook event `event` (with its `tool` and `call` digest, for PostToolUse) came for `session`: any
-     * request it settles gets no decision. A PostToolUse settles the same call when both carry a
-     * digest, else any request for the same tool.
+     * request it settles gets no decision. A PostToolUse settles one request only, the oldest for
+     * the same call when both carry a digest, else for the same tool: the same call can wait twice.
      */
     settle(session: string, event: string, tool?: string, call?: string) {
-      const settled = [...held].filter(([, entry]) => {
-        if (entry.approval.session !== session) return false;
-        const sameCall = tool === entry.approval.tool && (call === undefined || entry.call === undefined || call === entry.call);
-        return SETTLING.has(event) || (event === 'PostToolUse' && sameCall);
-      });
-      take(settled.map(([id]) => id), null);
+      const mine = [...held].filter(([, entry]) => entry.approval.session === session);
+      if (SETTLING.has(event)) return void take(mine.map(([id]) => id), null);
+      if (event !== 'PostToolUse') return;
+      const ran = mine.find(([, entry]) => tool === entry.approval.tool && (call === undefined || entry.call === undefined || call === entry.call));
+      if (ran) take([ran[0]], null);
     },
     /** Every waiting request, oldest first. */
     list: (): Approval[] => [...held.values()].map(({ approval }) => approval),

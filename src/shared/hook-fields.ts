@@ -1,7 +1,9 @@
 /**
- * The hook payload fields the forwarder passes on to the app (#65, ADR 0003), as one list the
- * forwarder builds against and the app reads from, so the two can't drift (#65 review ruling).
- * Everything else in a payload (the prompt, tool output, the transcript path) stays behind.
+ * The hook payload fields the forwarder passes on to the app (#65, ADR 0003), as one list: the
+ * forwarder builds its message against these names, and the app reads an Approval request by them
+ * (approvals.ts), so the two can't drift (#65 review ruling). The Status adapter (hook-adapter.ts)
+ * predates the list and reads its own few keys. Everything else in a payload (the prompt, tool
+ * output, the transcript path) stays behind.
  */
 
 /** What every hook event may carry to the app: what Status needs. */
