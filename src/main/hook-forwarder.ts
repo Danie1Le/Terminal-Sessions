@@ -158,7 +158,7 @@ const ENTRYPOINT_ENV = 'CLAUDE_CODE_ENTRYPOINT';
  * rule Always would add (`rule`, from alwaysRule, so the user sees exactly the rule it adds), who
  * runs the session (from the forwarder's own environment) and the request's one-time `nonce`.
  */
-export function approvalFields(hook: Record<string, unknown>, rule: PermissionRule | null, nonce: string, env: NodeJS.ProcessEnv = process.env) {
+function approvalFields(hook: Record<string, unknown>, rule: PermissionRule | null, nonce: string, env: NodeJS.ProcessEnv = process.env) {
   const tool = typeof hook.tool_name === 'string' ? hook.tool_name : '';
   const input = isObject(hook.tool_input) ? hook.tool_input : undefined;
   const reason = [hook.reason, input?.description].find((value) => typeof value === 'string' && value.trim() !== '') as string | undefined;

@@ -86,7 +86,7 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
   let arming: ReturnType<typeof setTimeout> | undefined;
   /**
    * A press or keys held on the page; one held when an Approval is drawn keeps it off until let go.
-   * Keys by `code`; all count as let go when the window loses focus, the page is hidden or shown, or
+   * Keys by `code`; all count as let go when the window loses focus, or
    * the Peek closes or opens (see letGo).
    */
   let pressed = false;
@@ -190,7 +190,6 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
     released();
   };
   page.addEventListener('blur', letGo);
-  page.addEventListener('visibilitychange', letGo);
   let peekClosed: boolean | null = null;
   peek.onView(({ peek: state }) => {
     const closed = state === 'closed';

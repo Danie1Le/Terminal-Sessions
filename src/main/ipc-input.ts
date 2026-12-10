@@ -22,9 +22,9 @@ export const isUndefined = (value: unknown): value is undefined => value === und
 /** True for a message to send: text that isn't blank, at most MAX_REPLY_CHARS long. */
 const isMessage = (text: unknown) => typeof text === 'string' && text.trim() !== '' && text.length <= MAX_REPLY_CHARS;
 
-/** True for a Reply (#62): a session id, and text that isn't blank, at most MAX_REPLY_CHARS long. */
+/** True for a Reply (#62): a session id, and text that isn't blank, at most MAX_REPLY_CHARS long, and nothing else. */
 export function isReply(value: unknown): value is Reply {
-  return isObject(value) && isSessionId(value.id) && isMessage(value.text);
+  return isObject(value) && Object.keys(value).length === 2 && isSessionId(value.id) && isMessage(value.text);
 }
 
 /**

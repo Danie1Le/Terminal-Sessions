@@ -25,7 +25,7 @@ describe('isReply (#62)', () => {
   });
 
   it('rejects a blank or over-long text, a path for an id, and anything else a page could send', () => {
-    for (const value of [null, 'hi', [id, 'hi'], { id }, { text: 'hi' }, { id, text: '' }, { id, text: ' \n ' }, { id, text: 3 }, { id: '../x', text: 'hi' }, { id: 7, text: 'hi' }, { id, text: 'x'.repeat(MAX_REPLY_CHARS + 1) }]) {
+    for (const value of [null, 'hi', [id, 'hi'], { id }, { text: 'hi' }, { id, text: 'hi', extra: 1 }, { id, text: '' }, { id, text: ' \n ' }, { id, text: 3 }, { id: '../x', text: 'hi' }, { id: 7, text: 'hi' }, { id, text: 'x'.repeat(MAX_REPLY_CHARS + 1) }]) {
       expect(isReply(value), JSON.stringify(value)?.slice(0, 40)).toBe(false);
     }
   });

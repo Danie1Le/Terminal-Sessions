@@ -244,21 +244,8 @@ describe('the Approval panel (#63)', () => {
     expect(elements.allow.disabled).toBe(false);
   });
 
-  it('counts held keys and presses let go when the page is hidden or shown (visibilitychange)', () => {
-    const { panel, push, page, elements, arm } = setUp();
-    panel.show(shown());
-    page.fire('keydown', { code: 'Escape', repeat: false });
-    page.fire('pointerdown');
-    push([bash]);
-    arm();
-    expect(elements.allow.disabled).toBe(true);
-    page.fire('visibilitychange');
-    expect(elements.allow.disabled).toBe(false);
-  });
-
   it.each([
     ['the Peek closing', 'closed'],
-    ['the page being hidden', 'visibilitychange'],
     ['the window losing focus', 'blur'],
   ] as const)('never answers with the release of a press that began before %s let it go', async (_, letGo) => {
     const { peek, panel, push, page, click, arm, peekIs } = setUp();

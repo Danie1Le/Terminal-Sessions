@@ -1,11 +1,10 @@
 import { MAX_REPLY_CHARS, type FolderChoice, type PeekApi } from '../shared/ipc';
-import { byId, element } from './element';
+import { NOT_STARTED } from '../shared/start-problem';
+import { byId, element, submitOnEnter } from './element';
 
 /** What the note says while a start runs. */
 const STARTING = 'Starting Claude Code…';
 const NO_FOLDER = 'No folder chosen';
-/** What it says when main could not take the start at all. */
-const NOT_STARTED = 'Couldn’t start Claude Code';
 const CHOOSE_FAILED = 'Couldn’t open the folder dialog';
 
 /** The page elements the form draws in and listens to: the page's own by default, a test's stand-ins otherwise. */
@@ -81,12 +80,7 @@ export function createNewSession(
     draw(problem);
   });
   box.addEventListener('input', () => draw());
-  // Enter starts, as Send does in the composer; Shift+Enter is a new line. Not the Enter that ends an IME composition.
-  box.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
-    form.requestSubmit();
-  });
+  submitOnEnter(box, form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (start.disabled) return;
