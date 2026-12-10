@@ -47,6 +47,8 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     webPreferences: { preload: path.join(__dirname, 'peek-preload.js'), additionalArguments: themeArgs(theme), ...SANDBOXED },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
+  // macOS: it opens over the Indicator on whatever Space is showing, a full-screen app's too (#11).
+  if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   lockDownLocalPage(win.webContents);
   void win.loadFile(path.join(__dirname, 'renderer', 'peek.html'));
 
@@ -134,7 +136,15 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
       slideIn();
     } else if (!open && win.isVisible()) {
       stopSlide();
+      const hadFocus = win.isFocused();
       win.hide();
+      // Windows hands focus back to the app underneath on its own; macOS keeps this app active with
+      // no window, so it hides the app (giving the previous app focus) and shows its other windows
+      // again without taking focus (#11).
+      if (hadFocus && process.platform === 'darwin') {
+        app.hide();
+        app.show();
+      }
     } else if (open && slideTimer === undefined && win.getOpacity() !== opacity) {
       // While sliding, each animation step already fades toward the current opacity.
       win.setOpacity(opacity);
@@ -147,6 +157,8 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
    */
   function focus() {
     if (win.isDestroyed() || !win.isVisible()) return;
+    // macOS gives focus only to the active app, which a menu-bar app isn't while you work elsewhere (#11).
+    if (process.platform === 'darwin') app.focus({ steal: true });
     win.focus();
     win.webContents.focus();
   }

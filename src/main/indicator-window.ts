@@ -46,6 +46,8 @@ export function createIndicatorWindow(initial: Placement, theme: Theme) {
 
   // Above full-screen apps and the taskbar, not just normal windows.
   win.setAlwaysOnTop(true, 'screen-saver');
+  // macOS: on every Space, full-screen apps' too (#11); a window floats only on its own Space otherwise.
+  if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   setInteractive(false);
   lockDownLocalPage(win.webContents);
   win.once('ready-to-show', () => win.showInactive());
