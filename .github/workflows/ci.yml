@@ -32,4 +32,4 @@ jobs:
       - if: matrix.os == 'macos-latest'
         run: node node_modules/electron/install.js
       - if: matrix.os == 'macos-latest'
-        run: npm run test:smoke
+        run: npx vitest run --project smoke # test:smoke without its second build
