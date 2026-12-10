@@ -15,7 +15,8 @@ import { watchDisplays } from './display-events';
 import { quitOnStopSignal } from './stop-signals';
 import { moveOverlay, replaceOverlay } from './edge-move';
 import { folderProblem, normalFolder } from './folder-choice';
-import { answeredHere, approvalRequest, createApprovals } from './approvals';
+import { createApprovals } from './approvals';
+import { approvalWiring } from './approval-wiring';
 import { createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
@@ -211,7 +212,8 @@ else app.whenReady().then(() => {
   // session run in a terminal sent, held while its forwarder waits. The page gets the list each time
   // it changes, and sends back an answer only from a click; each one-time id takes one answer.
   const approvals = createApprovals({ onChange: () => !quitting && peek.showApprovals(approvals.list()) });
-  handleFrom(IPC.answer, peek.isPage, isApprovalChoice, ({ id, answer }) => approvals.answer(id, answer) !== null);
+  const approvalHooks = approvalWiring({ approvals, listed: () => listed, dispatch });
+  handleFrom(IPC.answer, peek.isPage, isApprovalChoice, approvalHooks.answer);
 
   /** Feeds one event to the state machine and draws the result. */
   function dispatch(event: OverlayEvent) {
@@ -267,21 +269,7 @@ else app.whenReady().then(() => {
   // else still works; the tray says why the dots never change. Nothing else can be listening in its
   // place: the forwarder seals every message with this start's key.
   const channelFolder = path.join(app.getPath('userData'), 'hook-channel');
-  startHookChannel(
-    channelFolder,
-    (event, hook) => {
-      // A session that moved on had its Approval answered elsewhere (the terminal): the Peek drops it.
-      const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-      if (typeof hook.hook_event_name === 'string') approvals.settle(event.id, hook.hook_event_name, text(hook.tool_name), text(hook.tool_call));
-      dispatch(event);
-    },
-    (hook, reply) => {
-      const request = approvalRequest(hook);
-      if (!request || !answeredHere(hook.entrypoint, listed.find(({ id }) => id === request.session))) return reply.respond(null);
-      const id = approvals.add(request, reply.respond);
-      reply.onGone(() => approvals.gone(id));
-    },
-  ).then(
+  startHookChannel(channelFolder, approvalHooks.onEvent, approvalHooks.onApproval).then(
     (channel) => (quitting ? channel.close() : (hookChannel = channel)),
     (error: Error) => {
       console.warn('Could not open the Claude Code hook channel:', error);
