@@ -16,6 +16,7 @@
 import { open, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { isTerminalEntrypoint } from '../shared/entrypoint';
 import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
 import { newestReply, oneLine, parse, replying, text, threadItems, userTexts, type Entry } from './claude-code-entries';
@@ -196,8 +197,8 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     if (!isFolder(folder)) return FOLDER_GONE;
     const command = claude();
     if (command === null) return NOT_INSTALLED;
-    // Our own `claude -p` runs it, in a terminal's way (sdk-cli): its Approvals can be answered from the Peek (#63).
-    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: true });
+    // Our own `claude -p` runs it (sdk-cli): its Approvals can be answered from the Peek (#63).
+    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, preview: null, problem: null, canReply: false, canAnswer: true });
     try {
       const spawned = Date.now();
       const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
@@ -271,7 +272,7 @@ interface Summarized {
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
 async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summarized> {
   const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK };
-  const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false } };
+  const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false, canAnswer: false } };
   let ends: Ends;
   try {
     ends = await readEnds(file, size);
@@ -303,20 +304,10 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summa
     preview: newestReply(entries),
     problem: null,
     canReply: cwd !== null && runInTerminal(entries),
+    canAnswer: runInTerminal(entries),
   };
   return { summary, cwd };
 }
-
-/**
- * What a Claude Code process run in a terminal stamps its lines with (CLAUDE_CODE_ENTRYPOINT):
- * `cli` interactive, `sdk-cli` for `claude -p`, as a reply from the Peek runs. The desktop app
- * stamps `claude-desktop` (or `-3p`, `remote_desktop`), VS Code `claude-vscode`, apps on the SDK
- * `sdk-ts` or `sdk-py` (Claude Code 2.1.302).
- */
-const TERMINAL = new Set(['cli', 'sdk-cli']);
-
-/** Whether `entrypoint` (CLAUDE_CODE_ENTRYPOINT, a transcript line's stamp) names a terminal: `cli` or `sdk-cli`. */
-export const isTerminalEntrypoint = (entrypoint: unknown) => typeof entrypoint === 'string' && TERMINAL.has(entrypoint);
 
 /**
  * Whether only a terminal ever ran this session, as far as the lines read say: at least one line
@@ -325,7 +316,7 @@ export const isTerminalEntrypoint = (entrypoint: unknown) => typeof entrypoint =
  */
 function runInTerminal(entries: Entry[]): boolean {
   const entrypoints = entries.flatMap((entry) => (typeof entry.entrypoint === 'string' ? [entry.entrypoint] : []));
-  return entrypoints.length > 0 && entrypoints.every((entrypoint) => TERMINAL.has(entrypoint));
+  return entrypoints.length > 0 && entrypoints.every(isTerminalEntrypoint);
 }
 
 /** A Claude Code session id: a UUID. */
@@ -338,7 +329,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function runInTerminalThroughout(file: string): Promise<boolean> {
   try {
     const entrypoints = [...(await readFile(file, 'utf8')).matchAll(/"entrypoint":"([^"\\]*)"/g)].map(([, entrypoint]) => entrypoint);
-    return entrypoints.length > 0 && entrypoints.every((entrypoint) => TERMINAL.has(entrypoint));
+    return entrypoints.length > 0 && entrypoints.every(isTerminalEntrypoint);
   } catch {
     return false;
   }

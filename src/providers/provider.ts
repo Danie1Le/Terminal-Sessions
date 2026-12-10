@@ -35,6 +35,11 @@ export interface SessionSummary {
    * Whether one does is the hooks' to say (OverlayView.released); the Peek needs both (#62).
    */
   canReply: boolean;
+  /**
+   * Whether the Peek may answer this session's Approvals (#63): only one run in a terminal. Not
+   * canReply: a reply forks a session another process holds, an Approval answers the one waiting.
+   */
+  canAnswer: boolean;
 }
 
 /** How many lines a file edit added and removed, as a diff counts them. */

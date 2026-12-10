@@ -151,7 +151,7 @@ describe('approvalRequest: what the app takes from a forwarder', () => {
 });
 
 describe('answeredHere: which sessions the Peek may answer (#62 entrypoint rule)', () => {
-  const listed = (canReply: boolean) => ({ canReply });
+  const listed = (canAnswer: boolean) => ({ canAnswer });
 
   it('a terminal (cli or sdk-cli) by the forwarder\'s environment, and by the transcript when listed', () => {
     expect(answeredHere('cli', undefined)).toBe(true);

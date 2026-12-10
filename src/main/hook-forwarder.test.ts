@@ -359,6 +359,21 @@ describe('an Approval waits for the Peek (#63)', () => {
     await output;
   });
 
+  it.each(['claude-desktop', 'claude-vscode', 'sdk-ts'])(
+    "never holds a session %s runs (#63 ruling): prints {} at once and passes on only its Status",
+    async (entrypoint) => {
+      await openAsking();
+      vi.mocked(writeSync).mockReturnValue(2);
+      stdin(JSON.stringify(writeAsk));
+
+      await runForwarder(['electron.exe', HOOK_FLAG, dir], { CLAUDE_CODE_ENTRYPOINT: entrypoint });
+
+      expect(vi.mocked(writeSync).mock.calls).toEqual([[1, '{}']]);
+      await expect.poll(() => reported).toMatchObject([{ id: 'abc123', status: 'needs-approval' }]);
+      expect(asked).toEqual([]);
+    },
+  );
+
   it('runs as the hook: prints the answer instead of {} and sends no second Status message', async () => {
     await openAsking();
     vi.mocked(writeSync).mockReturnValue(2);
