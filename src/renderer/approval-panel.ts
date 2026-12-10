@@ -37,6 +37,12 @@ const CLIP_LINES = 6;
 const CLIP_CHARS = 400;
 /** How often "Waiting 12 s" is redrawn while the panel shows. */
 const TICK_MS = 1_000;
+/**
+ * How long a newly drawn Approval's buttons stay off (#63 ruling), as browsers do for permission
+ * prompts: a click or double-click meant for the one before (answered, or gone from the terminal)
+ * can't land on it. They also stay off until a press already going is let go.
+ */
+export const ARM_MS = 700;
 
 /**
  * The Approval the thread of `session` shows (#63 ruling): the oldest waiting for it, and only for
@@ -59,12 +65,14 @@ export function waited(since: number, now: number): string {
 /**
  * The thread's Approval panel (#63): for the shown session, what the Agent wants to run (the tool and
  * its input, as text only, a long one clipped until Show all), why if the request says, how long it
- * has waited, and Allow, Deny and Always in this project (with the exact rule Always adds; hidden
- * when none is offered). An answer goes only from a click by the user (`isTrusted`): nothing takes
- * focus here, and no key answers by default. Main takes one answer per one-time id; one it no longer
- * takes (the terminal answered first) just goes, with no error.
+ * has waited, and Allow, Deny and Always in this project (with the exact rule Always adds; its slot
+ * kept but empty when none is offered, so Deny and Allow never move). An answer goes only from a
+ * click by the user (`isTrusted`), for the Approval its buttons were drawn for, once they are armed
+ * (ARM_MS): nothing takes focus here, and no key answers by default. Main takes one answer per
+ * one-time id, only for the Approval shown; one it no longer takes (the terminal answered first)
+ * just goes, with no error. `pointer` is where a press is watched (the page).
  */
-export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = pageElements(), now: () => number = Date.now) {
+export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = pageElements(), now: () => number = Date.now, pointer: EventTarget = document) {
   let shown: Pick<SessionSummary, 'id' | 'canAnswer'> | null = null;
   let approvals: Approval[] = [];
   /** The id an answer was sent for, while main has yet to say. */
@@ -72,12 +80,28 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
   /** The id whose input was expanded with Show all. */
   let expanded: string | null = null;
   let ticker: ReturnType<typeof setInterval> | undefined;
+  /** The Approval the buttons were last drawn for, and when they arm. */
+  let drawn: string | null = null;
+  let armsAt = 0;
+  let arming: ReturnType<typeof setTimeout> | undefined;
+  /** A press is going on the page; one going when an Approval is drawn keeps it off until let go. */
+  let pressed = false;
+  let heldUntilRelease = false;
+
+  const armed = () => now() >= armsAt && !heldUntilRelease;
 
   function draw() {
     const approval = panelApproval(shown, approvals);
     els.panel.hidden = approval === null;
     clearInterval(ticker);
     els.note.textContent = approval !== null && sending === approval.id ? 'Sending…' : '';
+    if (approval?.id !== drawn) {
+      drawn = approval?.id ?? null;
+      armsAt = now() + ARM_MS;
+      heldUntilRelease = pressed;
+      clearTimeout(arming);
+      arming = setTimeout(draw, ARM_MS);
+    }
     if (approval === null) return;
     els.title.textContent = `Claude Code wants to use ${approval.tool}`;
     els.reason.hidden = approval.reason === null;
@@ -86,12 +110,16 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
     const long = approval.input.split('\n').length > CLIP_LINES || approval.input.length > CLIP_CHARS;
     els.more.hidden = !long;
     els.panel.dataset.clipped = String(long && expanded !== approval.id);
-    els.more.textContent = expanded === approval.id ? 'Show less' : 'Show all';
+    const hiddenLines = approval.input.split('\n').length - CLIP_LINES;
+    els.more.textContent = expanded === approval.id ? 'Show less' : hiddenLines > 0 ? `Show all (${hiddenLines} more lines)` : 'Show all';
     els.more.setAttribute('aria-expanded', String(expanded === approval.id));
-    els.always.hidden = els.rule.hidden = approval.rule === null;
+    // No rule: Always's slot stays, empty, so Deny and Allow keep their places for the next one.
+    els.always.style.visibility = approval.rule === null ? 'hidden' : '';
+    els.rule.hidden = approval.rule === null;
     els.rule.textContent = approval.rule === null ? '' : `Always adds ${approval.rule} to this project’s local Claude Code settings`;
-    const busy = sending === approval.id;
-    for (const button of [els.allow, els.deny, els.always]) button.disabled = busy;
+    const off = sending === approval.id || !armed();
+    for (const button of [els.allow, els.deny]) button.disabled = off;
+    els.always.disabled = off || approval.rule === null;
     const tick = () => (els.waited.textContent = waited(approval.since, now()));
     tick();
     ticker = setInterval(tick, TICK_MS);
@@ -99,7 +127,9 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
 
   function answer(choice: ApprovalAnswer, event: Event) {
     const approval = panelApproval(shown, approvals);
-    if (!event.isTrusted || approval === null || sending === approval.id) return;
+    // Only the Approval the buttons show, armed, and not already on its way.
+    if (!event.isTrusted || approval === null || approval.id !== drawn || !armed() || sending === approval.id) return;
+    if (choice === 'always' && approval.rule === null) return;
     sending = approval.id;
     draw();
     const settled = (taken: boolean) => {
@@ -111,6 +141,13 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
     peek.answer({ id: approval.id, answer: choice }).then(settled, () => settled(false));
   }
 
+  pointer.addEventListener('pointerdown', () => (pressed = true));
+  pointer.addEventListener('pointerup', () => {
+    pressed = false;
+    if (!heldUntilRelease) return;
+    heldUntilRelease = false;
+    draw();
+  });
   els.allow.addEventListener('click', (event) => answer('allow', event));
   els.deny.addEventListener('click', (event) => answer('deny', event));
   els.always.addEventListener('click', (event) => answer('always', event));

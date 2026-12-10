@@ -176,6 +176,13 @@ export function approvalFields(hook: Record<string, unknown>, rule: PermissionRu
 }
 
 /**
+ * Most a forwarder reads back while it waits: a sealed decision line is under 200 bytes. A program
+ * holding the pipe's name after a crash can't forge one, but could stream bytes with no newline for
+ * the whole wait; past this the forwarder gives up with no decision.
+ */
+export const MAX_DECISION_BYTES = 4096;
+
+/**
  * The answer to the Approval in PermissionRequest payload `hook`, as our hook prints it
  * (approvalOutput): sent to the app whose channel folder is `dir`, then waited for on the same
  * connection, at most APPROVAL_WAIT_MS, so a wait never turns into Claude Code's own timeout (in
@@ -192,6 +199,7 @@ export function askApproval(hook: Record<string, unknown>, dir: string, env: Nod
   return new Promise((resolve) => {
     const socket = connect(channelEndpoint(dir, key));
     const received: Buffer[] = [];
+    let size = 0;
     const done = (answer: ApprovalAnswer | null) => {
       clearTimeout(connecting);
       clearTimeout(deadline);
@@ -205,6 +213,8 @@ export function askApproval(hook: Record<string, unknown>, dir: string, env: Nod
       socket.write(seal(key, { hook: approvalFields(hook, rule, nonce, env) }));
     });
     socket.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_DECISION_BYTES) return done(null);
       received.push(chunk);
       if (!chunk.includes(0x0a)) return;
       const decision = unsealDecision(key, Buffer.concat(received).toString('utf8'));

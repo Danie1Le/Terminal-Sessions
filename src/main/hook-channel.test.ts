@@ -15,6 +15,7 @@ import {
   MAX_MESSAGE_BYTES,
   readKey,
   seal,
+  sealDecision,
   startHookChannel,
   unseal,
   unsealDecision,
@@ -309,6 +310,50 @@ describe('an Approval on the channel (#63)', () => {
 
     expect(unsealDecision(key, await closed)).toEqual({ nonce: NONCE, answer: null });
     expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('sends one answer only, however often respond is called', async () => {
+    await openAsking();
+    const key = readKey(dir)!;
+    const { closed } = hold(seal(key, ask));
+    await expect.poll(() => asked).toHaveLength(1);
+
+    asked[0].reply.respond('deny');
+    asked[0].reply.respond('allow');
+    asked[0].reply.respond(null);
+
+    const lines = (await closed).split('\n').filter(Boolean);
+    expect(lines).toHaveLength(1);
+    expect(unsealDecision(key, lines[0])).toEqual({ nonce: NONCE, answer: 'deny' });
+  });
+
+  it('reads a request whose sealed line comes in two pieces, the newline only in the second', async () => {
+    await openAsking();
+    const sealed = seal(readKey(dir)!, ask);
+    const socket = connect(channel.endpoint, () => {
+      socket.write(sealed.slice(0, 20));
+      setTimeout(() => socket.write(sealed.slice(20)), 100);
+    });
+    socket.on('error', () => {});
+
+    await expect.poll(() => asked).toHaveLength(1);
+    expect(asked[0].hook).toEqual(ask.hook);
+    socket.destroy();
+  });
+
+  it('takes no decision with a malformed nonce or an answer outside the three and null', () => {
+    const key = randomBytes(32);
+    for (const decision of [
+      { nonce: 'short', answer: 'allow' },
+      { nonce: NONCE.toUpperCase(), answer: 'allow' },
+      { nonce: NONCE, answer: 'yes' },
+      { nonce: NONCE, answer: undefined },
+      { nonce: NONCE },
+    ]) {
+      expect(unsealDecision(key, sealDecision(key, decision as never)), JSON.stringify(decision)).toBeNull();
+    }
+    expect(unsealDecision(key, sealDecision(key, { nonce: NONCE, answer: null }))).toEqual({ nonce: NONCE, answer: null });
+    expect(unsealDecision(randomBytes(32), sealDecision(key, { nonce: NONCE, answer: 'allow' }))).toBeNull();
   });
 
   it('treats a request without a well-formed nonce as an event only, and closes at once', async () => {

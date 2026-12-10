@@ -38,6 +38,27 @@ describe('Approvals held for the Peek (#63)', () => {
     expect(approvals.list()).toEqual([]);
   });
 
+  it('takes Always only for a request that offers a rule; refused, it stays held', () => {
+    const { approvals, hold } = setup();
+    const { id, answers } = hold({ ...write, rule: null });
+    expect(approvals.answer(id, 'always')).toBeNull();
+    expect(approvals.list().map((approval) => approval.id)).toEqual([id]);
+    expect(approvals.answer(id, 'deny')).toBe(SESSION);
+    expect(answers).toEqual(['deny']);
+  });
+
+  it("takes an answer only for the request the Peek shows: its session's oldest", () => {
+    const { approvals, hold } = setup();
+    const first = hold();
+    const second = hold();
+    const theirs = hold({ ...write, session: OTHER });
+    expect(approvals.answer(second.id, 'allow')).toBeNull(); // Queued behind the first: never drawn.
+    expect(approvals.answer(theirs.id, 'deny')).toBe(OTHER); // Another session's own oldest.
+    expect(approvals.answer(first.id, 'allow')).toBe(SESSION);
+    expect(approvals.answer(second.id, 'allow')).toBe(SESSION);
+    expect([first.answers, second.answers, theirs.answers]).toEqual([['allow'], ['allow'], ['deny']]);
+  });
+
   it('refuses an id it never gave', () => {
     const { approvals, hold } = setup();
     const { answers } = hold();
@@ -76,6 +97,15 @@ describe('Approvals held for the Peek (#63)', () => {
       expect(mine.answers).toEqual([null]);
       expect(theirs.answers).toEqual([]);
       expect(approvals.list().map(({ session }) => session)).toEqual([OTHER]);
+    });
+
+    it('PostToolUse settles one request only, the oldest, when two wait with the same call (the same command twice)', () => {
+      const { approvals, hold } = setup();
+      const first = hold({ ...write, call: 'aaaaaaaaaaaaaaaa' });
+      const second = hold({ ...write, call: 'aaaaaaaaaaaaaaaa' });
+      approvals.settle(SESSION, 'PostToolUse', 'Write', 'aaaaaaaaaaaaaaaa');
+      expect([first.answers, second.answers]).toEqual([[null], []]);
+      expect(approvals.list().map((approval) => approval.id)).toEqual([second.id]);
     });
 
     it('PostToolUse settles only the same call when both carry one: another call of that tool may run alongside', () => {
@@ -133,6 +163,13 @@ describe('approvalRequest: what the app takes from a forwarder', () => {
     expect(approvalRequest({ ...hook, reason: undefined, rule: undefined, tool_input: undefined })).toEqual({ session: SESSION, tool: 'Bash', input: '', reason: null, rule: null });
   });
 
+  it("keeps the forwarder's 16-hex call digest, and drops a malformed one", () => {
+    expect(approvalRequest({ ...hook, tool_call: '0123456789abcdef' })).toMatchObject({ call: '0123456789abcdef' });
+    for (const call of ['0123456789ABCDEF', '0123', `${'0'.repeat(16)}x`, 7]) {
+      expect(approvalRequest({ ...hook, tool_call: call }), String(call)).not.toHaveProperty('call');
+    }
+  });
+
   it('refuses a request with no session id or tool name', () => {
     expect(approvalRequest({ ...hook, session_id: 'not an id!' })).toBeNull();
     expect(approvalRequest({ ...hook, tool_name: '' })).toBeNull();
@@ -147,6 +184,7 @@ describe('approvalRequest: what the app takes from a forwarder', () => {
     expect(request.input.startsWith('␛[2J')).toBe(true);
     expect(request.reason!.length).toBeLessThanOrEqual(500);
     expect(request.rule).toBe('<b>Bash</b>'); // Drawn as text by the page.
+    expect(approvalRequest({ ...hook, rule: `Bash(${'x'.repeat(1_000)})` })!.rule!.length).toBeLessThanOrEqual(300);
   });
 });
 
