@@ -13,11 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    env:
-      # No step here launches Electron, so skip its ~100 MB binary.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -28,4 +26,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # No Electron smoke test runs here: it needs a display and an Electron binary, and CI skips both.
+      # The smoke suite launches the real app, so it needs a display and Electron's binary (npm ci
+      # doesn't fetch it since Electron 45: its install script does). The macOS runner has a display
+      # (#11); Windows is smoked locally before every merge (its hotkey tests press keys system-wide).
+      - if: matrix.os == 'macos-latest'
+        run: node node_modules/electron/install.js
+      - if: matrix.os == 'macos-latest'
+        run: npm run test:smoke
