@@ -1,13 +1,14 @@
 import type { SessionSummary, Thread } from '../providers/provider';
 import type { PeekApi } from '../shared/ipc';
+import { createApprovalPanel } from './approval-panel';
 import { createComposer } from './composer';
 import { byId, element } from './element';
 import { where } from './list-state';
 import { changeText, followsNewest, threadState, type Step } from './thread-state';
 
 /**
- * The Peek's thread view (#58): one session's header, its newest steps and its foot, the composer
- * (#62, composer.ts) or Open Claude, drawn from `peek.thread` as text only, never markup. `show` opens a session on
+ * The Peek's thread view (#58): one session's header, its newest steps and its foot, an Approval
+ * waiting (#63, approval-panel.ts), the composer (#62, composer.ts) or Open Claude, drawn from `peek.thread` as text only, never markup. `show` opens a session on
  * its newest step; `follow` keeps it current as the Session list changes; `hide` stops reading.
  * A live update is drawn only while the reader is at the newest step. Scrolled up, the view stays
  * still (text never moves under a reader) and a "New steps" button offers the jump back.
@@ -95,6 +96,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     atNewest,
     toNewest: () => (scroller.scrollTop = scroller.scrollHeight),
   });
+  const approval = createApprovalPanel(peek);
 
   /**
    * Whether the newest reply is on screen: the shown thread is read as far as the session's last
@@ -131,6 +133,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     draw(null);
     openNote.textContent = replyHint;
     composer.show(session);
+    approval.show(session);
     view.hidden = false;
     if (focusSteps) focus();
     void read(true);
@@ -143,6 +146,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     reading = false;
     dropPending();
     composer.hide();
+    approval.hide();
     view.hidden = true;
   }
 
@@ -157,6 +161,7 @@ export function createThreadView(peek: PeekApi, onCurrent: () => void = () => {}
     shown = fresh;
     drawHead(fresh);
     composer.follow(fresh);
+    approval.follow(fresh);
     if (fresh.lastActivity !== readActivity) void read(false);
   }
 

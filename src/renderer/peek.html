@@ -99,7 +99,28 @@
         </div>
         <!-- A live region: "New steps" joins it when the thread moved on while its reader was scrolled up, and is announced politely. -->
         <div id="new-steps-slot" class="new-steps-slot" role="status"></div>
-        <!-- The composer (#62) for a session run in a terminal that no process holds; Open Claude everywhere else. The Approval panel (#63) joins it. -->
+        <!--
+          The Approval panel (#63): what the Agent waits to run in a session run in a terminal, answered from here with a click.
+          Text only, never markup: the tool and its input come from the hook. Nothing here takes focus, and no key answers by default.
+        -->
+        <section id="approval" class="approval" aria-labelledby="approval-title" data-status="needs-approval" hidden>
+          <header class="approval-head">
+            <span class="status-dot" data-status="needs-approval" aria-hidden="true"></span>
+            <h3 id="approval-title" class="approval-title"></h3>
+            <span id="approval-waited" class="approval-waited"></span>
+          </header>
+          <p id="approval-reason" class="approval-reason" hidden></p>
+          <pre id="approval-input" class="approval-input" tabindex="0" aria-label="What it wants to run"></pre>
+          <button id="approval-more" class="approval-more" type="button" aria-controls="approval-input" aria-expanded="false" hidden>Show all</button>
+          <p id="approval-rule" class="approval-rule" hidden></p>
+          <div class="approval-actions">
+            <p id="approval-note" class="approval-note" role="status"></p>
+            <button id="approval-deny" class="button" type="button">Deny</button>
+            <button id="approval-always" class="button" type="button" aria-describedby="approval-rule">Always in this project</button>
+            <button id="approval-allow" class="button primary" type="button">Allow</button>
+          </div>
+        </section>
+        <!-- The composer (#62) for a session run in a terminal that no process holds; Open Claude everywhere else. -->
         <form id="composer" class="composer" hidden>
           <textarea id="reply" class="reply" rows="2" placeholder="Reply to Claude Code…" aria-label="Reply to this session" aria-describedby="reply-note" spellcheck="true"></textarea>
           <div class="composer-meta">
