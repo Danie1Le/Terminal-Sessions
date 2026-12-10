@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSubagent, newestReply, threadItems, turnOpen, userTexts } from './codex-entries';
+import { isSubagent, newestReply, threadItems, turnInterrupted, turnOpen, userTexts } from './codex-entries';
 
 // What Codex's rollout lines say (#133), line by line, in the shapes research 0004 documents.
 const line = (type: string, payload: unknown) => ({ timestamp: '2026-12-09T08:00:00.000Z', type, payload });
@@ -71,6 +71,11 @@ describe('turnOpen', () => {
     expect(turnOpen([started('t1'), started('t2'), event({ type: 'task_complete', turn_id: 't1' })])).toBe(true);
   });
 
+  it('lets an end with no turn id close the newest start, and an end close a start with no id', () => {
+    expect(turnOpen([started('t1'), event({ type: 'turn_aborted', reason: 'interrupted' })])).toBe(false);
+    expect(turnOpen([event({ type: 'task_started' }), event({ type: 'task_complete', turn_id: 't1' })])).toBe(false);
+  });
+
   it('is false for an end whose start is out of sight, and undefined with no turn event at all', () => {
     expect(turnOpen([event({ type: 'turn_complete', turn_id: 't0' })])).toBe(false);
     expect(turnOpen([said('user', 'Hi'), event({ type: 'token_count' })])).toBeUndefined();
@@ -78,11 +83,31 @@ describe('turnOpen', () => {
 });
 
 describe('newestReply', () => {
-  it("previews the newest turn end's last reply, looking past one with none", () => {
-    const ended = (message: string | null) => event({ type: 'task_complete', turn_id: 't', last_agent_message: message });
+  const ended = (message: string | null) => event({ type: 'task_complete', turn_id: 't', last_agent_message: message });
 
-    expect(newestReply([ended('## Done\nAll tests pass.'), ended(null)])).toBe('Done All tests pass.');
+  it("previews the newest turn end's last reply", () => {
+    expect(newestReply([ended('Old'), ended('## Done\nAll tests pass.')])).toBe('Done All tests pass.');
     expect(newestReply([said('assistant', 'Not a turn end')])).toBeNull();
+  });
+
+  it('is null when the newest turn ended with no reply, never an older turn\'s', () => {
+    expect(newestReply([ended('Old'), ended(null)])).toBeNull();
+    expect(newestReply([ended('Old'), event({ type: 'task_started', turn_id: 't2' }), event({ type: 'turn_aborted', turn_id: 't2', reason: 'interrupted' })])).toBeNull();
+  });
+});
+
+describe('turnInterrupted', () => {
+  const started = (turn: string) => event({ type: 'task_started', turn_id: turn });
+
+  it('is true once a Working turn is interrupted, and false again when the next turn starts or one completes', () => {
+    const working = [started('t1')];
+    const interrupted = [...working, event({ type: 'turn_aborted', turn_id: 't1', reason: 'interrupted' })];
+
+    expect(turnInterrupted(working)).toBe(false);
+    expect(turnInterrupted(interrupted)).toBe(true);
+    expect(turnInterrupted([...interrupted, started('t2')])).toBe(false);
+    expect(turnInterrupted([...interrupted, started('t2'), event({ type: 'task_complete', turn_id: 't2', last_agent_message: 'Done' })])).toBe(false);
+    expect(turnInterrupted([said('user', 'Hi')])).toBe(false);
   });
 });
 
