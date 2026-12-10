@@ -10,12 +10,16 @@
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
-    "test:smoke": "npm run build && vitest run --project smoke"
+    "test:smoke": "npm run build && vitest run --project smoke",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac"
   },
   "license": "UNLICENSED",
   "devDependencies": {
     "@types/node": "22.20.7",
     "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "playwright-core": "1.65.2",
     "typescript": "7.0.2",
