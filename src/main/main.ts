@@ -20,7 +20,8 @@ import { folderProblem, normalFolder } from './folder-choice';
 import { createApprovals } from './approvals';
 import { approvalWiring } from './approval-wiring';
 import { createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
-import { claudeSettingsFile } from './hook-installer';
+import { codexHooksFile } from './codex-hooks';
+import { claudeInstaller, claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
 import { chooseHotkey, createHotkey, resumeHotkey } from './hotkey';
@@ -45,7 +46,7 @@ import { createTray, type AppTray } from './tray';
 const POINTER_POLL_MS = 50;
 
 /**
- * Run with this to take Terminal-Sessions' hooks out of the user's Claude Code settings and quit
+ * Run with this to take Terminal-Sessions' hooks out of the user's Claude Code settings and Codex's hooks.json, and quit
  * (#7, README): what an uninstaller runs, or the user before deleting the app.
  */
 const REMOVE_HOOKS_FLAG = '--remove-hooks';
@@ -66,7 +67,7 @@ const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json'
 if (process.argv.includes(HOOK_FLAG)) {
   void runForwarder(process.argv).finally(() => app.exit(0));
 } else if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
-  const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile());
+  const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()));
   if (message) console.error(message);
   app.exit(code);
 }
@@ -318,7 +319,7 @@ else app.whenReady().then(() => {
   // settings (CLAUDE_CONFIG_DIR, as Claude Code reads it). From a checkout, Electron runs this script.
   const hookChoice = createHookChoice({
     file: claudeSettingsFile(process.env, homedir()),
-    forwarder: forwarderCommand(process.execPath, process.defaultApp ? __filename : null, channelFolder),
+    installer: claudeInstaller(forwarderCommand(process.execPath, process.defaultApp ? __filename : null, channelFolder)),
     saved: settings.claudeHooks,
     savedEvents: settings.claudeHookEvents,
     save: (changes) => writeSettings(settingsFile, changes),

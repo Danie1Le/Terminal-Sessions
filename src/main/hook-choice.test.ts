@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHookChoice, removeHooksAndForget } from './hook-choice';
+import { codexInstaller } from './codex-hooks';
+import { CODEX_CHOICE, createHookChoice, removeHooksAndForget } from './hook-choice';
+import { claudeInstaller } from './hook-installer';
 
 /** Set to a path to make the next rename onto it fail, as Windows does (EPERM) while something holds it open. */
 const rename = vi.hoisted(() => ({ blocked: '' }));
@@ -42,7 +44,7 @@ const choice = (saved: boolean | null, forwarder = FWD, saves = true, savedEvent
   const save = vi.fn(() => saves);
   const log = vi.fn();
   const onStartupProblem = vi.fn();
-  return { save, log, onStartupProblem, hooks: createHookChoice({ file, forwarder, saved, savedEvents, save, log, onStartupProblem }) };
+  return { save, log, onStartupProblem, hooks: createHookChoice({ file, installer: claudeInstaller(forwarder), saved, savedEvents, save, log, onStartupProblem }) };
 };
 /** The command each of our handlers in the file runs. */
 const ourHandlers = () => JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(/"command":"[^"]*","args":\["--terminal-sessions-hook"/g) ?? [];
@@ -98,7 +100,7 @@ describe('createHookChoice', () => {
   it('declining after a yes whose choice could not be saved takes the added entries out again', () => {
     writeFileSync(file, '{"model":"opus"}');
     const save = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
-    const hooks = createHookChoice({ file, forwarder: FWD, saved: null, save });
+    const hooks = createHookChoice({ file, installer: claudeInstaller(FWD), saved: null, save });
     expect(hooks.turn(true).problem).toMatch(/Couldn't save this choice/);
 
     expect(hooks.decline()).toMatchObject({ on: false, problem: null });
@@ -375,6 +377,34 @@ describe('removeHooksAndForget (--remove-hooks)', () => {
     expect(readFileSync(appSettings(), 'utf8')).toBe('{"claudeHooks": true}');
   });
 
+  it('takes our Codex entries out of its hooks.json too, keeping the rest, and forgets that choice (#149)', () => {
+    const codexFile = join(dir, 'hooks.json');
+    const theirs = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } };
+    writeFileSync(codexFile, (codexInstaller(FWD).add(JSON.stringify(theirs)) as { text: string }).text);
+    writeFileSync(file, ours);
+    writeFileSync(appSettings(), '{"claudeHooks": true, "codexHooks": true, "codexHookEvents": ["Stop"]}');
+
+    expect(removeHooksAndForget(file, appSettings(), codexFile)).toEqual({ code: 0, message: null });
+
+    expect(JSON.parse(readFileSync(codexFile, 'utf8'))).toEqual(theirs);
+    expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({});
+  });
+
+  it("still takes the Claude Code hooks out when Codex's hooks.json can't be parsed, and says why (exit 1)", () => {
+    const codexFile = join(dir, 'hooks.json');
+    writeFileSync(codexFile, '{ oops');
+    writeFileSync(file, ours);
+    writeFileSync(appSettings(), '{"claudeHooks": true, "codexHooks": true}');
+
+    const result = removeHooksAndForget(file, appSettings(), codexFile);
+
+    expect(result.code).toBe(1);
+    expect(result.message).toMatch(/hooks\.json.*not plain JSON/);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+    expect(readFileSync(codexFile, 'utf8')).toBe('{ oops');
+    expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({ codexHooks: true });
+  });
+
   it('says so when the hooks are out but the saved choice cannot be cleared (exit 1)', () => {
     writeFileSync(file, ours);
     writeFileSync(appSettings(), '{"claudeHooks": true}');
@@ -569,5 +599,94 @@ describe('closing the consent window unanswered (#137 ruling)', () => {
 
     expect(readFileSync(file, 'utf8')).toBe('{ not json');
     expect(save).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Codex hooks choice (#149)', () => {
+  /** Codex's hooks.json in a temp CODEX_HOME, never the real ~/.codex. */
+  const codexFile = () => join(dir, 'codex-home', 'hooks.json');
+  const theirs = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done', timeout: 10 }] }] } };
+  const codexChoice = (saved: boolean | null, forwarder = FWD) => {
+    const save = vi.fn(() => true);
+    return { save, hooks: createHookChoice({ file: codexFile(), installer: codexInstaller(forwarder), keys: CODEX_CHOICE, saved, save, log: vi.fn() }) };
+  };
+  const inFile = () => JSON.parse(readFileSync(codexFile(), 'utf8')) as { hooks: Record<string, unknown[]> };
+
+  it('shows exactly what it would add and writes nothing before a yes, not even the folder', () => {
+    const { hooks } = codexChoice(null);
+
+    const status = hooks.status();
+
+    expect(status).toMatchObject({ on: false, file: codexFile(), problem: null, newEntries: null });
+    expect(Object.keys(status.entries)).toEqual(['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Stop', 'SessionEnd', 'Interrupt']);
+    expect(status.entries.Stop[0].hooks[0]).toMatchObject({ commandWindows: expect.stringContaining('"--provider" "codex"'), timeout: 5 });
+    expect(existsSync(join(dir, 'codex-home'))).toBe(false);
+  });
+
+  it('on yes creates a missing hooks.json with our entries, and saves the choice under its own keys', () => {
+    const { hooks, save } = codexChoice(null);
+
+    expect(hooks.turn(true)).toMatchObject({ on: true, problem: null });
+
+    expect(Object.keys(inFile().hooks)).toHaveLength(6);
+    expect(save).toHaveBeenCalledWith({ codexHooks: true, codexHookEvents: ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Stop', 'SessionEnd', 'Interrupt'] });
+  });
+
+  it("keeps a copy of the file before the first write, and everyone else's hooks", () => {
+    mkdirSync(join(dir, 'codex-home'));
+    const before = JSON.stringify(theirs, null, 2);
+    writeFileSync(codexFile(), before);
+    const { hooks } = codexChoice(null);
+
+    hooks.turn(true);
+
+    expect(readFileSync(`${codexFile()}.terminal-sessions-backup`, 'utf8')).toBe(before);
+    expect(inFile().hooks.Stop).toHaveLength(2);
+    expect(inFile().hooks.Stop[0]).toEqual(theirs.hooks.Stop[0]);
+  });
+
+  it('leaves a malformed hooks.json exactly as it is, says why, and saves nothing', () => {
+    mkdirSync(join(dir, 'codex-home'));
+    writeFileSync(codexFile(), '{ "hooks": ');
+    const { hooks, save } = codexChoice(null);
+
+    expect(hooks.turn(true).problem).toMatch(/hooks\.json: it is not plain JSON/);
+
+    expect(readFileSync(codexFile(), 'utf8')).toBe('{ "hooks": ');
+    expect(readdirSync(join(dir, 'codex-home'))).toEqual(['hooks.json']);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("turning it off takes out only ours, leaving the user's hooks as they were", () => {
+    mkdirSync(join(dir, 'codex-home'));
+    writeFileSync(codexFile(), JSON.stringify(theirs));
+    const { hooks, save } = codexChoice(null);
+    hooks.turn(true);
+
+    expect(hooks.turn(false)).toMatchObject({ on: false, problem: null });
+
+    expect(inFile()).toEqual(theirs);
+    expect(save).toHaveBeenLastCalledWith({ codexHooks: false });
+  });
+
+  it('closing the first ask unanswered is no: saved, and nothing is written', () => {
+    const { hooks, save } = codexChoice(null);
+
+    expect(hooks.closedUnanswered('first-run')).toMatchObject({ on: false, problem: null });
+
+    expect(existsSync(codexFile())).toBe(false);
+    expect(save).toHaveBeenCalledWith({ codexHooks: false });
+  });
+
+  it('brings ours up to date at start where the app moved, and leaves them be where it did not', () => {
+    codexChoice(null, MOVED).hooks.turn(true);
+
+    codexChoice(true).hooks.refresh();
+    const moved = readFileSync(codexFile(), 'utf8');
+    codexChoice(true).hooks.refresh();
+
+    expect(moved).toContain(FWD.command);
+    expect(moved).not.toContain(MOVED.command);
+    expect(readFileSync(codexFile(), 'utf8')).toBe(moved); // Unchanged, so Codex still trusts them.
   });
 });
