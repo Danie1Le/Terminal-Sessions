@@ -1,8 +1,8 @@
 /**
  * The Provider seam (spec #54, ADR 0002): one implementation per LLM tool whose sessions the Peek
  * shows. Claude Code is the first (claude-code.ts); later Providers (Codex, Grok, Antigravity)
- * implement the same interface and pass the same contract tests. Later tickets add answering an
- * Approval and per-session capabilities.
+ * implement the same interface and pass the same contract tests (provider-contract.ts). The app
+ * holds them all as one Provider set (provider-set.ts, #132).
  */
 
 /** One session as the Session list shows it. Plain data: it crosses IPC to the Peek page. */
@@ -72,11 +72,25 @@ export interface Thread {
   problem: string | null;
 }
 
+/** What the thread view says when the session has gone since the list was drawn. */
+export const GONE = 'This session’s file is gone';
+
+/** What a reply or a start hears each time a step of the answer arrives: every step so far. */
+export type OnSteps = (items: ThreadItem[]) => void;
+
 /**
  * Where the Peek gets one LLM tool's sessions from. Read-only: it never changes the tool's data
  * itself; a reply is the tool's own run (`send`).
  */
 export interface Provider {
+  /** The Provider's stable key, never shown, e.g. 'claude-code': what logs name it by. */
+  readonly key: string;
+  /**
+   * True when the tool itself refuses to resume a session another process holds, so a reply needs
+   * no Released from the hooks; false when a second writer would fork the session (Claude Code,
+   * research 0003). Research 0004: Codex's writer lock.
+   */
+  readonly guardsResume: boolean;
   /** Every session on this computer, newest activity first. Never rejects: a bad session gets a `problem`. */
   list(): Promise<SessionSummary[]>;
   /**
@@ -92,16 +106,17 @@ export interface Provider {
    * answer so far each time one arrives. Resolves when the tool is done: null when the reply went
    * through, else a short note why not. Never rejects. One send per session at a time: a second
    * while one runs is refused. Whether another process holds the session is the caller's to check.
-   * The tool runs with `marker` (if any) in its environment, for its hooks to pass on.
+   * The tool runs with `marker` (if any) in its environment, for its hooks to pass on. Absent when
+   * the Provider can't reply at all: then no row of its is `canReply`.
    */
-  send(id: string, text: string, onSteps: (items: ThreadItem[]) => void, marker?: string): Promise<string | null>;
+  send?(id: string, text: string, onSteps: OnSteps, marker?: string): Promise<string | null>;
   /**
    * Starts a new session in the local folder `folder` with `text` as its first message, through the
    * tool itself on the user's own account (#64): one turn, after which it takes replies as any other.
    * `id` is a fresh id in the tool's own form (Claude Code: a random UUID). From the start until the
    * run ends `list` holds the session as Working, before the tool has written anything; after, only
    * if the tool wrote it. Otherwise as `send`: `onSteps`, `marker`, never rejects, null once the
-   * turn is done, else a short note why not.
+   * turn is done, else a short note why not. Absent when the Provider can't start a session.
    */
-  start(id: string, folder: string, text: string, onSteps: (items: ThreadItem[]) => void, marker?: string): Promise<string | null>;
+  start?(id: string, folder: string, text: string, onSteps: OnSteps, marker?: string): Promise<string | null>;
 }

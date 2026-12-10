@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { app, dialog, globalShortcut, screen, shell } from 'electron';
 import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
+import { createProviderSet } from '../providers/provider-set';
 import { IPC, type FolderChoice, type HotkeyStatus, type PageRect, type ReplyUpdate, type Started } from '../shared/ipc';
 import type { SessionSummary, ThreadItem } from '../providers/provider';
 import { isApprovalChoice } from '../shared/approval';
@@ -127,32 +128,36 @@ else app.whenReady().then(() => {
   // Ctrl-C or a kill is a quit, so an open consent window counts it as no answer (#53).
   quitOnStopSignal(process, () => app.quit());
 
-  // The Session list (#56): this computer's Code sessions, from Claude Code's transcript files
+  // The Session list (#56): this computer's Code sessions, from each Provider's own files
   // (read-only), redrawn whenever they change, and the Status their files show for sessions no
   // hook reports (#60). Only the newest answer is drawn, so a slow read can't overwrite a newer one.
+  // The Provider set (#132) sends each session's thread, reply and start to the Provider that owns it.
   const stopReplies = new AbortController();
-  const claudeCode = createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal });
+  const providers = createProviderSet([createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal })]);
   /** The Session list as last drawn. */
   let listed: SessionSummary[] = [];
-  /** Reads the Session list again and draws it (the Provider answers lists in the order asked). */
+  /** Reads the Session list again and draws it (the Providers answer lists in the order asked). */
   const refreshSessions = () =>
-    claudeCode.list().then((sessions) => {
+    providers.list().then((sessions) => {
       if (quitting) return;
       listed = sessions;
       peek.showSessions(sessions);
       dispatch({ type: 'transcripts', sessions: sessions.map((session) => transcriptStatus(session, Date.now(), clock.now())) });
     });
-  const stopWatchingSessions = claudeCode.watch(() => void refreshSessions());
+  const stopWatchingSessions = providers.watch(() => void refreshSessions());
   // Opening a session in the Peek reads its Done (#60).
   handleFrom(IPC.read, peek.isPage, isSessionId, (id) => dispatch({ type: 'sessionRead', id }));
   // The thread view (#58), and Open Claude, which only ever opens one fixed link (claude-app.ts).
   handleFrom(IPC.thread, peek.isPage, isSessionId, (id) => {
     checkStartHook(); // The thread shows a composer or Open Claude by it.
-    return claudeCode.thread(id);
+    return providers.thread(id);
   });
 
   // Replies from the Peek's composer (#62): only to a session no process holds (its newest hook
-  // event was SessionEnd), which the Provider sends through `claude -p --resume`, one at a time.
+  // event was SessionEnd), which its Provider sends (Claude Code: `claude -p --resume`), one at a
+  // time. Main's check lets a Provider whose tool refuses a held session itself (guardsResume)
+  // skip the SessionEnd (#132); the page's composer still waits for Released until such a Provider
+  // can reply (research 0004, ticket 4).
   // The page hears each step as it streams, then Done or Failed. A draft holds the Peek open.
   /** The sessions a reply or a start runs for now, and whether another process opened one meanwhile. */
   const replying = createReplyHolds();
@@ -171,8 +176,8 @@ else app.whenReady().then(() => {
   handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
     checkStartHook();
     if (replying.running(id)) return updateRun(id, 'failed', [], BUSY);
-    if (!overlay.view().released.includes(id)) return updateRun(id, 'failed', [], HELD);
-    void runs.reply(id, (onSteps, marker) => claudeCode.send(id, text, onSteps, marker));
+    if (providers.held(id, overlay.view().released)) return updateRun(id, 'failed', [], HELD);
+    void runs.reply(id, (onSteps, marker) => providers.send(id, text, onSteps, marker));
   });
 
   // New sessions from the Peek (#64 ruling): one headless `claude -p` turn in a folder the user
@@ -203,7 +208,7 @@ else app.whenReady().then(() => {
     const problem = cwd === null ? NO_FOLDER : folderProblem(cwd, process.platform);
     if (cwd === null || problem !== null) return { id: null, problem };
     const id = randomUUID();
-    return runs.start(id, (onSteps, marker) => claudeCode.start(id, cwd, text, onSteps, marker));
+    return runs.start(id, (onSteps, marker) => providers.start(id, cwd, text, onSteps, marker));
   });
   onValidFrom(IPC.draft, peek.webContents, isBoolean, (held) => dispatch({ type: 'draftChanged', empty: !held }));
   handleFrom(IPC.openClaude, peek.isPage, isUndefined, () => openClaudeApp((url) => shell.openExternal(url)));
