@@ -4,6 +4,7 @@
  * forwarder (which prints), the main process (which holds requests) and the Peek page (which draws).
  */
 import { isObject } from './is-object';
+import { cut, head, tail } from './text-cut';
 
 /** The user's answer in the Peek's Approval panel. */
 export type ApprovalAnswer = 'allow' | 'deny' | 'always';
@@ -68,10 +69,17 @@ export interface PermissionRule {
 }
 
 /**
- * A Bash command a rule matches exactly and nothing more: one line, no wildcard, no parentheses
- * (which end the rule's text), no control or direction characters, not over 200 characters.
+ * Characters that change how text reads without showing (a regex class body, `\u`-escaped):
+ * direction marks and overrides, zero-width spaces and joiners, the word joiner and invisible
+ * operators, the byte-order mark, the Arabic letter mark, and the line and paragraph separators.
  */
-const EXACT_COMMAND = /^[^*()\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]{1,200}$/;
+const INVISIBLE = '\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff';
+
+/**
+ * A Bash command a rule matches exactly and nothing more: one line, no wildcard, no parentheses
+ * (which end the rule's text), no control or invisible characters, not over 200 characters.
+ */
+const EXACT_COMMAND = new RegExp(`^[^*()\\u0000-\\u001f\\u007f-\\u009f${INVISIBLE}]{1,200}$`);
 
 /**
  * The one rule "Always in this project" adds for `tool` run with `input` (#63 rulings: exactly the
@@ -90,36 +98,49 @@ export function alwaysRule(tool: string, input: unknown): PermissionRule | null 
 /** `rule` as Claude Code writes it in `permissions.allow`: `Bash(npm test)`, or `Write`. */
 export const ruleText = (rule: PermissionRule) => (rule.ruleContent === undefined ? rule.toolName : `${rule.toolName}(${rule.ruleContent})`);
 
-/** `text` cut to `max` characters, with an ellipsis when it was longer; never splitting a surrogate pair (an emoji). */
-function cut(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const unit = text.charCodeAt(max - 2);
-  return `${text.slice(0, unit >= 0xd800 && unit <= 0xdbff ? max - 2 : max - 1)}…`;
-}
+/** The fields of Bash's input the panel needn't show beside the command: why is shown on its own. */
+const BASH_SHOWN = new Set(['command', 'description']);
 
-/** What the Agent wants to run, as the panel shows it: Bash's command, else the tool input as JSON, cut to INPUT_MAX. */
+/**
+ * What the Agent wants to run, as the panel shows it: Bash's command, then any other field of its
+ * input (Allow approves those too: `run_in_background`, a sandbox switch), else the whole input as
+ * JSON. Past INPUT_MAX it keeps the head and the tail, and says in between how much isn't shown
+ * and that Allow runs all of it, so a long command can't hide its end.
+ */
 export function toolInputText(tool: string, input: unknown): string {
   if (input === undefined) return '';
-  const command = tool === 'Bash' && isObject(input) && typeof input.command === 'string' ? input.command : null;
   let text: string;
   try {
-    text = command ?? JSON.stringify(input, null, 2) ?? '';
+    if (tool === 'Bash' && isObject(input) && typeof input.command === 'string') {
+      const others = Object.entries(input).filter(([key]) => !BASH_SHOWN.has(key));
+      text = others.length ? `${input.command}\n\n${others.map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n')}` : input.command;
+    } else {
+      text = JSON.stringify(input, null, 2) ?? '';
+    }
   } catch {
     text = ''; // Nested too deeply to write out.
   }
-  return cut(text, INPUT_MAX);
+  if (text.length <= INPUT_MAX) return text;
+  const kept = INPUT_MAX - 200;
+  const front = head(text, Math.floor(kept * 0.75));
+  const back = tail(text, kept - front.length);
+  return `${front}\n\n[… ${text.length - front.length - back.length} characters not shown here: Allow runs all of it. Answer in the terminal to see it whole …]\n\n${back}`;
 }
 
+/** C1 controls and the invisible characters, each shown as U+FFFD. */
+const UNSEEN = new RegExp(`[\\u0080-\\u009f${INVISIBLE}]`, 'g');
+
 /**
- * `text` with every control character shown as its visible picture (ESC as ␛, CR as ␍), and
- * direction overrides as �, so what the panel shows is what is there: no terminal codes, no text
- * that reads backwards. Line breaks and tabs stay.
+ * `text` with every control character shown as its visible picture (ESC as U+241B, CR as U+240D),
+ * and invisible ones (direction overrides, zero-width spaces) as U+FFFD, so what the panel shows is
+ * what is there: no terminal codes, no text that reads backwards, nothing hidden. Line breaks and
+ * tabs stay.
  */
 export function plainText(text: string): string {
   return text
     .replace(/[\u0000-\u0008\u000b-\u001f]/g, (c) => String.fromCharCode(0x2400 + c.charCodeAt(0)))
     .replace(/\u007f/g, '␡')
-    .replace(/[\u0080-\u009f‎‏‪-‮⁦-⁩]/g, '�');
+    .replace(UNSEEN, '�');
 }
 
 /** `value` as plain text of at most `max` characters, or null if it isn't text or is blank. */
