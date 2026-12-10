@@ -6,7 +6,7 @@
  * Both watch their files the same way too (pollWatch).
  */
 import { open } from 'node:fs/promises';
-import { parse, type Entry } from './claude-code-entries';
+import { parse, type Entry } from './entries';
 import type { Thread, ThreadItem } from './provider';
 
 /** The start of a file: where the first prompt is. */
@@ -77,8 +77,8 @@ export async function readEnds({ size, windows }: TranscriptBytes, headBytes = H
     [size - TAIL_BYTES, TAIL_BYTES],
   ]);
   // The head's last line runs past its window; the tail's first line starts before it.
-  const whole = tail.slice(1);
-  return { head: parse(head.slice(0, -1)), tail: parse(whole), newestCut: whole.every((line) => line.trim() === ''), whole: false };
+  const tailLines = tail.slice(1);
+  return { head: parse(head.slice(0, -1)), tail: parse(tailLines), newestCut: tailLines.every((line) => line.trim() === ''), whole: false };
 }
 
 /**
