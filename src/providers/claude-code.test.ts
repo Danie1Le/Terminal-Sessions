@@ -56,6 +56,7 @@ describe('Claude Code Provider: list', () => {
         canReply: true,
         canAnswer: true,
         claudeApp: true,
+        interrupted: false,
       },
       {
         id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11',
@@ -70,6 +71,7 @@ describe('Claude Code Provider: list', () => {
         canReply: false,
         canAnswer: false,
         claudeApp: true,
+        interrupted: false,
       },
       {
         // No title yet: the first thing the user typed, past meta and slash-command lines, on one
@@ -86,6 +88,7 @@ describe('Claude Code Provider: list', () => {
         canReply: true,
         canAnswer: true,
         claudeApp: true,
+        interrupted: false,
       },
     ]);
   });
