@@ -376,9 +376,22 @@ describe('Indicator window', () => {
     expect(Math.abs(box!.y + box!.height / 2 - height / 2)).toBeLessThanOrEqual(1);
   });
 
-  it.runIf(process.platform === 'darwin')('shows the Indicator and the Peek on every Space, over full-screen apps too (#11)', async () => {
+  // isVisibleOnAllWorkspaces reads only "can join all Spaces"; showing over full-screen apps is checked by hand (checklist D10).
+  it.runIf(process.platform === 'darwin')('puts the Indicator and the Peek on every Space (#11)', async () => {
     const everySpace = await app.evaluate(({ BrowserWindow }, titles) => titles.map((title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisibleOnAllWorkspaces()), [INDICATOR, PEEK]);
     expect(everySpace).toEqual([true, true]);
+  });
+
+  // Closing a Peek the hotkey focused hides the app to give focus back (#11); the dots must stay.
+  it.runIf(process.platform === 'darwin')('keeps the Indicator on screen while the app is hidden', async () => {
+    const state = await app.evaluate(async ({ app, BrowserWindow }, title) => {
+      app.hide();
+      await new Promise((settled) => setTimeout(settled, 500));
+      return { hidden: app.isHidden(), indicator: BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisible() };
+    }, INDICATOR);
+    await app.evaluate(({ app }) => app.show());
+
+    expect(state).toEqual({ hidden: true, indicator: true });
   });
 
   // The fake cursor covers cursor poll -> state machine -> page, not the real OS cursor (README manual checklist).

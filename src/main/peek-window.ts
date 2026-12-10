@@ -5,6 +5,7 @@ import type { OverlayEvent, OverlayView } from '../overlay/overlay';
 import type { SessionSummary } from '../providers/provider';
 import { IPC } from '../shared/ipc';
 import { themeArgs, type Theme } from '../shared/themes';
+import { createFocusHandBack } from './focus-hand-back';
 import { onSignalFrom } from './ipc-input';
 import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
@@ -48,6 +49,9 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   });
   win.setAlwaysOnTop(true, 'screen-saver');
   // macOS: it opens over the Indicator on whatever Space is showing, a full-screen app's too (#11).
+  // With visibleOnFullScreen (and no skipTransformProcessType) Electron also marks every window that
+  // exists by then, the Indicator and this one, as one `app.hide()` leaves on screen (setCanHide:NO):
+  // the focus hand-back below relies on that.
   if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   lockDownLocalPage(win.webContents);
   void win.loadFile(path.join(__dirname, 'renderer', 'peek.html'));
@@ -89,15 +93,17 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     event.preventDefault();
     dispatch({ type: 'escPressed' });
   });
+  const handBack = createFocusHandBack();
   win.on('focus', () => dispatch({ type: 'peekFocused' }));
-  win.on('blur', () => dispatch({ type: 'peekBlurred' }));
+  win.on('blur', () => {
+    handBack.peekBlurred();
+    dispatch({ type: 'peekBlurred' });
+  });
   // Esc belongs to the page, which knows what it shows: in a thread it goes back to the list (#58),
   // on the list it reports Esc here to close the Peek.
   onSignalFrom(IPC.escape, win.webContents, () => dispatch({ type: 'escPressed' }));
 
   let opacity: number = OPACITY.idle;
-  /** macOS: the hotkey made this app active to focus the Peek, so closing it gives focus back (#11). */
-  let stoleFocus = false;
   /** Set only while the slide-in runs. */
   let slideTimer: NodeJS.Timeout | undefined;
 
@@ -138,15 +144,13 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
       slideIn();
     } else if (!open && win.isVisible()) {
       stopSlide();
+      const giveBack = handBack.closing({ peekFocused: win.isFocused() });
       win.hide();
       // Windows hands focus back to the app underneath on its own; macOS keeps this app active with
-      // no window, so it hides the app (giving the previous app focus) and shows its other windows
-      // again without taking focus (#11).
-      if (stoleFocus) {
-        stoleFocus = false;
-        app.hide();
-        app.show();
-      }
+      // no window, so hiding the app gives the previous app focus (#11). The overlay stays on screen
+      // (see setVisibleOnAllWorkspaces above); not `app.show()` after it, which is `[NSApp unhide:]`
+      // and makes this app active again. Not yet seen on a Mac (checklist D8).
+      if (giveBack) app.hide();
     } else if (open && slideTimer === undefined && win.getOpacity() !== opacity) {
       // While sliding, each animation step already fades toward the current opacity.
       win.setOpacity(opacity);
@@ -161,8 +165,8 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     if (win.isDestroyed() || !win.isVisible()) return;
     // macOS gives focus only to the active app, which a menu-bar app isn't while you work elsewhere (#11).
     if (process.platform === 'darwin') {
+      handBack.hotkeyFocused({ appWasActive: BrowserWindow.getFocusedWindow() !== null });
       app.focus({ steal: true });
-      stoleFocus = true;
     }
     win.focus();
     win.webContents.focus();
