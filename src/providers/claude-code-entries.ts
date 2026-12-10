@@ -12,7 +12,7 @@ import type { LineChange, ThreadItem } from './provider';
 export type Entry = Record<string, unknown>;
 
 /** Longest message text the thread keeps: a long reply still reads, a pasted log can't swell the page. */
-const TEXT_MAX = 10_000;
+export const TEXT_MAX = 10_000;
 /** Longest tool name and target kept; the line cuts them anyway. */
 const TOOL_MAX = 64;
 const TARGET_MAX = 200;
