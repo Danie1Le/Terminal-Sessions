@@ -13,7 +13,8 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
-import { parse, threadItems } from './claude-code-entries';
+import { threadItems } from './claude-code-entries';
+import { parse } from './entries';
 import type { ThreadItem } from './provider';
 import { FOLDER_GONE } from '../shared/folder';
 import { NOT_STARTED } from '../shared/start-problem';

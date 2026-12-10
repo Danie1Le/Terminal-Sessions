@@ -6,7 +6,7 @@
  * Both watch their files the same way too (pollWatch).
  */
 import { open } from 'node:fs/promises';
-import { parse, type Entry } from './claude-code-entries';
+import { parse, type Entry } from './entries';
 import type { Thread, ThreadItem } from './provider';
 
 /** The start of a file: where the first prompt is. */
@@ -21,6 +21,10 @@ export const THREAD_WINDOW = THREAD_BYTES + 1;
 const WATCH_POLL_MS = 1_000;
 /** The most thread steps sent to the Peek: the newest, which is what the thread view opens on. */
 const THREAD_ITEMS = 200;
+/** Longest title a row keeps; the row cuts it to one line anyway. */
+export const TITLE_MAX = 200;
+/** A row's title when nothing names its session. */
+export const UNTITLED = 'Untitled session';
 /** What a row or thread says when its file can't be read. */
 export const UNREADABLE = 'Couldn’t read this session’s file';
 /** What the thread view says when the newest step alone is bigger than THREAD_BYTES. */
@@ -77,8 +81,8 @@ export async function readEnds({ size, windows }: TranscriptBytes, headBytes = H
     [size - TAIL_BYTES, TAIL_BYTES],
   ]);
   // The head's last line runs past its window; the tail's first line starts before it.
-  const whole = tail.slice(1);
-  return { head: parse(head.slice(0, -1)), tail: parse(whole), newestCut: whole.every((line) => line.trim() === ''), whole: false };
+  const tailLines = tail.slice(1);
+  return { head: parse(head.slice(0, -1)), tail: parse(tailLines), newestCut: tailLines.every((line) => line.trim() === ''), whole: false };
 }
 
 /**

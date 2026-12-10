@@ -6,12 +6,8 @@
  */
 import { isObject } from '../shared/is-object';
 import { cut } from '../shared/text-cut';
-import { oneLine, previewOf, text, TEXT_MAX, type Entry } from './claude-code-entries';
-import type { LineChange, ThreadItem } from './provider';
-
-/** Longest tool name and target kept; the line cuts them anyway. */
-const TOOL_MAX = 64;
-const TARGET_MAX = 200;
+import { previewOf, text, TEXT_MAX, toolLine, type Entry } from './entries';
+import type { ThreadItem } from './provider';
 
 /** The payload of a line of `type` (session_meta, turn_context, response_item, event_msg), or null. */
 export const payloadOf = (entry: Entry, type: string): Entry | null => (entry.type === type && isObject(entry.payload) ? entry.payload : null);
@@ -68,25 +64,17 @@ function toolStep(item: Entry | null): ThreadItem | null {
   const name = text(item?.name);
   switch (item?.type) {
     case 'function_call':
-      return name === null ? null : step(name, targetOf(argumentsOf(item.arguments)));
+      return name === null ? null : toolLine(name, targetOf(argumentsOf(item.arguments)));
     case 'custom_tool_call':
       return name === null ? null : customStep(name, typeof item.input === 'string' ? item.input : '');
     case 'local_shell_call':
-      return step('shell', targetOf(action));
+      return toolLine('shell', targetOf(action));
     case 'web_search_call':
-      return step('web_search', targetOf(action));
+      return toolLine('web_search', targetOf(action));
     default:
       return null;
   }
 }
-
-/** A tool step: its name, the first line of what it acted on, and for an edit the lines it changed. */
-const step = (tool: string, target: string, change: LineChange | null = null): ThreadItem => ({
-  kind: 'tool',
-  tool: oneLine(tool, TOOL_MAX),
-  target: oneLine(target.trim().split('\n')[0], TARGET_MAX),
-  change,
-});
 
 /** A function call's arguments, a JSON object in a string; empty when they aren't one. */
 function argumentsOf(value: unknown): Entry {
@@ -119,36 +107,47 @@ const unwrap = (argv: string[]) => (argv.length === 3 && /^-(l?c|Command)$/i.tes
  * and removes, as Claude Code's edits show; for any other the first line of its input.
  */
 function customStep(tool: string, input: string): ThreadItem {
-  if (tool !== 'apply_patch') return step(tool, input);
+  if (tool !== 'apply_patch') return toolLine(tool, input);
   const lines = input.split('\n');
   const file = lines.map((line) => /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line)?.[1]).find((name) => name !== undefined);
   const count = (mark: string) => lines.filter((line) => line.startsWith(mark) && !line.startsWith(mark.repeat(3))).length;
-  return step(tool, file ?? '', { added: count('+'), removed: count('-') });
+  return toolLine(tool, file ?? '', { added: count('+'), removed: count('-') });
 }
 
 /** Whether an event line starts a turn, or ends one (each has an alias in newer Codex). */
 const startsTurn = (event: Entry) => event.type === 'task_started' || event.type === 'turn_started';
 const endsTurn = (event: Entry) => event.type === 'task_complete' || event.type === 'turn_complete' || event.type === 'turn_aborted';
 
+/** The event lines' payloads, in file order. */
+const eventsOf = (entries: Entry[]) => entries.map((entry) => payloadOf(entry, 'event_msg')).filter((event) => event !== null);
+
 /**
  * Whether the newest turn in these lines (file order) is still going (#60's rule, research 0004):
- * the newest start has no end with its turn id after it. An interrupted turn (`turn_aborted`) is
- * over. Undefined when the lines hold no turn event at all.
+ * the newest start has no end with its turn id after it. An end or a start with no turn id (it is
+ * optional in Codex's protocol) matches any. An interrupted turn (`turn_aborted`) is over.
+ * Undefined when the lines hold no turn event at all.
  */
 export function turnOpen(entries: Entry[]): boolean | undefined {
-  const events = entries.map((entry) => payloadOf(entry, 'event_msg')).filter((event) => event !== null);
+  const events = eventsOf(entries);
   const start = events.findLastIndex(startsTurn);
   if (start < 0) return events.some(endsTurn) ? false : undefined;
   const { turn_id: turn } = events[start];
-  return !events.slice(start + 1).some((event) => endsTurn(event) && event.turn_id === turn);
+  return !events.slice(start + 1).some((event) => endsTurn(event) && (turn === undefined || event.turn_id === undefined || event.turn_id === turn));
 }
 
-/** A preview of the newest turn's closing reply (`last_agent_message`) in these lines, or null before the first. */
+/**
+ * Whether the newest turn event is an interrupted turn's end (`turn_aborted`): the turn stopped
+ * with no reply, so it isn't Done (research 0004).
+ */
+export function turnInterrupted(entries: Entry[]): boolean {
+  const events = eventsOf(entries);
+  return events.findLast((event) => startsTurn(event) || endsTurn(event))?.type === 'turn_aborted';
+}
+
+/**
+ * A preview of the newest turn end's closing reply (`last_agent_message`) in these lines; null
+ * before the first, or when that turn ended with none (interrupted), never an older turn's.
+ */
 export function newestReply(entries: Entry[]): string | null {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const event = payloadOf(entries[i], 'event_msg');
-    const preview = event && endsTurn(event) ? previewOf(event.last_agent_message) : undefined;
-    if (preview !== undefined) return preview;
-  }
-  return null;
+  return previewOf(eventsOf(entries).findLast(endsTurn)?.last_agent_message) ?? null;
 }

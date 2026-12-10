@@ -4,7 +4,7 @@ status: accepted
 
 # Codex is read from its rollout files, read-only
 
-Codex threads join the Session list as a second Provider (#133, research 0004), read only from the rollout files Codex itself treats as authoritative: `CODEX_HOME/sessions/**/rollout-*.jsonl`, and `.jsonl.zst` for a rollout Codex compressed after 7 days untouched (the plain file wins when both exist). Names come from `session_index.jsonl`. Status comes from the files alone: Working while the newest `task_started` has no `task_complete`, `turn_complete` or `turn_aborted` with its turn id. The Provider has no `send` or `start`, every row's `canReply` and `canAnswer` are false, and a Codex thread shows no Open Claude link. A compressed rollout is stream-decompressed with Node's own `zlib` zstd (Node 22.15+, Electron 45's Node 24), keeping only its two ends, and its row is cached by the file's size and modified time, so a cold file is decompressed once.
+Codex threads join the Session list as a second Provider (#133, research 0004), read only from the rollout files Codex itself treats as authoritative: `CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, and `.jsonl.zst` for a rollout Codex compressed after 7 days untouched (the plain file wins when both exist). Names come from `session_index.jsonl`. Status comes from the files alone: Working while the newest `task_started` has no `task_complete`, `turn_complete` or `turn_aborted` with its turn id; an interrupted turn (`turn_aborted`) has no reply and raises no Done card. The Provider has no `send` or `start`, every row's `canReply` and `canAnswer` are false, and a Codex thread shows no Open Claude link. A compressed rollout is stream-decompressed with Node's own `zlib` zstd (Node 22.15+, Electron 45's Node 24), keeping only its two ends and never past 64 MiB. Its row is cached by the file's size and modified time, so a list decompresses a cold file once per change; opening its Thread decompresses it again, which is cheap at that cap. A file refused as too large isn't decompressed again until it changes. No link under `CODEX_HOME` is followed, and nothing whose real path is outside it is read.
 
 ## Considered Options
 
@@ -15,5 +15,6 @@ Codex threads join the Session list as a second Provider (#133, research 0004), 
 ## Consequences
 
 - Needs approval never shows for a Codex thread: Codex keeps Approval requests out of its files, and no Codex hook is installed yet. A Working turn waiting on one reads as Working.
-- The rollout format is Codex's own: unknown lines are skipped, a file that can't be read or decompressed lists with a note, and tests use synthetic fixtures only.
+- The rollout format is Codex's own: unknown lines are skipped, a file that can't be read or decompressed, or decompresses past the cap, lists with a note, and tests use synthetic fixtures only.
+- A sessions folder that is itself a link (to another drive, say) isn't read.
 - A sub-agent's thread is never a row of its own. Of a reverted thread's several rollouts the newest modified one is read, until a run shows which is live (research 0004, run check 4).

@@ -26,6 +26,11 @@ export interface SessionSummary {
    * newest turn is out of sight. The overlay then keeps the Status it last had.
    */
   replying: boolean | null;
+  /**
+   * The newest turn was stopped before it ended with a reply (Codex's `turn_aborted`, #133), so it
+   * isn't Done: the overlay lets it go idle with no Done card. Claude Code's rows don't tell it yet.
+   */
+  interrupted: boolean;
   /** The first sentences of the Agent's newest reply, one line of transcript text, or null before its first. */
   preview: string | null;
   /** A short note when the session's data couldn't be read, so the row says so instead of failing. */
