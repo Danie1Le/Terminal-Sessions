@@ -104,6 +104,11 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   onSignalFrom(IPC.escape, win.webContents, () => dispatch({ type: 'escPressed' }));
 
   let opacity: number = OPACITY.idle;
+  /**
+   * Whether this shows the Peek. Not `win.isVisible()`: on macOS that also reads the window's
+   * occlusion, which can say an open Peek isn't visible, and then render would slide it in again (#11).
+   */
+  let shown = false;
   /** Set only while the slide-in runs. */
   let slideTimer: NodeJS.Timeout | undefined;
 
@@ -128,6 +133,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
       if (t === 1) stopSlide();
     };
     step();
+    shown = true;
     win.showInactive();
     slideTimer = setInterval(step, FRAME_MS);
   }
@@ -140,11 +146,12 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     // Reduce transparency (Windows and macOS accessibility setting) keeps it fully opaque.
     opacity = nativeTheme.prefersReducedTransparency ? OPACITY.active : OPACITY[view.peekOpacity];
     const open = view.peek !== 'closed';
-    if (open && !win.isVisible()) {
+    if (open && !shown) {
       slideIn();
-    } else if (!open && win.isVisible()) {
+    } else if (!open && shown) {
       stopSlide();
       const giveBack = handBack.closing({ peekFocused: win.isFocused() });
+      shown = false;
       win.hide();
       // Windows hands focus back to the app underneath on its own; macOS keeps this app active with
       // no window, so hiding the app gives the previous app focus (#11). The overlay stays on screen
@@ -162,7 +169,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
    * as it does for a click; Tab then moves into the list.
    */
   function focus() {
-    if (win.isDestroyed() || !win.isVisible()) return;
+    if (win.isDestroyed() || !shown) return;
     // macOS gives focus only to the active app, which a menu-bar app isn't while you work elsewhere (#11).
     if (process.platform === 'darwin') {
       handBack.hotkeyFocused({ appWasActive: BrowserWindow.getFocusedWindow() !== null });
