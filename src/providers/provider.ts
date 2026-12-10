@@ -1,8 +1,8 @@
 /**
  * The Provider seam (spec #54, ADR 0002): one implementation per LLM tool whose sessions the Peek
- * shows. Claude Code is the first (claude-code.ts); later Providers (Codex, Grok, Antigravity)
- * implement the same interface and pass the same contract tests (provider-contract.ts). The app
- * holds them all as one Provider set (provider-set.ts, #132).
+ * shows. Claude Code is the first (claude-code.ts), Codex the second (codex.ts, #133); later ones
+ * (Grok, Antigravity) implement the same interface and pass the same contract tests
+ * (provider-contract.ts). The app holds them all as one Provider set (provider-set.ts, #132).
  */
 
 /** One session as the Session list shows it. Plain data: it crosses IPC to the Peek page. */
