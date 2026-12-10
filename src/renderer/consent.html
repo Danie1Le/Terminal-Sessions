@@ -31,14 +31,21 @@
           <li>
             Claude Code hands each hook the event’s full details: your prompt, each tool’s input and output, and the reply. Terminal-Sessions
             keeps only the Code session’s id, the kind of event and how a session started, the kind of notification, the reply’s first
-            sentences, 240 characters at most, the Code session’s title and its folder’s name (not its path).
+            sentences, 240 characters at most, the Code session’s title and its folder’s name (not its path), the name of the tool it
+            used and a short digest of that tool call (not its input). For an Approval it also sends what the tool would run (its
+            input, 20,000 characters at most), why if Claude Code says, the one rule “Always in this project” would add, how the Code
+            session was started (terminal or not) and a one-time random number.
             It sends those to this app over a channel only your account can send on, sealed with a key kept where only your account can
             read it, so another account sees nothing readable, and drops the rest.
           </li>
           <li>
             The entries stay in your Claude Code settings while Terminal-Sessions isn’t running (after Quit, or before it starts at login):
             each hook then finds no app, passes nothing on, and ends at once. After a crash, until the app starts again, each hook may wait
-            up to about 2 seconds and passes on only sealed data. Turn them off in Settings before deleting the app, or Claude Code
+            up to about 2 seconds (the PermissionRequest hook up to about 9½ minutes) and passes on only sealed data. The
+            PermissionRequest hook waits for your answer in the Peek, up to about 9½ minutes, for a Code session run in a terminal; it
+            answers nothing, at once, for a Code session not run in a terminal (the desktop app, VS Code, the SDK) or when the app isn’t
+            running. With no answer, an interactive terminal asks you as it always does, and <code>claude -p</code>, which asks nobody,
+            denies the tool. Turn them off in Settings before deleting the app, or Claude Code
             reports them as failed.
           </li>
           <li>Turning this off in Settings removes exactly these entries.</li>

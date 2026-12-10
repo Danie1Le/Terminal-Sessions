@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { INSTALLED_HOOK_EVENTS } from '../main/hook-adapter';
 import { hookEntries } from '../main/hook-installer';
-import { hookRows } from './hook-rows';
+import { hookRows, offUntilAdded } from './hook-rows';
 
 const FWD = { command: 'C:\\Apps\\Terminal-Sessions.exe', args: ['--terminal-sessions-hook', 'C:\\data\\hook-channel'] };
 const handler = (command: string, timeout: number) => ({ type: 'command' as const, command, args: [], timeout });
@@ -33,5 +33,14 @@ describe('hookRows (consent screen)', () => {
 
   it('draws nothing for no entries', () => {
     expect(hookRows({})).toEqual([]);
+  });
+});
+
+describe('offUntilAdded (consent screen, new events)', () => {
+  it('says what stays off until the new events are added', () => {
+    expect(offUntilAdded(['SessionStart'])).toBe('replying to a Code session from the Peek stays off');
+    expect(offUntilAdded(['PermissionRequest'])).toBe('answering an Approval from the Peek stays off');
+    expect(offUntilAdded(['SessionStart', 'PermissionRequest'])).toBe('replying to a Code session and answering an Approval from the Peek stay off');
+    expect(offUntilAdded(['Something'])).toBe('what they add stays off');
   });
 });

@@ -14,6 +14,7 @@ const MEANINGS: Record<InstalledHookEvent, { status: Status; text: string }> = {
   Stop: { status: 'done', text: STATUS_LABEL.done },
   StopFailure: { status: 'done', text: `${STATUS_LABEL.done}, on an error` },
   Notification: { status: 'needs-approval', text: STATUS_LABEL['needs-approval'] },
+  PermissionRequest: { status: 'needs-approval', text: `${STATUS_LABEL['needs-approval']}: waits for your answer in the Peek` },
   PostToolUse: { status: 'working', text: `${STATUS_LABEL.working} again` },
   SessionEnd: { status: 'idle', text: 'Code session forgotten' },
 };
@@ -43,4 +44,11 @@ export function hookRows(entries: HookEntries): HookRow[] {
       handlers: group.hooks.map((handler) => `runs ${handler.command}, at most ${handler.timeout} s`),
     }));
   });
+}
+
+/** What stays off until the new `events` are added (#62 replies need SessionStart, #63 Approvals PermissionRequest), as the consent screen says it. */
+export function offUntilAdded(events: string[]): string {
+  const off = [events.includes('SessionStart') && 'replying to a Code session', events.includes('PermissionRequest') && 'answering an Approval'].filter(Boolean);
+  if (off.length === 0) return 'what they add stays off';
+  return `${off.join(' and ')} from the Peek ${off.length > 1 ? 'stay' : 'stays'} off`;
 }

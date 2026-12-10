@@ -95,6 +95,12 @@ describe('hook adapter', () => {
     expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'needs-approval', preview: null });
   });
 
+  it('turns a PermissionRequest into Needs approval at once: `claude -p` sends no Notification (#63)', () => {
+    const payload = { ...common, hook_event_name: 'PermissionRequest', tool_name: 'Write', tool_input: { file_path: 'x' } };
+
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: 'abc123', name: 'Terminal-Sessions', status: 'needs-approval', preview: null });
+  });
+
   it.each(['idle_prompt', 'auth_success', 'elicitation_dialog', undefined])('ignores a %s Notification', (notification_type) => {
     expect(eventFromHook({ ...common, hook_event_name: 'Notification', message: 'hi', notification_type })).toBeNull();
   });
