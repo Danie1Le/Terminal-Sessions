@@ -96,6 +96,8 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   onSignalFrom(IPC.escape, win.webContents, () => dispatch({ type: 'escPressed' }));
 
   let opacity: number = OPACITY.idle;
+  /** macOS: the hotkey made this app active to focus the Peek, so closing it gives focus back (#11). */
+  let stoleFocus = false;
   /** Set only while the slide-in runs. */
   let slideTimer: NodeJS.Timeout | undefined;
 
@@ -136,12 +138,12 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
       slideIn();
     } else if (!open && win.isVisible()) {
       stopSlide();
-      const hadFocus = win.isFocused();
       win.hide();
       // Windows hands focus back to the app underneath on its own; macOS keeps this app active with
       // no window, so it hides the app (giving the previous app focus) and shows its other windows
       // again without taking focus (#11).
-      if (hadFocus && process.platform === 'darwin') {
+      if (stoleFocus) {
+        stoleFocus = false;
         app.hide();
         app.show();
       }
@@ -158,7 +160,10 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   function focus() {
     if (win.isDestroyed() || !win.isVisible()) return;
     // macOS gives focus only to the active app, which a menu-bar app isn't while you work elsewhere (#11).
-    if (process.platform === 'darwin') app.focus({ steal: true });
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true });
+      stoleFocus = true;
+    }
     win.focus();
     win.webContents.focus();
   }
