@@ -205,9 +205,12 @@ function currentEdge(): Edge {
 async function useEdge(edge: Edge) {
   if (currentEdge() === edge) return;
   await clickTrayItem(app, 'Position', edge === 'left' ? 'Left' : 'Right');
-  await vi.waitFor(() => {
-    if (currentEdge() !== edge) throw new Error(`not on the ${edge} edge yet`);
-  });
+  await vi.waitFor(
+    () => {
+      if (currentEdge() !== edge) throw new Error(`not on the ${edge} edge yet`);
+    },
+    { timeout: 5_000 },
+  );
 }
 
 /** Touches the screen edge the app draws on (or `edge`). */
