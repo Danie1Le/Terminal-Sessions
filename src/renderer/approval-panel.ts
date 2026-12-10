@@ -86,7 +86,8 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
   let arming: ReturnType<typeof setTimeout> | undefined;
   /**
    * A press or keys held on the page; one held when an Approval is drawn keeps it off until let go.
-   * Keys by `code`; all count as let go when the window loses focus (their keyup goes elsewhere).
+   * Keys by `code`; all count as let go when the window loses focus, the page is hidden or shown, or
+   * the Peek closes or opens (see letGo).
    */
   let pressed = false;
   const keys = new Set<string>();
@@ -170,7 +171,21 @@ export function createApprovalPanel(peek: PeekApi, els: ApprovalPanelElements = 
     if (repeat) refuseThisTask();
   }, true);
   page.addEventListener('keyup', (event) => (keys.delete((event as KeyboardEvent).code), released()), true);
-  page.addEventListener('blur', () => (keys.clear(), (pressed = false), released()));
+  /**
+   * Everything held counts as let go: its keyup or pointerup goes elsewhere. Esc closes the Peek on
+   * its keydown, and a Peek shown or hidden without taking focus fires no blur, so a hold left from
+   * before would keep every later Approval off until some key was pressed and let go here.
+   */
+  const letGo = () => (keys.clear(), (pressed = false), released());
+  page.addEventListener('blur', letGo);
+  page.addEventListener('visibilitychange', letGo);
+  let peekClosed: boolean | null = null;
+  peek.onView(({ peek: state }) => {
+    const closed = state === 'closed';
+    if (closed === peekClosed) return; // Its focus changing alone lets nothing go.
+    peekClosed = closed;
+    letGo();
+  });
   els.allow.addEventListener('click', (event) => answer('allow', event));
   els.deny.addEventListener('click', (event) => answer('deny', event));
   els.always.addEventListener('click', (event) => answer('always', event));
