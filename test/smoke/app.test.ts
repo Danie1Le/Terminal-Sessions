@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
@@ -45,6 +46,9 @@ freshen(join(claudeDir, 'projects', 'C--work-terminal-sessions', '2b7d4e10-8c3f-
 freshen(join(claudeDir, 'projects', 'C--work-portfolio-site', '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11.jsonl'), 3 * HOUR_MS);
 freshen(join(claudeDir, 'projects', '-home-dan-dotfiles', '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33.jsonl'), 20 * HOUR_MS);
 const home = mkdtempSync(join(tmpdir(), 'ts-smoke-home-'));
+// An empty temp CODEX_HOME, so the Peek never lists the user's own Codex threads (#133); the Codex
+// describe copies the synthetic fixture threads in and takes them out again.
+const codexDir = mkdtempSync(join(tmpdir(), 'ts-smoke-codex-'));
 // The pretend Claude: the fake `claude` comes first on PATH and logs every call, so a run that
 // would spend the user's tokens shows up in the log instead (spec #54: no test spends tokens).
 const fakeClaudeLog = join(home, 'fake-claude-calls.jsonl');
@@ -56,6 +60,7 @@ const env = {
   // One PATH: Windows spells it Path, and a copy holding both could let either win, the real claude's too.
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH')),
   CLAUDE_CONFIG_DIR: claudeDir,
+  CODEX_HOME: codexDir,
   HOME: home,
   USERPROFILE: home,
   PATH: `${join(fixtures, 'fake-claude')}${delimiter}${process.env.PATH}`,
@@ -318,6 +323,7 @@ afterAll(async () => {
   await app?.close();
   rmSync(userData, { recursive: true, force: true });
   rmSync(claudeDir, { recursive: true, force: true });
+  rmSync(codexDir, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -1097,6 +1103,121 @@ describe('Thread view (#58)', SEQUENTIAL, () => {
   it('never ran the `claude` program', async () => {
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+    expect(existsSync(fakeClaudeLog)).toBe(false);
+  });
+});
+
+// Sequential: each test goes on from the list or thread the one before left open.
+describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
+  const sessions = join(codexDir, 'sessions');
+  const index = join(codexDir, 'session_index.jsonl');
+  const DONE = { title: 'Invoice webhook retries', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-03-0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01.jsonl') };
+  const WORKING = { title: 'Why does the sync test flake on CI?', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T10-40-15-0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02.jsonl') };
+  const COLD = { title: 'Summarise the open TODOs in src/', file: join(sessions, '2026', '11', '28', 'rollout-2026-11-28T16-05-44-0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03.jsonl') };
+  const SUBAGENT = join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-08-0193f2a9-2b3c-7d40-a5b6-c7d8e9f0a104.jsonl');
+  const BROKEN = join(sessions, '2026', '12', '09', 'rollout-2026-12-09T08-00-00-0193f300-0000-7000-8000-00000000000e.jsonl.zst');
+  /** Each row as the user reads it: mark, title, where, Status and any note. */
+  const rows = () =>
+    peekPage().$$eval('#sessions > li:not(.group)', (items) =>
+      items.map((li) => ({
+        mark: li.querySelector('.mark')?.textContent,
+        title: li.querySelector('.title')?.textContent,
+        where: li.querySelector('.where')?.textContent,
+        status: li.dataset.status,
+        note: li.querySelector('.note')?.textContent ?? null,
+      })),
+    );
+  const row = (title: string) => peekPage().locator('#sessions .row', { hasText: title });
+  /** Every file under the Codex folder, with its bytes and modified time. */
+  const snapshot = () =>
+    Object.fromEntries(
+      readdirSync(codexDir, { recursive: true, encoding: 'utf8' }).map((name) => {
+        const path = join(codexDir, name);
+        const info = statSync(path);
+        return [name, info.isFile() ? `${info.mtimeMs} ${readFileSync(path).toString('base64')}` : 'folder'];
+      }),
+    );
+  let before: Record<string, string>;
+
+  beforeAll(() => {
+    cpSync(join(fixtures, 'codex-home'), codexDir, { recursive: true });
+    freshen(DONE.file, 2 * HOUR_MS);
+    freshen(WORKING.file, 60_000); // A minute ago: still Working (#60).
+    freshen(SUBAGENT, 2 * HOUR_MS);
+    freshen(COLD.file, 5 * HOUR_MS);
+    // Compressed in place, as Codex does to a rollout untouched for 7 days.
+    writeFileSync(`${COLD.file}.zst`, zstdCompressSync(readFileSync(COLD.file)));
+    rmSync(COLD.file);
+    before = snapshot();
+  });
+  afterAll(() => {
+    rmSync(sessions, { recursive: true, force: true });
+    rmSync(index, { force: true });
+  });
+
+  it("lists Codex threads beside Claude Code's, marked CX, a compressed one too, and no sub-agent's", async () => {
+    await hoverIndicatorUntilPeekOpens();
+
+    await expect.poll(async () => (await rows()).filter(({ mark }) => mark === 'CX').length, { timeout: 5_000 }).toBe(3);
+    const listed = await rows();
+    expect(listed.filter(({ mark }) => mark === 'CX').map(({ title, where, note }) => ({ title, where, note }))).toEqual([
+      { title: WORKING.title, where: 'Codex · notes-app', note: null },
+      { title: DONE.title, where: 'Codex · billing-api', note: null },
+      { title: COLD.title, where: 'Codex · terminal-sessions', note: null },
+    ]);
+    expect(listed.some(({ mark }) => mark === 'CC')).toBe(true);
+    expect(listed.map(({ title }) => title)).not.toContain('Review the retry change');
+  });
+
+  it('shows Working for a Codex thread whose newest turn has not ended, from its file alone', async () => {
+    await expect.poll(async () => (await rows()).find(({ title }) => title === WORKING.title)?.status, { timeout: 5_000 }).toBe('working');
+    expect((await rows()).find(({ title }) => title === DONE.title)?.status).not.toBe('working');
+  });
+
+  it("opens a Codex thread: its steps, the Agent named Codex, and no Open Claude, composer or Approval", async () => {
+    await row(DONE.title).click();
+
+    await expect.poll(() => peekPage().locator('#items > li').count(), { timeout: 5_000 }).toBe(4);
+    expect(await peekPage().locator('#items .who').allTextContents()).toEqual(['You', 'Codex']);
+    expect(await peekPage().locator('#items .tool-name').allTextContents()).toEqual(['shell_command', 'apply_patch']);
+    expect(await peekPage().locator('#items .change').allTextContents()).toEqual(['', '+2 −1']);
+    expect(await peekPage().locator('#thread-mark').textContent()).toBe('CX');
+    expect(await peekPage().locator('#thread-where').textContent()).toBe('Codex · billing-api');
+    expect(await peekPage().locator('#open-note').textContent()).toBe('Reply in Codex: find this session there');
+    expect(await peekPage().locator('#open-claude').isVisible()).toBe(false);
+    expect(await peekPage().locator('#open-hooks').isVisible()).toBe(false);
+    expect(await peekPage().locator('#composer').isVisible()).toBe(false);
+    expect(await peekPage().locator('#approval').isVisible()).toBe(false);
+  });
+
+  it('opens a compressed thread', async () => {
+    await peekPage().locator('#back').click();
+    await row(COLD.title).click();
+
+    await expect.poll(() => peekPage().locator('#items .text').allTextContents(), { timeout: 5_000 }).toEqual([
+      'Summarise the open TODOs in src/',
+      'There are two TODOs: one in src/a.ts and one in src/b.ts.',
+      'Now fix them',
+    ]);
+    await peekPage().locator('#back').click();
+  });
+
+  it('lists a compressed rollout it cannot read with a short note, and keeps the rest', async () => {
+    mkdirSync(join(sessions, '2026', '12', '09'), { recursive: true });
+    writeFileSync(BROKEN, 'not zstd at all');
+    try {
+      await expect.poll(async () => (await rows()).find(({ note }) => note !== null), { timeout: 5_000 }).toMatchObject({ mark: 'CX', title: 'Untitled session', note: 'Couldn’t read this session’s file' });
+      expect((await rows()).filter(({ mark }) => mark === 'CX')).toHaveLength(4);
+    } finally {
+      rmSync(BROKEN);
+    }
+  });
+
+  it('changed none of the Codex files it read, and never ran the `claude` program', async () => {
+    await pressInPeek('Escape');
+    await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+
+    expect(snapshot()).toEqual({ ...before, [join('sessions', '2026', '12', '09')]: 'folder' });
     expect(existsSync(fakeClaudeLog)).toBe(false);
   });
 });

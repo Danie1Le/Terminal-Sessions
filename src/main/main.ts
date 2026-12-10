@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { app, dialog, globalShortcut, screen, shell } from 'electron';
 import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
+import { codexHome, createCodexProvider } from '../providers/codex';
 import { createProviderSet } from '../providers/provider-set';
 import { IPC, type FolderChoice, type HotkeyStatus, type PageRect, type ReplyUpdate, type Started } from '../shared/ipc';
 import type { SessionSummary, ThreadItem } from '../providers/provider';
@@ -133,7 +134,11 @@ else app.whenReady().then(() => {
   // hook reports (#60). Only the newest answer is drawn, so a slow read can't overwrite a newer one.
   // The Provider set (#132) sends each session's thread, reply and start to the Provider that owns it.
   const stopReplies = new AbortController();
-  const providers = createProviderSet([createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal })]);
+  // Codex (#133) only lists its Code sessions and shows their Threads: no reply, start or Approval yet (ADR 0004).
+  const providers = createProviderSet([
+    createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal }),
+    createCodexProvider(codexHome(process.env, homedir())),
+  ]);
   /** The Session list as last drawn. */
   let listed: SessionSummary[] = [];
   /** Reads the Session list again and draws it (the Providers answer lists in the order asked). */

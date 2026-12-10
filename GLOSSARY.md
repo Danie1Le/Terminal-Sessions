@@ -11,15 +11,15 @@ A regular Claude conversation, the same one that appears in the claude.ai websit
 _Avoid_: session
 
 **Code session**:
-A Claude Code conversation, the kind listed under "Code" in the Claude desktop app. It runs on a Host.
-_Avoid_: session (alone), terminal, task
+A Claude Code conversation, the kind listed under "Code" in the Claude desktop app, or another Provider's like it, such as a Codex thread. It runs on a Host.
+_Avoid_: session (alone), terminal, task, thread (Codex's own word; ours is Thread, below)
 
 **Host**:
 The computer a Code session runs on. Other devices can read and write a Code session only while its Host is on.
 _Avoid_: owner, server, machine
 
 **Provider**:
-An LLM tool whose Code sessions the Peek shows, such as Claude Code (later Codex, Grok or Antigravity). Each Code session belongs to exactly one Provider.
+An LLM tool whose Code sessions the Peek shows: Claude Code, and Codex read-only (ADR 0004); later Grok or Antigravity. Each Code session belongs to exactly one Provider, whose short mark its row shows (CC, CX).
 _Avoid_: backend, integration, plugin
 
 **Agent**:
