@@ -8,12 +8,16 @@
  * comes first and has no timer of its own: Claude Code closes it at once, and the hook's own
  * timeout covers a stdin that never ends.
  */
+import { createHash, randomBytes } from 'node:crypto';
 import { readSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
 import { isReplyMarker, REPLY_MARKER_ENV } from '../shared/reply-marker';
-import { channelEndpoint, readKey, seal } from './hook-channel';
+import { channelEndpoint, readKey, seal, unsealDecision } from './hook-channel';
 import { previewOf } from '../providers/claude-code-entries';
 import { folderName } from '../shared/folder-name';
+import { alwaysRule, approvalOutput, APPROVAL_WAIT_MS, REASON_MAX, ruleText, toolInputText, type ApprovalAnswer, type PermissionRule } from '../shared/approval';
+import type { ApprovalField, StatusField } from '../shared/hook-fields';
+import { isTerminalEntrypoint } from '../shared/entrypoint';
 import { isObject } from '../shared/is-object';
 
 /** The argument that makes the app's executable act as the forwarder; the channel folder follows it. */
@@ -55,20 +59,40 @@ export function channelFolderOf(argv: string[]): string | null {
 }
 
 /**
- * The forwarder's whole run (main.ts calls it for HOOK_FLAG, before anything else starts): prints
- * an empty JSON object, which Claude Code reads as "no decision, no context" (Electron on Windows
- * prints a newline of its own at start, which alone would read as plain-text output), then reads
- * the payload from stdin and forwards it. Resolves when done; the caller exits with code 0.
+ * The forwarder's whole run (main.ts calls it for HOOK_FLAG, before anything else starts): reads the
+ * payload from stdin. An Approval (PermissionRequest) waits for the Peek's answer and prints it
+ * (askApproval, #63). Anything else prints an empty JSON object, which Claude Code reads as "no
+ * decision, no context" (Electron on Windows prints a newline of its own at start, which alone
+ * would read as plain-text output), and is forwarded. Resolves when done; the caller exits with code 0.
  */
-export async function runForwarder(argv: string[]): Promise<void> {
+export async function runForwarder(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const dir = channelFolderOf(argv);
+  const input = readInput();
+  const hook = dir && input !== null ? parsed(input) : null;
+  // Only a session run in a terminal is answered from the Peek, so another's is never held (#63 ruling).
+  const entrypoint = env[ENTRYPOINT_ENV];
+  const approval = hook?.hook_event_name === 'PermissionRequest' && (entrypoint === undefined || isTerminalEntrypoint(entrypoint));
+  print(approval ? await askApproval(hook, dir!, env) : '{}');
+  if (dir && input !== null && !approval) await forwardHook(input, dir);
+}
+
+/** Writes `text` to stdout, for Claude Code to read. */
+function print(text: string) {
   try {
-    writeSync(1, '{}');
+    writeSync(1, text);
   } catch {
     // Nobody reads stdout (a hand run with it closed): nothing to tell.
   }
-  const dir = channelFolderOf(argv);
-  const input = readInput();
-  if (dir && input !== null) await forwardHook(input, dir);
+}
+
+/** The JSON object `input` holds, or null. */
+function parsed(input: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(input);
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -91,17 +115,22 @@ export function readInput(): string | null {
   return size <= MAX_INPUT_BYTES ? Buffer.concat(chunks).toString('utf8') : null;
 }
 
+/** The fields `fields` holds that are there, as text. */
+const present = <K extends string>(fields: Record<K, string | undefined>) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<Record<K, string>>;
+
 /**
- * What a hook payload says that Status needs, and nothing else: which Code session, which event,
- * the kind of notification, the reply's first sentences, 240 characters at most, and the Code session's title or folder name (not
- * its path). Unknown and private fields (the prompt, tool input and output, the transcript path)
- * stay behind. From the forwarder's own `env`, not the payload: the marker of a reply the app
- * started (#62), if this hook runs under one.
+ * What a hook payload says that Status needs (STATUS_FIELDS), and nothing else: which Code session,
+ * which event, the kind of notification, the tool a PostToolUse ran, the reply's first sentences,
+ * 240 characters at most, and the Code session's title or folder name (not its path). Unknown and
+ * private fields (the prompt, tool input and output, the transcript path) stay behind. From the
+ * forwarder's own `env`, not the payload: the marker of a reply the app started (#62), if this hook
+ * runs under one.
  */
-export function statusFields(hook: unknown, env: NodeJS.ProcessEnv = process.env): Record<string, string> | null {
+export function statusFields(hook: unknown, env: NodeJS.ProcessEnv = process.env): Partial<Record<StatusField, string>> | null {
   if (!isObject(hook)) return null;
   const text = (value: unknown) => (typeof value === 'string' ? value.slice(0, FIELD_MAX) : undefined);
-  const fields = {
+  return present<StatusField>({
     session_id: text(hook.session_id),
     hook_event_name: text(hook.hook_event_name),
     notification_type: text(hook.notification_type),
@@ -109,9 +138,91 @@ export function statusFields(hook: unknown, env: NodeJS.ProcessEnv = process.env
     session_title: text(hook.session_title),
     cwd: typeof hook.cwd === 'string' ? folderName(hook.cwd)?.slice(0, FIELD_MAX) : undefined,
     last_assistant_message: previewOf(hook.last_assistant_message),
+    tool_name: text(hook.tool_name),
+    tool_call: isObject(hook.tool_input) ? toolCall(hook.tool_name, hook.tool_input) : undefined,
     reply_marker: isReplyMarker(env[REPLY_MARKER_ENV]) ? env[REPLY_MARKER_ENV] : undefined,
+  });
+}
+
+/** STATUS_FIELDS' `tool_call`: the same for a PermissionRequest and the PostToolUse of that call. */
+function toolCall(tool: unknown, input: Record<string, unknown>): string {
+  return createHash('sha256').update(JSON.stringify([tool, input])).digest('hex').slice(0, 16);
+}
+
+/** The variable Claude Code sets to say who runs it (`cli`, `sdk-cli`, `claude-desktop`, ...), which its hooks inherit. */
+const ENTRYPOINT_ENV = 'CLAUDE_CODE_ENTRYPOINT';
+
+/**
+ * What a PermissionRequest sends the app on top of its Status fields (APPROVAL_FIELDS, #63): what
+ * the Agent wants to run as text (toolInputText, cut to INPUT_MAX), why if the payload says, the
+ * rule Always would add (`rule`, from alwaysRule, so the user sees exactly the rule it adds), who
+ * runs the session (from the forwarder's own environment) and the request's one-time `nonce`.
+ */
+export function approvalFields(hook: Record<string, unknown>, rule: PermissionRule | null, nonce: string, env: NodeJS.ProcessEnv = process.env) {
+  const tool = typeof hook.tool_name === 'string' ? hook.tool_name : '';
+  const input = isObject(hook.tool_input) ? hook.tool_input : undefined;
+  const reason = [hook.reason, input?.description].find((value) => typeof value === 'string' && value.trim() !== '') as string | undefined;
+  const entrypoint = env[ENTRYPOINT_ENV];
+  return {
+    ...statusFields(hook, env),
+    ...present<ApprovalField>({
+      tool_input: toolInputText(tool, hook.tool_input),
+      reason: reason?.slice(0, REASON_MAX),
+      rule: rule ? ruleText(rule) : undefined,
+      entrypoint: typeof entrypoint === 'string' ? entrypoint.slice(0, 64) : undefined,
+      nonce,
+    }),
   };
-  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Record<string, string>;
+}
+
+/**
+ * Most a forwarder reads back while it waits: a sealed decision line is under 200 bytes. A program
+ * holding the pipe's name after a crash can't forge one, but could stream bytes with no newline for
+ * the whole wait; past this the forwarder gives up with no decision.
+ */
+export const MAX_DECISION_BYTES = 4096;
+
+/**
+ * The answer to the Approval in PermissionRequest payload `hook`, as our hook prints it
+ * (approvalOutput): sent to the app whose channel folder is `dir`, then waited for on the same
+ * connection, at most APPROVAL_WAIT_MS, so a wait never turns into Claude Code's own timeout (in
+ * `claude -p` a Deny). No decision (`{}`, Claude Code asks as it would without us) at once when the
+ * app isn't running or the channel fails or closes, and for any answer not sealed for this request.
+ * Always adds the rule this forwarder made from the payload, never one the app names. Never rejects.
+ */
+export function askApproval(hook: Record<string, unknown>, dir: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const key = readKey(dir);
+  if (!key || typeof hook.tool_name !== 'string') return Promise.resolve(approvalOutput(null, null));
+  const rule = alwaysRule(hook.tool_name, hook.tool_input);
+  const nonce = randomBytes(16).toString('hex');
+
+  return new Promise((resolve) => {
+    const socket = connect(channelEndpoint(dir, key));
+    const received: Buffer[] = [];
+    let size = 0;
+    const done = (answer: ApprovalAnswer | null) => {
+      clearTimeout(connecting);
+      clearTimeout(deadline);
+      socket.destroy();
+      resolve(approvalOutput(answer, rule));
+    };
+    const connecting = setTimeout(() => done(null), CONNECT_TIMEOUT_MS);
+    const deadline = setTimeout(() => done(null), APPROVAL_WAIT_MS);
+    socket.on('connect', () => {
+      clearTimeout(connecting);
+      socket.write(seal(key, { hook: approvalFields(hook, rule, nonce, env) }));
+    });
+    socket.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_DECISION_BYTES) return done(null);
+      received.push(chunk);
+      if (!chunk.includes(0x0a)) return;
+      const decision = unsealDecision(key, Buffer.concat(received).toString('utf8'));
+      done(decision?.nonce === nonce ? decision.answer : null);
+    });
+    socket.on('close', () => done(null));
+    socket.on('error', () => done(null));
+  });
 }
 
 /**

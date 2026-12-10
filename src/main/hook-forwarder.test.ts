@@ -5,14 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventFromHook, type HookEvent } from './hook-adapter';
-import { channelEndpoint, KEY_FILE, readKey, startHookChannel, unseal, type HookChannel } from './hook-channel';
+import { APPROVAL_HOOK_TIMEOUT_S, APPROVAL_WAIT_MS, approvalOutput, INPUT_MAX, type ApprovalAnswer } from '../shared/approval';
+import { channelEndpoint, KEY_FILE, readKey, sealDecision, startHookChannel, unseal, type ApprovalReply, type HookChannel } from './hook-channel';
 import {
+  askApproval,
   channelFolderOf,
   CONNECT_TIMEOUT_MS,
   FORWARD_DEADLINE_MS,
   forwardHook,
   forwarderCommand,
   HOOK_FLAG,
+  MAX_DECISION_BYTES,
   MAX_INPUT_BYTES,
   readInput,
   runForwarder,
@@ -92,6 +95,19 @@ const stop = {
   hook_event_name: 'Stop',
   last_assistant_message: 'All tests pass.\nOne warning is left.',
 };
+/** PermissionRequest payloads as Claude Code 2.1.302 hands them over (research 0003). */
+const writeAsk = {
+  session_id: 'abc123',
+  transcript_path: '/Users/me/.claude/projects/x/abc123.jsonl',
+  cwd: '/Users/me/code/overlay',
+  prompt_id: 'p1',
+  permission_mode: 'manual',
+  hook_event_name: 'PermissionRequest',
+  tool_name: 'Write',
+  tool_input: { file_path: '/Users/me/code/overlay/x.txt', content: 'hi' },
+  permission_suggestions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+};
+const bashAsk = { ...writeAsk, tool_name: 'Bash', tool_input: { command: 'npm test', description: 'Run the tests' } };
 /** A PostToolUse payload: the tool's input and output are the most private part of any hook. */
 const toolUse = {
   session_id: 'abc123',
@@ -136,9 +152,21 @@ describe('forwarding a hook to the app', () => {
   });
 });
 
+describe('tool_call (#63)', () => {
+  it('is the same for a PermissionRequest and the PostToolUse of that call, and differs for another input or tool', () => {
+    const asked = statusFields(bashAsk)!.tool_call;
+    expect(statusFields({ ...bashAsk, hook_event_name: 'PostToolUse', tool_response: { stdout: 'ok' } })!.tool_call).toBe(asked);
+    expect(statusFields({ ...bashAsk, tool_input: { command: 'npm run lint' } })!.tool_call).not.toBe(asked);
+    expect(statusFields({ ...bashAsk, tool_name: 'PowerShell' })!.tool_call).not.toBe(asked);
+    expect(statusFields({ ...bashAsk, tool_input: undefined })!.tool_call).toBeUndefined();
+  });
+});
+
 describe('what leaves the forwarder', () => {
   it("keeps only what Status needs: no prompt, tool input or output, transcript path, or anything past the reply's first sentences, 240 characters at most", () => {
-    expect(statusFields(toolUse)).toEqual({ session_id: 'abc123', hook_event_name: 'PostToolUse', cwd: 'overlay' });
+    // The tool's name stays (#63): a PostToolUse settles only an Approval for the same tool.
+    // Of its input, only a short digest of the call (#63).
+    expect(statusFields(toolUse)).toEqual({ session_id: 'abc123', hook_event_name: 'PostToolUse', cwd: 'overlay', tool_name: 'Read', tool_call: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(statusFields(stop)).toEqual({ session_id: 'abc123', hook_event_name: 'Stop', cwd: 'overlay', last_assistant_message: 'All tests pass. One warning is left.' });
     expect(statusFields({ ...stop, last_assistant_message: `${'word '.repeat(100)}SECRET` })!.last_assistant_message).not.toContain('SECRET');
     expect(statusFields({ session_id: 's', hook_event_name: 'Notification', notification_type: 'permission_prompt', session_title: 'Fix CI', message: 'x' })).toEqual({
@@ -209,11 +237,163 @@ describe('what the adapter reads', () => {
     { hook_event_name: 'SessionStart', source: 'compact', cwd: '/srv/app' },
     { hook_event_name: 'SessionStart', source: 'startup', session_title: 't'.repeat(1_000) },
     { hook_event_name: 'SessionEnd', reason: 'clear' },
+    { hook_event_name: 'PermissionRequest', tool_name: 'Write', cwd: '/srv/app' },
+    { hook_event_name: 'PostToolUse', tool_name: 'Write' },
     { hook_event_name: 'Something new', cwd: '/srv/app' },
   ].map((payload, n) => ({ session_id: `s${n}-${'i'.repeat(200)}`, ...extras, ...payload }));
 
   it.each(payloads.map((payload) => [payload.hook_event_name, payload]))('%s: the same event from the kept fields as from the whole payload', (_, payload) => {
     expect(eventFromHook(statusFields(payload))).toEqual(eventFromHook(payload));
+  });
+});
+
+describe('an Approval waits for the Peek (#63)', () => {
+  /** The app under test: each Approval request it hears, with the way to answer it. */
+  let asked: { hook: Record<string, unknown>; reply: ApprovalReply }[];
+  const openAsking = async () => {
+    asked = [];
+    channel = await startHookChannel(dir, (event) => reported.push(event), (hook, reply) => asked.push({ hook, reply }));
+  };
+  /** Asks, waits for the app to hear it, answers `answer`, and resolves with what the hook printed. */
+  async function answered(answer: ApprovalAnswer | null, payload: Record<string, unknown> = writeAsk) {
+    const output = askApproval(payload, dir, { CLAUDE_CODE_ENTRYPOINT: 'cli' });
+    await expect.poll(() => asked.length).toBe(1);
+    asked[0].reply.respond(answer);
+    return JSON.parse(await output);
+  }
+
+  it('sends the app what the Agent wants to run, why, the rule Always adds and who runs it, and nothing private', async () => {
+    await openAsking();
+    const output = askApproval(bashAsk, dir, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' });
+    await expect.poll(() => asked.length).toBe(1);
+    const { nonce, ...fields } = asked[0].hook;
+
+    expect(nonce).toMatch(/^[0-9a-f]{32}$/);
+    expect(fields).toEqual({
+      session_id: 'abc123',
+      hook_event_name: 'PermissionRequest',
+      cwd: 'overlay',
+      tool_name: 'Bash',
+      tool_call: expect.stringMatching(/^[0-9a-f]{16}$/),
+      tool_input: 'npm test',
+      reason: 'Run the tests',
+      rule: 'Bash(npm test)',
+      entrypoint: 'sdk-cli',
+    });
+    await expect.poll(() => reported).toMatchObject([{ id: 'abc123', status: 'needs-approval' }]);
+    asked[0].reply.respond(null);
+    await output;
+  });
+
+  it('prints Allow, Deny or Always as the user answered in the Peek', async () => {
+    await openAsking();
+    expect((await answered('allow')).hookSpecificOutput.decision).toEqual({ behavior: 'allow' });
+    asked = [];
+    expect((await answered('deny')).hookSpecificOutput.decision.behavior).toBe('deny');
+  });
+
+  it("Always adds the rule this forwarder made from the payload: exactly the one shown, scoped to the project's local settings", async () => {
+    await openAsking();
+    const { decision } = (await answered('always', bashAsk)).hookSpecificOutput;
+    expect(asked[0].hook.rule).toBe('Bash(npm test)');
+    expect(decision.updatedPermissions).toEqual([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test' }], behavior: 'allow', destination: 'localSettings' }]);
+  });
+
+  it('Always for a command no exact rule fits offers no rule, and prints no decision rather than a wider one', async () => {
+    await openAsking();
+    const wild = { ...bashAsk, tool_input: { command: 'rm -rf build/*' } };
+    expect(await answered('always', wild)).toEqual({});
+    expect(asked[0].hook.rule).toBeUndefined();
+  });
+
+  it('prints no decision at once when the app answers none, or closes the connection', async () => {
+    await openAsking();
+    expect(await answered(null)).toEqual({});
+    channel!.close();
+    channel = undefined;
+    await squat((socket) => socket.once('data', () => socket.destroy()));
+    expect(await elapsed(async () => expect(await askApproval(writeAsk, dir)).toBe('{}'))).toBeLessThan(CONNECT_TIMEOUT_MS);
+  });
+
+  it('takes no answer that is not sealed for this request: another request\'s, or plain text', async () => {
+    const key = await squat((socket) =>
+      socket.once('data', () => {
+        socket.write(sealDecision(key, { nonce: 'f'.repeat(32), answer: 'allow' }));
+      }),
+    );
+    expect(await askApproval(writeAsk, dir)).toBe('{}');
+    other!.close();
+    await squat((socket) => socket.once('data', () => socket.write('{"behavior":"allow"}\n')));
+    expect(await askApproval(writeAsk, dir)).toBe('{}');
+  });
+
+  it('gives no decision at once when the channel streams more than a decision could be, with no newline', async () => {
+    await squat((socket) => socket.once('data', () => socket.write(Buffer.alloc(MAX_DECISION_BYTES + 1, 0x41))));
+    const started = performance.now();
+    expect(await askApproval(writeAsk, dir)).toBe('{}');
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it('waits up to APPROVAL_WAIT_MS, then gives no decision before the hook\'s own timeout would deny', async () => {
+    expect(APPROVAL_WAIT_MS).toBeLessThan(APPROVAL_HOOK_TIMEOUT_S * 1000);
+    expect(APPROVAL_HOOK_TIMEOUT_S * 1000 - APPROVAL_WAIT_MS).toBeGreaterThanOrEqual(10_000); // Margin for the forwarder's own start.
+    await open();
+    const socket = Object.assign(stuckConnection(), { write: vi.fn() });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let output: string | null = null;
+    const run = askApproval(writeAsk, dir).then((text) => (output = text));
+    socket.emit('connect');
+
+    await vi.advanceTimersByTimeAsync(APPROVAL_WAIT_MS - 1);
+    expect(output).toBeNull();
+    expect(socket.write).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+
+    expect(output).toBe('{}');
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+
+  it('cuts a huge tool input and passes HTML and control characters on as they are, for the app to show as text', async () => {
+    await openAsking();
+    const odd = { ...writeAsk, tool_input: { file_path: '<img src=x onerror=alert(1)>', content: `\u001b[2J${'x'.repeat(INPUT_MAX * 3)}` } };
+    const output = askApproval(odd, dir);
+    await expect.poll(() => asked.length).toBe(1);
+    const input = asked[0].hook.tool_input as string;
+    expect(input.length).toBeLessThanOrEqual(INPUT_MAX);
+    expect(input).toMatch(/characters not shown here/);
+    expect(input).toContain('<img src=x onerror=alert(1)>');
+    expect(input).toContain('\\u001b[2J'); // JSON keeps it escaped; the app shows what is left as visible marks.
+    asked[0].reply.respond(null);
+    await output;
+  });
+
+  it.each(['claude-desktop', 'claude-vscode', 'sdk-ts'])(
+    "never holds a session %s runs (#63 ruling): prints {} at once and passes on only its Status",
+    async (entrypoint) => {
+      await openAsking();
+      vi.mocked(writeSync).mockReturnValue(2);
+      stdin(JSON.stringify(writeAsk));
+
+      await runForwarder(['electron.exe', HOOK_FLAG, dir], { CLAUDE_CODE_ENTRYPOINT: entrypoint });
+
+      expect(vi.mocked(writeSync).mock.calls).toEqual([[1, '{}']]);
+      await expect.poll(() => reported).toMatchObject([{ id: 'abc123', status: 'needs-approval' }]);
+      expect(asked).toEqual([]);
+    },
+  );
+
+  it('runs as the hook: prints the answer instead of {} and sends no second Status message', async () => {
+    await openAsking();
+    vi.mocked(writeSync).mockReturnValue(2);
+    stdin(JSON.stringify(writeAsk));
+    const run = runForwarder(['electron.exe', HOOK_FLAG, dir], {});
+    await expect.poll(() => asked.length).toBe(1);
+    asked[0].reply.respond('allow');
+    await run;
+
+    expect(vi.mocked(writeSync).mock.calls).toEqual([[1, approvalOutput('allow', null)]]);
+    expect(reported).toHaveLength(1);
   });
 });
 
@@ -339,6 +519,16 @@ describe('when the app is not there', () => {
     writeFileSync(join(dir, KEY_FILE), 'not a key');
 
     expect(await elapsed(() => forwardHook(JSON.stringify(stop), dir))).toBeLessThan(CONNECT_TIMEOUT_MS);
+  });
+
+  it('answers an Approval with no decision at once when the app is not running, so the terminal asks as usual', async () => {
+    expect(await askApproval(writeAsk, dir)).toBe('{}');
+    await open();
+    channel!.close();
+    channel = undefined;
+    const started = performance.now();
+    expect(await askApproval(writeAsk, dir)).toBe('{}');
+    expect(performance.now() - started).toBeLessThan(CONNECT_TIMEOUT_MS);
   });
 
   it('is done at once on a channel that takes the message but never closes (a squatter after a crash)', async () => {
