@@ -43,6 +43,19 @@ export function composerShown(session: Pick<SessionSummary, 'id' | 'canReply'>, 
 }
 
 /**
+ * The foot the thread shows in place of the composer (#137): Open Claude only for a session the
+ * Peek can never reply to (run in the desktop app), which only the Claude app continues. A session
+ * run in a terminal is never sent there: the Claude app can't tell whether a terminal holds it.
+ * With our SessionStart hook out no session is ever released (#62), so its foot asks for the hooks
+ * (`hooks`); with it in, the session is held, or ended before the hooks were on, so it says
+ * replying from here works once it closes in a terminal (`terminal`).
+ */
+export function openFoot(session: Pick<SessionSummary, 'canReply'>, startHooked: boolean): 'claude' | 'hooks' | 'terminal' {
+  if (!session.canReply) return 'claude';
+  return startHooked ? 'terminal' : 'hooks';
+}
+
+/**
  * Whether the thread read from the session's file already holds the reply `sent` from here, as its
  * newest message from the user (#62): from then on the file shows the answer, so the steps streamed
  * meanwhile go. A long reply is matched by the start the thread keeps of it.

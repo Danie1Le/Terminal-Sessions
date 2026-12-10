@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../providers/provider';
-import { changeText, composerShown, followsNewest, sentShown, threadState } from './thread-state';
+import { changeText, composerShown, followsNewest, openFoot, sentShown, threadState } from './thread-state';
 
 const thread = (items: Thread['items'], extra: Partial<Thread> = {}): Thread => ({ items, earlier: false, problem: null, ...extra });
 const you = (text: string) => ({ kind: 'you' as const, text });
@@ -102,5 +102,22 @@ describe('sentShown (#62)', () => {
   it('matches a long reply by the start the thread keeps of it', () => {
     const long = 'x'.repeat(20_000);
     expect(sentShown(thread([you(`${'x'.repeat(9_999)}…`)]), long)).toBe(true);
+  });
+});
+
+describe('openFoot (#137)', () => {
+  it('asks for the hooks for a terminal-run session while the SessionStart hook is out', () => {
+    expect(openFoot({ canReply: true }, false)).toBe('hooks');
+  });
+
+  it('says to reply in its terminal for a terminal-run session no process is known to have let go, once the hook is in', () => {
+    // Held by a terminal now, or ended before the hooks were on: never the Claude app, which can't continue it.
+    expect(openFoot({ canReply: true }, true)).toBe('terminal');
+  });
+
+  it('keeps Open Claude for a session the Peek can never reply to, hooks or not', () => {
+    // A desktop-app session: only the Claude app can continue it.
+    expect(openFoot({ canReply: false }, false)).toBe('claude');
+    expect(openFoot({ canReply: false }, true)).toBe('claude');
   });
 });

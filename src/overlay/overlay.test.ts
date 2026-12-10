@@ -1644,6 +1644,16 @@ describe('Which Code sessions no process holds (#62)', () => {
     expect(overlay.view().released).toEqual([]);
   });
 
+  it('says whether the SessionStart hook is installed, so the Peek can say why nothing can be replied to', () => {
+    const { overlay } = hiddenOverlay();
+    expect(overlay.view().startHooked).toBe(false);
+
+    overlay.dispatch({ type: 'sessionStartHook', installed: true });
+    expect(overlay.view().startHooked).toBe(true);
+    overlay.dispatch({ type: 'sessionStartHook', installed: false });
+    expect(overlay.view().startHooked).toBe(false);
+  });
+
   it('holds a released session again when its file shows a turn under way: something with no hooks is writing to it', () => {
     const { clock, overlay } = hooked();
     openAndEnd(overlay, 'a');

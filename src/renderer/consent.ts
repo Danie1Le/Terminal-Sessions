@@ -11,7 +11,7 @@ declare global {
 
 // The first-run hooks consent screen (#7): shows exactly what would be added, then asks. The main
 // process closes the window once the answer is saved; a file it can't change keeps it open and says why.
-// Closing it, or Esc, is the same as Don't add.
+// Closing it, or Esc, adds nothing and takes nothing out (#137 ruling; main's hookChoice.closedUnanswered).
 const buttons = [byId('decline'), byId('accept')] as HTMLButtonElement[];
 const status = byId('status');
 let drawn = false;

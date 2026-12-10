@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { IPC, type PeekApi } from '../shared/ipc';
 import { onTheme } from './theme-bridge';
 
-/** The only bridge the sandboxed Peek page gets: receive the Session list, views and its Theme, read a thread, mark it read, open the Claude app, send a reply, say whether a draft holds it open, start a new session in a folder main's dialog chose, and hear and answer Approvals (#63). */
+/** The only bridge the sandboxed Peek page gets: receive the Session list, views and its Theme, read a thread, mark it read, open the Claude app or the hooks consent, send a reply, say whether a draft holds it open, start a new session in a folder main's dialog chose, and hear and answer Approvals (#63). */
 const api: PeekApi = {
   onSessions: (listener) => {
     ipcRenderer.on(IPC.sessions, (_event, sessions) => listener(sessions));
@@ -14,6 +14,7 @@ const api: PeekApi = {
   read: (id) => ipcRenderer.invoke(IPC.read, id),
   escape: () => ipcRenderer.send(IPC.escape),
   openClaude: () => ipcRenderer.invoke(IPC.openClaude),
+  openHooks: () => ipcRenderer.send(IPC.openHooks),
   send: (reply) => ipcRenderer.invoke(IPC.send, reply),
   onReply: (listener) => {
     ipcRenderer.on(IPC.reply, (_event, update) => listener(update));

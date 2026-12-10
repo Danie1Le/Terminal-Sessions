@@ -120,7 +120,7 @@
             <button id="approval-allow" class="button primary" type="button">Allow</button>
           </div>
         </section>
-        <!-- The composer (#62) for a session run in a terminal that no process holds; Open Claude everywhere else. -->
+        <!-- The composer (#62) for a session run in a terminal that no process holds; else a note for one run in a terminal (with our hooks off, a way to add them); Open Claude for one run in the desktop app. -->
         <form id="composer" class="composer" hidden>
           <textarea id="reply" class="reply" rows="2" placeholder="Reply to Claude Code…" aria-label="Reply to this session" aria-describedby="reply-note" spellcheck="true"></textarea>
           <div class="composer-meta">
@@ -131,6 +131,7 @@
         <footer id="open-foot" class="thread-foot">
           <p id="open-note" class="open-note" role="status">Reply in the Claude app: find this session in its Code list</p>
           <button id="open-claude" class="button primary" type="button">Open Claude</button>
+          <button id="open-hooks" class="button primary" type="button" hidden>Add hooks…</button>
         </footer>
       </section>
     </main>
