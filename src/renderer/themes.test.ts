@@ -181,12 +181,23 @@ describe('Themes over the macOS blur (#160)', () => {
     expect(frame).toBeLessThan(sheet);
   });
 
+  /** Each Theme's pairs on the blur at the given tints, with the backdrop each is drawn over. */
+  const blurCases = (id: string, sheetShare: number, frameShare: number) =>
+    [...onSheet.map((pair) => [...pair, sheetShare] as const), ...onFrame.map((pair) => [...pair, frameShare] as const)]
+      .flatMap((pair) => BLUR_RANGE[THEME_SCHEMES[id as Theme]].map((backdrop) => [...pair, backdrop] as const));
+  const passes = (tokens: Record<string, string>) => ([fg, bg, minimum, , share, backdrop]: ReturnType<typeof blurCases>[number]) =>
+    contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop)) >= minimum;
+
   describe.each([...themes])('%s', (id, tokens) => {
-    const backdrops = BLUR_RANGE[THEME_SCHEMES[id as Theme]];
-    const cases = [...onSheet.map((pair) => [...pair, sheet] as const), ...onFrame.map((pair) => [...pair, frame] as const)];
-    it.each(cases.flatMap((pair) => backdrops.map((backdrop) => [...pair, backdrop] as const)))('%s on %s meets %s:1 (%s) at %s over %s', (fg, bg, minimum, _where, share, backdrop) => {
+    it.each(blurCases(id, sheet, frame))('%s on %s meets %s:1 (%s) at %s over %s', (fg, bg, minimum, _where, share, backdrop) => {
       expect(contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop))).toBeGreaterThanOrEqual(minimum);
     });
+  });
+
+  it('uses the thinnest tints that do: one point less fails some Theme', () => {
+    const allPass = (sheetShare: number, frameShare: number) => [...themes].every(([id, tokens]) => blurCases(id, sheetShare, frameShare).every(passes(tokens)));
+    expect(allPass(sheet - 0.01, frame)).toBe(false);
+    expect(allPass(sheet, frame - 0.01)).toBe(false);
   });
 });
 

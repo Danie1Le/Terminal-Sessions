@@ -4273,7 +4273,6 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       // The frame at --ts-vibrant-frame of its colour and the sheet at --ts-vibrant-sheet (peek.css), or both opaque.
       const tint = (layer: string) => peekPage().evaluate((name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) / 100, `--ts-vibrant-${layer}`);
       const [frameShare, sheetShare] = mac ? [await tint('frame'), await tint('sheet')] : [1, 1];
-      if (mac) expect(frameShare).toBeLessThan(sheetShare);
       const frame = await capture(PEEK, null, { x: 3, y: 22 });
       const sheet = await capture(PEEK, null, { x: width - 20, y: 60 });
       const [frameAlpha, sheetAlpha] = [Math.round(frameShare * 255), Math.round(sheetShare * 255)];

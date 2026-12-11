@@ -18,7 +18,7 @@ export function peekVibrancy(platform: NodeJS.Platform) {
 /**
  * `nativeTheme.themeSource` for `theme` (#160): on macOS the Theme's scheme, so the HUD material
  * is dark under a dark Theme and light under a light one whatever the system's mode; peek.css's
- * tints are only AA over the backdrop that gives. On a Mac, Settings follows it too; the tray menu
+ * tints keep their contrast only over the backdrop that gives. On a Mac, Settings follows it too; the tray menu
  * and the consent window were seen not to. No page reads `prefers-color-scheme`. Elsewhere, the system.
  */
 export function appAppearance(platform: NodeJS.Platform, theme: Theme) {
