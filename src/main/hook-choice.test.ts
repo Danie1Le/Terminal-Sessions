@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexInstaller } from './codex-hooks';
-import { CODEX_CHOICE, createHookChoice, removeHooksAndForget } from './hook-choice';
+import { CLAUDE_CHOICE, CODEX_CHOICE, createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeInstaller } from './hook-installer';
 
 /** Set to a path to make the next rename onto it fail, as Windows does (EPERM) while something holds it open. */
@@ -44,7 +44,7 @@ const choice = (saved: boolean | null, forwarder = FWD, saves = true, savedEvent
   const save = vi.fn(() => saves);
   const log = vi.fn();
   const onStartupProblem = vi.fn();
-  return { save, log, onStartupProblem, hooks: createHookChoice({ file, installer: claudeInstaller(forwarder), saved, savedEvents, save, log, onStartupProblem }) };
+  return { save, log, onStartupProblem, hooks: createHookChoice({ file, installer: claudeInstaller(forwarder), keys: CLAUDE_CHOICE, saved, savedEvents, save, log, onStartupProblem }) };
 };
 /** The command each of our handlers in the file runs. */
 const ourHandlers = () => JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(/"command":"[^"]*","args":\["--terminal-sessions-hook"/g) ?? [];
@@ -100,7 +100,7 @@ describe('createHookChoice', () => {
   it('declining after a yes whose choice could not be saved takes the added entries out again', () => {
     writeFileSync(file, '{"model":"opus"}');
     const save = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
-    const hooks = createHookChoice({ file, installer: claudeInstaller(FWD), saved: null, save });
+    const hooks = createHookChoice({ file, installer: claudeInstaller(FWD), keys: CLAUDE_CHOICE, saved: null, save });
     expect(hooks.turn(true).problem).toMatch(/Couldn't save this choice/);
 
     expect(hooks.decline()).toMatchObject({ on: false, problem: null });
@@ -608,7 +608,8 @@ describe('the Codex hooks choice (#149)', () => {
   const theirs = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done', timeout: 10 }] }] } };
   const codexChoice = (saved: boolean | null, forwarder = FWD) => {
     const save = vi.fn(() => true);
-    return { save, hooks: createHookChoice({ file: codexFile(), installer: codexInstaller(forwarder), keys: CODEX_CHOICE, saved, save, log: vi.fn() }) };
+    const onUpdated = vi.fn();
+    return { save, onUpdated, hooks: createHookChoice({ file: codexFile(), installer: codexInstaller(forwarder), keys: CODEX_CHOICE, saved, save, log: vi.fn(), onUpdated }) };
   };
   const inFile = () => JSON.parse(readFileSync(codexFile(), 'utf8')) as { hooks: Record<string, unknown[]> };
 
@@ -688,5 +689,35 @@ describe('the Codex hooks choice (#149)', () => {
     expect(moved).toContain(FWD.command);
     expect(moved).not.toContain(MOVED.command);
     expect(readFileSync(codexFile(), 'utf8')).toBe(moved); // Unchanged, so Codex still trusts them.
+  });
+
+  it('says when a start rewrote ours, as Codex then needs them trusted again; not when it left them be', () => {
+    codexChoice(null, MOVED).hooks.turn(true);
+
+    const moved = codexChoice(true);
+    moved.hooks.refresh();
+    const again = codexChoice(true);
+    again.hooks.refresh();
+
+    expect(moved.onUpdated).toHaveBeenCalledOnce();
+    expect(again.onUpdated).not.toHaveBeenCalled();
+  });
+
+  it("is a choice of its own: a yes to either Provider's hooks writes nothing of the other's, file or setting", () => {
+    const saved: Record<string, unknown> = {};
+    const save = (changes: object) => (Object.assign(saved, changes), true);
+    const claude = createHookChoice({ file, installer: claudeInstaller(FWD), keys: CLAUDE_CHOICE, saved: null, save, log: vi.fn() });
+    const codex = createHookChoice({ file: codexFile(), installer: codexInstaller(FWD), keys: CODEX_CHOICE, saved: null, save, log: vi.fn() });
+
+    codex.decline();
+    claude.turn(true);
+    expect(existsSync(codexFile())).toBe(false);
+    expect(saved).toMatchObject({ claudeHooks: true, codexHooks: false });
+
+    const claudeFile = readFileSync(file, 'utf8');
+    codex.turn(true);
+    expect(readFileSync(file, 'utf8')).toBe(claudeFile);
+    expect(saved).toMatchObject({ claudeHooks: true, codexHooks: true });
+    expect(Object.keys(inFile().hooks)).toHaveLength(6);
   });
 });

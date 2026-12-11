@@ -8,7 +8,7 @@ import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/o
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
 import { codexHome, createCodexProvider } from '../providers/codex';
 import { createProviderSet } from '../providers/provider-set';
-import { IPC, type FolderChoice, type HotkeyStatus, type PageRect, type ReplyUpdate, type Started } from '../shared/ipc';
+import { IPC, type CodexTrustWhy, type FolderChoice, type HotkeyStatus, type PageRect, type ReplyUpdate, type Started } from '../shared/ipc';
 import type { SessionSummary, ThreadItem } from '../providers/provider';
 import { isApprovalChoice } from '../shared/approval';
 import { isSessionId } from '../shared/session-id';
@@ -21,7 +21,7 @@ import { folderProblem, normalFolder } from './folder-choice';
 import { createApprovals } from './approvals';
 import { approvalWiring } from './approval-wiring';
 import { codexHooksFile, codexInstaller } from './codex-hooks';
-import { CODEX_CHOICE, createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
+import { CLAUDE_CHOICE, CODEX_CHOICE, createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
 import { claudeInstaller, claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
@@ -329,6 +329,7 @@ else app.whenReady().then(() => {
   const hookChoice = createHookChoice({
     file: claudeSettingsFile(process.env, homedir()),
     installer: claudeInstaller(forwarder),
+    keys: CLAUDE_CHOICE,
     saved: settings.claudeHooks,
     savedEvents: settings.claudeHookEvents,
     save: (changes) => writeSettings(settingsFile, changes),
@@ -338,6 +339,8 @@ else app.whenReady().then(() => {
   // Codex hooks (#149) in its hooks.json (CODEX_HOME, as Codex reads it), the same way: asked about
   // once, beside the Claude Code question, changed from Settings after, brought up to date at start.
   // Codex runs them only once the user trusts them there; the app never writes that trust.
+  /** Whether this start rewrote our Codex hooks (the app moved or was updated): the consent window then says to trust them again. */
+  let codexRewritten = false;
   const codexChoice = createHookChoice({
     file: codexHooksFile(process.env, homedir()),
     installer: codexInstaller(forwarder),
@@ -346,6 +349,8 @@ else app.whenReady().then(() => {
     savedEvents: settings.codexHookEvents,
     save: (changes) => writeSettings(settingsFile, changes),
     onStartupProblem: (problem) => tray?.setNote('codexHookSettings', problem && 'Codex hooks: couldn’t update your Codex hooks.json (see Settings)'),
+    // Codex trusts a hook by its hash: one rewritten for where the app is now runs only once trusted again.
+    onUpdated: () => (codexRewritten = true),
   });
   // Asked about on first run (closing it unanswered, or Esc, is Don't add so it isn't asked again
   // at every login, but only while none of ours are in the file: a close never takes hooks out,
@@ -363,8 +368,8 @@ else app.whenReady().then(() => {
   /** Which of its questions the open consent window has had answered, by its buttons or the Settings switches. */
   let answered = false;
   let codexAnswered = false;
-  /** A Codex yes in the open window: it stays open, saying where to trust them, until the user closes it. */
-  let codexAdded = false;
+  /** Codex hooks the open window says to trust: added by a yes in it, or updated at start; it stays open until the user closes it. */
+  let codexAdded: CodexTrustWhy | null = null;
   let consentShown = false;
   const consentWindow = createLocalWindow(
     { page: 'consent.html', preload: 'consent-preload.js', title: 'Terminal-Sessions: Code session Status', width: 520, height: 800 },
@@ -375,15 +380,20 @@ else app.whenReady().then(() => {
       problems.filter(Boolean).forEach((problem) => console.warn(problem));
     },
   );
-  /** Opens the consent window asking about Claude Code's hooks (`why`) and/or Codex's, or adds the question to the open one. */
-  function askHooks({ claude = null, codex = false }: { claude?: ConsentAsk | null; codex?: boolean }) {
+  /**
+   * Opens the consent window asking about Claude Code's hooks (`why`) and/or Codex's, or saying to
+   * trust the Codex hooks again once `codexUpdated` at start, or adds that to the open one.
+   */
+  function askHooks({ claude = null, codex = false, codexUpdated = false }: { claude?: ConsentAsk | null; codex?: boolean; codexUpdated?: boolean }) {
     if (!consentShown) {
       asking = null;
-      askingCodex = answered = codexAnswered = codexAdded = false;
+      askingCodex = answered = codexAnswered = false;
+      codexAdded = null;
       consentShown = true;
     }
     if (claude && (asking === null || answered)) [asking, answered] = [claude, false];
     if (codex) askingCodex = true;
+    if (codexUpdated) [askingCodex, codexAnswered, codexAdded] = [true, true, 'updated'];
     consentWindow.open();
     consentWindow.send(IPC.consentAsked); // An open page reads its questions again; a new one reads them on load.
   }
@@ -401,6 +411,7 @@ else app.whenReady().then(() => {
   handleFrom(IPC.consentQuestions, consentWindow.isPage, isUndefined, () => ({
     claude: asking === null || answered ? null : hookChoice.status(),
     codex: askingCodex && !codexAnswered ? codexChoice.status() : null,
+    codexTrust: codexAdded && { status: codexChoice.status(), why: codexAdded },
   }));
   handleFrom(IPC.answerHooks, consentWindow.isPage, isBoolean, (yes) => {
     if (asking === null) return hookChoice.status(); // Not asked: a page can't answer it.
@@ -417,7 +428,7 @@ else app.whenReady().then(() => {
     const status = yes ? codexChoice.turn(true) : codexChoice.decline();
     if (status.problem === null) {
       codexAnswered = true;
-      codexAdded = yes;
+      codexAdded = yes ? 'added' : null;
       answeredOne();
     }
     return status;
@@ -432,6 +443,11 @@ else app.whenReady().then(() => {
   handleFrom(IPC.setCodexHooks, settingsWindow.isPage, isBoolean, (on) => {
     const status = codexChoice.turn(on);
     codexAnswered = true;
+    // Off: the open window no longer says to trust them.
+    if (!on && codexAdded) {
+      codexAdded = null;
+      consentWindow.send(IPC.consentAsked);
+    }
     answeredOne();
     return status;
   });
@@ -452,7 +468,7 @@ else app.whenReady().then(() => {
   checkStartHook();
   const claudeAsk: ConsentAsk | null = settings.claudeHooks === null ? 'first-run' : hookChoice.newEvents().length > 0 ? 'new-events' : null;
   const codexAsk = settings.codexHooks === null && codexHere();
-  if (claudeAsk || codexAsk) askHooks({ claude: claudeAsk, codex: codexAsk });
+  if (claudeAsk || codexAsk || codexRewritten) askHooks({ claude: claudeAsk, codex: codexAsk, codexUpdated: codexRewritten });
 
   // Unregistered on quit, so the chord is free for other apps at once.
   app.on('will-quit', () => hotkey.release());

@@ -1211,7 +1211,7 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
   const index = join(codexDir, 'session_index.jsonl');
   const DONE = { id: '0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01', title: 'Invoice webhook retries', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-03-0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01.jsonl') };
   const WORKING = { id: '0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02', title: 'Why does the sync test flake on CI?', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T10-40-15-0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02.jsonl') };
-  const COLD = { title: 'Summarise the open TODOs in src/', file: join(sessions, '2026', '11', '28', 'rollout-2026-11-28T16-05-44-0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03.jsonl') };
+  const COLD = { id: '0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03', title: 'Summarise the open TODOs in src/', file: join(sessions, '2026', '11', '28', 'rollout-2026-11-28T16-05-44-0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03.jsonl') };
   const SUBAGENT = join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-08-0193f2a9-2b3c-7d40-a5b6-c7d8e9f0a104.jsonl');
   const BROKEN = join(sessions, '2026', '12', '09', 'rollout-2026-12-09T08-00-00-0193f300-0000-7000-8000-00000000000e.jsonl.zst');
   /** Each row as the user reads it: mark, title, where, Status and any note. */
@@ -1251,7 +1251,7 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
   afterAll(async () => {
     // Their rows go next, but the overlay would track their Status for 30 minutes: forget it while
     // Codex still lists them, as only Codex's own hooks may speak for its threads (#149).
-    await forgetStatusesOf('codex', WORKING.id, DONE.id);
+    await forgetStatusesOf('codex', WORKING.id, DONE.id, COLD.id);
     rmSync(sessions, { recursive: true, force: true });
     rmSync(index, { force: true });
   });
@@ -1327,6 +1327,9 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     const codexHook = (payload: object, id = DONE.id) => runHook({ session_id: id, turn_id: 'turn-x', cwd: 'C:\\work\\billing-api', model: 'gpt-5', ...payload }, userData, {}, 'codex');
     const statusOf = async (title: string) => (await rows()).find((row) => row.title === title)?.status;
     await hoverIndicatorUntilPeekOpens();
+    // Codex's events count only for threads it lists, so wait for this one to be listed.
+    await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBeDefined();
+    await expect.poll(() => statusOf(COLD.title), { timeout: 5_000 }).toBeDefined();
 
     await codexHook({ hook_event_name: 'UserPromptSubmit', prompt: 'private' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('working');
@@ -1336,22 +1339,46 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     expect([ask.code, ask.stdout.trim()]).toEqual([0, '{}']);
     expect(ask.ms).toBeLessThan(3_000);
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('needs-approval');
+    await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
 
-    // No cross-firing: Codex's entry speaks for no Claude Code session, nor one Codex doesn't list.
+    // No cross-firing, each sent where it would change what shows: Codex's entry speaks for no Claude
+    // Code session, and Claude Code's for no Codex one. Events are heard in order, so once the last
+    // one, for COLD, shows, the two before it were heard too.
     const spike = await statusOf('Review the spike #2 write-up');
-    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Not yours.' }, '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22');
-    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Nobody’s.' }, '0193ffff-0000-7000-8000-00000000dead');
+    expect(spike).not.toBe('working');
+    await codexHook({ hook_event_name: 'UserPromptSubmit' }, '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22');
+    await runHook({ session_id: DONE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\billing-api', last_assistant_message: 'Not Codex’s.' }, userData);
+    await codexHook({ hook_event_name: 'UserPromptSubmit' }, COLD.id);
+    await expect.poll(() => statusOf(COLD.title), { timeout: 5_000 }).toBe('working');
+    expect(await statusOf('Review the spike #2 write-up')).toBe(spike);
+    expect(await statusOf(DONE.title)).toBe('needs-approval');
+
     await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Published v2.' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('done');
-    expect(await statusOf('Review the spike #2 write-up')).toBe(spike);
-
     await codexHook({ hook_event_name: 'UserPromptSubmit' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('working');
     await codexHook({ hook_event_name: 'Interrupt' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('idle');
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-    // Any Done card from the Stop goes before the next test looks for none.
+
+    // Nor for a session no Provider lists: its Stop would put up a card of its own before DONE's does.
+    await page.evaluate(() => {
+      const names: string[] = [];
+      const watch = new MutationObserver(() => names.push(document.querySelector('#card .card-name')?.textContent ?? ''));
+      watch.observe(document.querySelector('#card')!, { subtree: true, childList: true, characterData: true, attributes: true });
+      Object.assign(globalThis, { cardNames: names, cardWatch: watch });
+    });
+    await codexHook({ hook_event_name: 'Stop', cwd: 'C:\\work\\nobody', last_assistant_message: 'Nobody’s.' }, '0193ffff-0000-7000-8000-00000000dead');
+    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Published v3.' });
+    await expect.poll(() => card().locator('.card-name').textContent(), { timeout: 3_000 }).toBe('billing-api');
+    const seen = await page.evaluate(() => {
+      const { cardNames, cardWatch } = globalThis as unknown as { cardNames: string[]; cardWatch: MutationObserver };
+      cardWatch.disconnect();
+      return cardNames;
+    });
+    expect(seen).not.toContain('nobody');
+    // The card goes before the next test looks for none.
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 10_000 }).toBe('hidden');
   });
 
@@ -1373,15 +1400,20 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
   const data = mkdtempSync(join(temp, 'ts-smoke-'));
   const codexHome = mkdtempSync(join(temp, 'ts-smoke-codex-hooks-'));
   const hooksFile = join(codexHome, 'hooks.json');
-  const theirs = `${JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done', timeout: 10 }] }] } }, null, 2)}\n`;
+  // Its own Claude Code settings too, as a Claude Code yes here must not turn the other tests' hooks on.
+  const claudeHome = mkdtempSync(join(temp, 'ts-smoke-codex-claude-'));
+  const ownEnv = { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeHome };
+  const theirs =`${JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done', timeout: 10 }] }] } }, null, 2)}\n`;
   let copy: ElectronApplication | undefined;
   const launchWith = async (saved: object | null) => {
     if (saved) writeFileSync(join(data, 'settings.json'), JSON.stringify(saved));
     else rmSync(join(data, 'settings.json'), { force: true });
-    copy = await launchCopy(data, { CODEX_HOME: codexHome });
+    copy = await launchCopy(data, ownEnv);
     return windowOf(copy, 'consent.html', 10_000);
   };
   const consentOpen = () => copy!.windows().some((p) => p.url().endsWith('consent.html'));
+  /** Whether main still has the consent window: once it hasn't, its closed handler has run. */
+  const consentInMain = () => copy!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().endsWith('consent.html')));
   const saved = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')) as Record<string, unknown>;
   /** Our handlers in the file: one per event, each with its command and commandWindows. */
   const ours = () => readFileSync(hooksFile, 'utf8').match(/"commandWindows": ".*--terminal-sessions-hook/g) ?? [];
@@ -1396,9 +1428,10 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
   afterAll(() => {
     rmSync(data, { recursive: true, force: true });
     rmSync(codexHome, { recursive: true, force: true });
+    rmSync(claudeHome, { recursive: true, force: true });
   });
 
-  it("asks about Codex hooks as their own choice beside Claude Code's, writing nothing first; Don't add writes nothing", async () => {
+  it("asks about Codex hooks as their own choice beside Claude Code's, writing nothing first; Don't add writes nothing, and a Claude Code yes nothing of Codex's", async () => {
     const consent = await launchWith(null);
 
     await expect.poll(() => consent.locator('#codex-file').textContent()).toBe(hooksFile);
@@ -1415,8 +1448,12 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     expect(consentOpen()).toBe(true); // The Claude Code question is still open.
     expect(existsSync(hooksFile)).toBe(false);
     expect(saved().codexHooks).toBe(false);
-    await answerConsent(consent, '#decline');
+    await answerConsent(consent, '#accept');
     await expect.poll(consentOpen).toBe(false);
+    // Each choice its own: the Claude Code yes added its hooks and left Codex's no as it was.
+    expect(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).toContain('--terminal-sessions-hook');
+    expect(saved()).toMatchObject({ claudeHooks: true, codexHooks: false });
+    expect(existsSync(hooksFile)).toBe(false);
   });
 
   it('adds them beside the user’s hooks on yes, with a backup, says where to trust them, and stays open until closed', async () => {
@@ -1433,13 +1470,37 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     expect(readFileSync(`${hooksFile}.terminal-sessions-backup`, 'utf8')).toBe(theirs);
     expect(saved().codexHooks).toBe(true);
     await answerConsent(consent, '#codex-close');
-    await expect.poll(consentOpen).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 500)); // Room for main's closed handler, which must not decline.
+    await expect.poll(consentInMain).toBe(false);
+    // Main's closed handler has run, and didn't take the yes back.
     expect(ours()).toHaveLength(6);
+    expect(saved().codexHooks).toBe(true);
+  });
+
+  it('rewrites ours at start where the app moved, and says to trust them again, as Codex runs them only then', async () => {
+    const current = JSON.parse(readFileSync(hooksFile, 'utf8')) as unknown;
+    const moved = JSON.parse(readFileSync(hooksFile, 'utf8')) as { hooks: Record<string, { hooks: Record<string, unknown>[] }[]> };
+    // Ours as an install elsewhere wrote them: the same words, another program.
+    for (const handler of Object.values(moved.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks))) {
+      if (typeof handler.commandWindows !== 'string') continue;
+      handler.command = String(handler.command).replace(/^'[^']*'/, "'/old/place/Terminal-Sessions'");
+      handler.commandWindows = handler.commandWindows.replace(/^"[^"]*"/, '"C:\\Old place\\Terminal-Sessions.exe"');
+    }
+    writeFileSync(hooksFile, `${JSON.stringify(moved, null, 2)}\n`); // As the app writes it.
+
+    const consent = await launchWith(saved());
+
+    await expect.poll(() => consent.locator('#codex-status').textContent()).toMatch(/^Updated for where Terminal-Sessions is now\. Now trust them again in Codex: Settings > Hooks/);
+    expect(await consent.locator('#title').textContent()).toBe('Trust the updated Codex hooks');
+    expect(await consent.locator('#codex-accept').isHidden()).toBe(true);
+    expect(JSON.parse(readFileSync(hooksFile, 'utf8'))).toEqual(current); // Running the app where it is now.
+    await answerConsent(consent, '#codex-close');
+    await expect.poll(consentInMain).toBe(false);
+    expect(ours()).toHaveLength(6);
+    expect(saved().codexHooks).toBe(true);
   });
 
   it('Settings turns them off taking out only ours, and --remove-hooks takes them out too', async () => {
-    copy = await launchCopy(data, { CODEX_HOME: codexHome });
+    copy = await launchCopy(data, ownEnv);
     await expect.poll(() => copy!.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.length), { timeout: 10_000 }).toBeGreaterThan(0);
     await openSettings(copy);
     const settings = await windowOf(copy, 'settings.html');
@@ -1459,7 +1520,7 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     await closeOrKill(copy);
     copy = undefined;
 
-    const remover = spawn(electronBinary, ['.', '--remove-hooks', `--user-data-dir=${data}`], { stdio: 'ignore', env: { ...env, CODEX_HOME: codexHome } });
+    const remover = spawn(electronBinary, ['.', '--remove-hooks', `--user-data-dir=${data}`], { stdio: 'ignore', env: { ...env, ...ownEnv } });
     expect(await new Promise((resolve) => remover.on('exit', resolve))).toBe(0);
     expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
     expect(saved().codexHooks).toBeUndefined(); // Forgotten: a reinstall asks again.
