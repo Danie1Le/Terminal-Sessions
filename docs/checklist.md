@@ -34,7 +34,7 @@ Out of scope: #11's "sign-in persists". The Peek no longer embeds claude.ai (#54
 | P2 | Moving out closes the Peek; resting on the dots opens it again on the list | | Pass, scripted |
 | P3 | Alt+F4 hides the Peek rather than destroying it | Open it by the hotkey, press Alt+F4, open it again. | Pass, scripted |
 | R1 | The OS pointer on the edge, then resting on the dots, opens the Peek and the app in front keeps focus | Move the pointer itself (not the app's test pointer) to the edge, then onto the dots. | Pass, scripted with OS pointer moves (`SetCursorPos`) |
-| C1 | Clicks away from the dots go through the Indicator's window to the app underneath | Put a window under the right edge and click near the top of the edge, away from the dots: that window gets the click. | Pass on Windows, scripted with a real OS click on a window of our own; macOS: D19 |
+| C1 | Clicks away from the dots go through the Indicator's window to the app underneath | Put a window under the right edge and click near the top of the edge, away from the dots: that window gets the click. | Pass on Windows, scripted with a real OS click on a window of our own; macOS: M9 |
 
 ## Session list and Threads
 
@@ -112,6 +112,25 @@ Out of scope: #11's "sign-in persists". The Peek no longer embeds claude.ai (#54
 | W8 | The packaged apps start on CI | The Installers workflow runs each built app as the hook forwarder, then starts it for real in temp folders and checks it still runs 10 s later; on macOS it also checks the ad-hoc signature and `LSUIElement`. Only the arm64 macOS app runs there. | Pass |
 | W9 | A hook removal that fails on uninstall is logged | Put a trailing comma in the Claude Code `settings.json`, then uninstall. The one-click uninstaller is silent, so it shows nothing: the file is left as it was, and `%TEMP%\Terminal-Sessions-uninstall.log` says why. | Pass (silent uninstall, temp `CLAUDE_CONFIG_DIR`) |
 
+## macOS
+
+Checked by hand on an Apple Silicon Mac at aec465d, with temp user data and config folders. The automated suite also passed there: unit 1270, smoke 165 (6 skipped).
+
+| # | Behaviour | How to check | Result |
+| --- | --- | --- | --- |
+| M1 | Tray menu | Click the menu-bar icon: Position ▸ Left/Right, Launch at login, Settings…, Quit. Left and Right move the Indicator. | Pass (Quit and Launch at login not clicked) |
+| M2 | Settings window | Open it from the tray: Hotkey, Code session and Codex status, Theme (applies at once). | Pass (hook switches and hotkey change not pressed) |
+| M3 | Done card | A session finishes: the card shows the folder, Done, the reply preview and Open. | Pass |
+| M4 | Needs approval, Allow and Deny | A `PermissionRequest` turns the dots blue and the Thread shows Deny, Always in this project and Allow with the timer. Deny and Allow return the matching hook decision. | Pass (Always in this project not clicked) |
+| M5 | Hides about 1.5 s after leaving | Move the pointer off the edge. | Pass (still up at 0.5 s, gone by about 2 s) |
+| M6 | Hotkey focus (was D8) | In TextEdit, Cmd+Shift+Space, Tab into the list, Cmd+Shift+Space again and type: the text lands in TextEdit. With Settings focused first, focus goes back to Settings. | Pass (once, the first press right after a click did nothing; not seen again in 4 tries) |
+| M7 | Over full-screen apps (was D10) | With a full-screen app on the current Space, the edge brings the Indicator back and the Peek opens over it. | Pass (a second Space not tried) |
+| M8 | No Dock icon (was D13) | Start the packaged app (`electron-builder --mac --dir --arm64`): no Dock icon, only the menu-bar item. | Pass (`LSUIElement`; Cmd-Tab not looked at) |
+| M9 | Click-through (was D19) | A window under the right edge gets a click near the top of the edge, away from the dots. | Pass |
+| M10 | Dock change with the Peek open (D20, Mac half) | Start and quit an app with a Dock icon while the pointer is on the Peek: it stays open and in place. | Pass |
+
+A packaged app registers launch at login on its first start, even with temp user data: after a test, check System Settings ▸ General ▸ Login Items.
+
 ## Needs Daniel
 
 These need a person, a real keyboard, the Claude app or a Mac. Each says exactly what to do.
@@ -125,16 +144,11 @@ These need a person, a real keyboard, the Claude app or a Mac. Each says exactly
 | D5 | SmartScreen on a downloaded installer | Download the Windows artifact from the Installers workflow, run it: "Windows protected your PC" ▸ More info ▸ Run anyway installs it. |
 | D6 | Launch at login on an installed build | Install, start once, sign out and in: the Indicator appears. Tray ▸ Launch at login off, sign out and in: it doesn't. Turn it on again, uninstall: Task Manager ▸ Startup apps no longer lists Terminal-Sessions. |
 | D7 | macOS look | On a Mac, open the Peek over a busy window: it is slightly see-through (about 81 % opaque idle, the window at 88 % over a 92 % surface; 92 % hovered), with no blur, since the app draws none on either OS. With Reduce transparency on, it is opaque. Say whether macOS should blur what is behind it (vibrancy): that would be new work. |
-| D8 | macOS hotkey focus | In TextEdit, press Cmd+Shift+Space: the Peek takes keyboard focus (Tab moves into the list). Press it again and type: the text lands in TextEdit. Also with Settings focused first: closing the Peek leaves focus in Settings. The app takes focus with `app.focus({ steal: true })` and, only when it took it from another app, hands it back with `app.hide()` (#144). Not yet seen on a Mac. |
 | D9 | Real dock and undock | With the Indicator on the right, plug in or unplug a monitor: the dots stay on the right edge of the primary display. |
-| D10 | Visible on every Space and over full-screen apps (macOS) | Make a second Space and a full-screen app: the edge still brings the Indicator back on each, and the Peek opens there. Both windows call `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })` (#144); macOS CI checks the flag, not the look. |
 | D11 | Open Claude opens the Claude app | On a desktop-app session, click Open Claude: the Claude app comes forward on a new Code session. |
 | D12 | `CLAUDE_CONFIG_DIR` from Finder | With `CLAUDE_CONFIG_DIR` exported in your shell profile, start the app from Finder. Expected today: it doesn't see the variable (an app started from Finder, the Dock or at login doesn't inherit the shell's environment), so it lists and hooks `~/.claude`, and Settings names `~/.claude/settings.json` while `claude` in Terminal reads the other folder. If so, rule: read the variable from a login shell, or show the target file more prominently in the consent window and Settings. |
-| D13 | No Dock icon (macOS) | Start the installed app: no Dock icon and nothing in Cmd-Tab, only the menu-bar icon. |
 | D14 | Gatekeeper | Download the macOS artifact, open the dmg, drag to Applications, open: refused. Right-click ▸ Open ▸ Open (macOS 15: Privacy & Security ▸ Open Anyway) starts it. |
 | D15 | macOS uninstall | With the hooks on, run `/Applications/Terminal-Sessions.app/Contents/MacOS/Terminal-Sessions --remove-hooks`: exit 0, our entries gone from `~/.claude/settings.json`. Quit, drag to the Trash. |
-| D16 | macOS hotkey taken by another app | macOS gives a chord to every app that registers it, so Settings can't say it is in use (the smoke test is skipped on macOS). Check that Cmd+Shift+Space works, and note what happens if another app also uses it. |
+| D16 | macOS hotkey taken by another app | macOS gives a chord to every app that registers it, so Settings can't say it is in use (the smoke test is skipped on macOS). Check that Cmd+Shift+Space works, and note what happens if another app also uses it. Cmd+Shift+Space works on a Mac (M6); another app using it is not tested yet. |
 | D18 | Uninstall from Settings ▸ Apps | Install by double-click (it starts the app), turn the hooks on in Settings, then Settings ▸ Apps ▸ Terminal-Sessions ▸ Uninstall and confirm. Our entries are gone from `~/.claude/settings.json`, and Task Manager ▸ Startup apps no longer lists Terminal-Sessions. |
-| D19 | Click-through on macOS | Put a window under the right edge and click near the top of the edge, away from the dots: that window gets the click. |
-| D20 | Moving the taskbar or Dock with the Peek open keeps it open (#155) | With the Indicator on the right, open the Peek and keep the pointer on it. Windows: Settings ▸ Personalization ▸ Taskbar ▸ Taskbar behaviors, turn Automatically hide the taskbar on and off (or drag an unlocked taskbar to another side). Mac: resize the Dock, or start and quit an app with a Dock icon. The Peek and the dots move in place to fit the new work area and the Peek stays open; it closes only if that move takes it out from under the pointer. Smoke emulates this with a `['workArea']` event; a real taskbar move is not scripted, since it changes the computer's settings. |
-| D17 | The whole list above, on a Mac | Run the scripted items by hand on macOS: the CI smoke suite covers them headless, not with a real pointer. |
+| D20 | Moving the taskbar or Dock with the Peek open keeps it open (#155) | With the Indicator on the right, open the Peek and keep the pointer on it. Windows: Settings ▸ Personalization ▸ Taskbar ▸ Taskbar behaviors, turn Automatically hide the taskbar on and off (or drag an unlocked taskbar to another side). Mac: resize the Dock, or start and quit an app with a Dock icon. The Peek and the dots move in place to fit the new work area and the Peek stays open; it closes only if that move takes it out from under the pointer. Smoke emulates this with a `['workArea']` event; a real taskbar move is not scripted, since it changes the computer's settings. The Mac half passed (M10). |
