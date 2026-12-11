@@ -22,9 +22,10 @@ describe('codexCommand', () => {
     expect(codexCommand({ command: "/Users/o'neil/app", args: [] })?.command).toBe("'/Users/o'\\''neil/app' '--provider' 'codex'");
   });
 
-  it('is null for a path cmd.exe would change: a percent sign (variables) or a double quote', () => {
+  it('is null for a path cmd.exe would change: a percent sign (variables), a double quote, or a ! (delayed expansion)', () => {
     expect(codexCommand({ command: 'C:\\100%\\app.exe', args: [] })).toBeNull();
     expect(codexCommand({ command: '/odd/"name"/app', args: [] })).toBeNull();
+    expect(codexCommand({ command: 'C:\\Hi!\\app.exe', args: [] })).toBeNull();
   });
 });
 
@@ -123,7 +124,29 @@ describe('codexInstaller', () => {
   });
 
   it('says why when the app is somewhere cmd.exe would misread, and adds nothing', () => {
-    expect(codexInstaller({ command: 'C:\\100%\\app.exe', args: [] }).add(null)).toEqual({ kind: 'unreadable', reason: expect.stringMatching(/%/) });
+    expect(codexInstaller({ command: 'C:\\100%\\app.exe', args: [] }).add(null)).toEqual({ kind: 'unreadable', reason: expect.stringMatching(/%.*!/) });
+    expect(codexInstaller({ command: 'C:\\Hi!\\app.exe', args: [] }).add(null)).toMatchObject({ kind: 'unreadable' });
+  });
+
+  it('there, brings nothing up to date, and says so only while ours from elsewhere are in the file', () => {
+    const stuck = codexInstaller({ command: 'C:\\100%\\app.exe', args: [] });
+    expect(stuck.update(null)).toEqual({ kind: 'unchanged' });
+    expect(stuck.update(JSON.stringify(THEIRS))).toEqual({ kind: 'unchanged' });
+    expect(stuck.update(JSON.stringify(json(codexInstaller(MOVED).add(null))))).toMatchObject({ kind: 'unreadable' });
+  });
+
+  it("never counts a user's hook that only mentions the forwarder as ours: not to take out, nor as there", () => {
+    const lookAlikes = [
+      { type: 'command', command: 'pkill -f -- --terminal-sessions-hook' },
+      { type: 'command', command: 'echo x', commandWindows: 'mylog.cmd "C:\\app.exe" "--terminal-sessions-hook" "C:\\ch" "--provider" "codex"' },
+      { type: 'command', command: "'/app' '--terminal-sessions-hook' '/ch'" }, // Not tagged as Codex.
+      { type: 'command', command: "'/app' '--terminal-sessions-hook' '/ch' '--provider' 'codex' && say hi" },
+    ];
+    const mine = JSON.stringify({ hooks: { Stop: [{ hooks: lookAlikes }] } });
+
+    expect(installer.has(mine, 'Stop')).toBe(false);
+    expect(installer.remove(mine)).toEqual({ kind: 'unchanged' });
+    expect(json(installer.remove(JSON.stringify(json(installer.add(mine))))).hooks.Stop).toEqual([{ hooks: lookAlikes }]);
   });
 
   it('takes out exactly ours, leaving the file as it was before', () => {

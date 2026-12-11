@@ -26,12 +26,13 @@ const forCmd = (text: string) => `"${text}"`;
 
 /**
  * The command lines that run `forwarder` tagged as Codex (PROVIDER_FLAG), or null when a path holds
- * something `cmd.exe` would change even inside double quotes: a `%` (it expands variables there) or
- * a `"`. Windows paths can't hold a `"`; a `%` is rare but allowed.
+ * something `cmd.exe` would change even inside double quotes: a `%` (it expands variables there), a
+ * `!` (so does delayed expansion, which some users turn on) or a `"`. Windows paths can't hold a
+ * `"`; a `%` or `!` is rare but allowed.
  */
 export function codexCommand(forwarder: ForwarderCommand): CodexCommand | null {
   const words = [forwarder.command, ...forwarder.args, PROVIDER_FLAG, CODEX];
-  if (words.some((word) => /[%"]/.test(word))) return null;
+  if (words.some((word) => /[%!"]/.test(word))) return null;
   return { command: words.map(forSh).join(' '), commandWindows: words.map(forCmd).join(' ') };
 }
 
@@ -54,11 +55,24 @@ const SHORT_TIMEOUT_S = 3;
 const TIMEOUTS: Partial<Record<CodexHookEvent, number>> = { SessionEnd: SHORT_TIMEOUT_S, Interrupt: SHORT_TIMEOUT_S };
 
 /** Why nothing is added when codexCommand can't quote where the app is. */
-const UNQUOTABLE = "the app's path holds a % or a \", which cmd.exe would read as something else";
+const UNQUOTABLE = "the app's path holds a %, a ! or a \", which cmd.exe would read as something else";
 
-/** A command hook that runs our forwarder, wherever the app was when it was added. */
+/** One quoted word as forSh writes it, and as forCmd does. */
+const SH_WORD = String.raw`'(?:[^']|'\\'')*'`;
+const CMD_WORD = '"[^"]*"';
+/** A whole line codexCommand writes, with the app anywhere: quoted words only, ending in HOOK_FLAG, its folder and the Codex tag (no regex specials in those). */
+const lineOf = (word: string, quote: (text: string) => string) => new RegExp(`^${word}(?: ${word})* ${quote(HOOK_FLAG)} ${word} ${quote(PROVIDER_FLAG)} ${quote(CODEX)}$`);
+const OUR_COMMAND = lineOf(SH_WORD, forSh);
+const OUR_COMMAND_WINDOWS = lineOf(CMD_WORD, forCmd);
+
+/**
+ * A command hook that runs our forwarder, wherever the app was when it was added: one of its lines
+ * is exactly as codexCommand writes it, so a user's hook that only mentions the flag is never ours.
+ */
 const isOurs = (handler: unknown): handler is Json =>
-  isObject(handler) && handler.type === 'command' && [handler.command, handler.commandWindows].some((line) => typeof line === 'string' && line.includes(HOOK_FLAG));
+  isObject(handler) &&
+  handler.type === 'command' &&
+  ((typeof handler.command === 'string' && OUR_COMMAND.test(handler.command)) || (typeof handler.commandWindows === 'string' && OUR_COMMAND_WINDOWS.test(handler.commandWindows)));
 
 /** Takes our Codex hooks, wherever the app was when they were added, out of the hooks.json `text`, and nothing else. */
 export const removeCodexHooks = (text: string | null): SettingsChange => removeWhere(text, isOurs);
@@ -73,9 +87,10 @@ export function codexInstaller(forwarder: ForwarderCommand): HookInstaller {
     has: (text: string | null, event: string) => holdsOn(text, event, isOurs),
   };
   if (!lines) {
-    // Nothing to add where the app is; ours added from elsewhere can still come out.
+    // Nothing to add where the app is; ours added from elsewhere can still come out, and only they need an update it can't make.
     const refused = (): SettingsChange => ({ kind: 'unreadable', reason: UNQUOTABLE });
-    return { ...either, entries: {}, add: refused, update: refused };
+    const holdsOurs = (text: string | null) => CODEX_HOOK_EVENTS.some((event) => either.has(text, event));
+    return { ...either, entries: {}, add: refused, update: (text) => (holdsOurs(text) ? refused() : { kind: 'unchanged' }) };
   }
   const ours: OurHooks = {
     entries: Object.fromEntries(CODEX_HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', ...lines, timeout: TIMEOUTS[event] ?? TIMEOUT_S }] }]])),
