@@ -2,7 +2,7 @@
 
 ; Not on an update, which uninstalls the old version silently and keeps the user's choices:
 ; - Before its files go, the uninstaller runs the app once with --remove-hooks (#7): it takes exactly
-;   Terminal-Sessions' entries out of the user's Claude Code settings and forgets the hooks choice,
+;   Terminal-Sessions' entries out of the user's Claude Code settings and Codex hooks.json and forgets the hooks choices,
 ;   so Claude Code isn't left running hooks for an app that is gone. A one-click uninstaller runs
 ;   silently (electron-builder sets it silent before this runs), so it can show nothing: if that
 ;   fails (the settings file isn't plain JSON, is read-only, or the app couldn't start), the reason
@@ -19,7 +19,7 @@
     Pop $1
     ${if} $0 != 0
       FileOpen $2 "$TEMP\Terminal-Sessions-uninstall.log" w
-      FileWrite $2 "Terminal-Sessions couldn't take its hooks out of your Claude Code settings (settings.json in ~/.claude, or in CLAUDE_CONFIG_DIR). Remove its entries there by hand: each runs Terminal-Sessions.exe with --terminal-sessions-hook.$\r$\n$\r$\nExit code: $0$\r$\n$1$\r$\n"
+      FileWrite $2 "Terminal-Sessions couldn't take its hooks out of your Claude Code settings (settings.json in ~/.claude, or in CLAUDE_CONFIG_DIR) or Codex hooks (hooks.json in ~/.codex, or in CODEX_HOME). Remove its entries there by hand: each runs Terminal-Sessions.exe with --terminal-sessions-hook.$\r$\n$\r$\nExit code: $0$\r$\n$1$\r$\n"
       FileClose $2
     ${endIf}
     !insertmacro removeLoginItems "Software\Microsoft\Windows\CurrentVersion" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
