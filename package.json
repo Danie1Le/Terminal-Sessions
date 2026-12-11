@@ -5,6 +5,9 @@
   "private": true,
   "main": "dist/main.js",
   "type": "commonjs",
+  "engines": {
+    "node": ">=22.15"
+  },
   "scripts": {
     "build": "node build.mjs",
     "start": "npm run build && electron .",

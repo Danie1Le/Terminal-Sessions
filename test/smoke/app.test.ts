@@ -4082,6 +4082,17 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     p.evaluate((families) => Promise.all(families.map((family) => document.fonts.load(`500 14px "${family}"`).then((faces) => faces.length))), families);
 
   /**
+   * `pixel` as `expected` when every channel is within 2 of it, else unchanged, so `toBe(expected)`
+   * still prints the real colour on a miss. A display's colour profile can shift a channel by one
+   * (a Mac drew 237 for the theme's 236).
+   */
+  function near(pixel: string, expected: string) {
+    const channels = (rgb: string) => rgb.match(/\d+/g)!.map(Number);
+    const [a, b] = [channels(pixel), channels(expected)];
+    return a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) <= 2) ? expected : pixel;
+  }
+
+  /**
    * Captures `rect` of the window titled `title` (all of it without one), saving it as `name` when
    * shots are kept, and reads the pixel at `at` (CSS px within the capture) as rgb(…) with its alpha.
    */
@@ -4164,7 +4175,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(await groundOf(peekPage())).toBe(look.ground);
       expect(await page.$eval('#card', (card) => getComputedStyle(card).backgroundColor)).toBe(look.card);
       await settingsPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
-      expect((await capture('Terminal-Sessions Settings', `${theme}-settings`, { x: 3, y: 3 })).pixel).toBe(look.surface);
+      expect(near((await capture('Terminal-Sessions Settings', `${theme}-settings`, { x: 3, y: 3 })).pixel, look.surface)).toBe(look.surface);
       await expect.poll(readSettings, { timeout: 2_000 }).toMatchObject({ ...answered, theme });
 
       // Its faces, loaded from the app's own files (the network log, last, shows where from).
@@ -4199,7 +4210,7 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       const margin = 16;
       const around = { x: Math.floor(box.x) - margin, y: Math.floor(box.y) - margin, width: Math.ceil(box.width) + 2 * margin, height: Math.ceil(box.height) + 2 * margin };
       const inside = { x: margin + 4, y: margin + box.height / 2 };
-      await expect.poll(async () => (await capture(INDICATOR, null, inside, around)).pixel, { timeout: 2_000 }).toBe(look.card);
+      await expect.poll(async () => near((await capture(INDICATOR, null, inside, around)).pixel, look.card), { timeout: 2_000 }).toBe(look.card);
       await capture(INDICATOR, `${theme}-done-card`, inside, around);
       await expect.poll(() => card().getAttribute('data-state'), { timeout: 8_000 }).toBe('hidden');
 
@@ -4208,8 +4219,8 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       await peekPage().waitForTimeout(400); // The slide-in.
       const width = await peekPage().evaluate(() => window.innerWidth);
       const list = await capture(PEEK, `${theme}-list`, { x: 3, y: 22 });
-      expect(list.pixel).toBe(look.ground);
-      expect((await capture(PEEK, null, { x: width - 20, y: 60 })).pixel).toBe(look.surface);
+      expect(near(list.pixel, look.ground)).toBe(look.ground);
+      expect(near((await capture(PEEK, null, { x: width - 20, y: 60 })).pixel, look.surface)).toBe(look.surface);
       // The tabs with their counts, the 48-hour rule's note, and a search that finds the hidden session (spec #54).
       // The three fixture sessions are the rows: the 48-hour rule hides the old one, and the note and counts say so.
       const listed = () => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent));
@@ -4220,14 +4231,14 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       await peekPage().locator('#search').fill('old session in every');
       await expect.poll(() => peekPage().$$eval('#sessions .title', (nodes) => nodes.map((node) => node.textContent))).toEqual([OLD_TITLE]);
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
-      expect((await capture(PEEK, `${theme}-search`, { x: 3, y: 22 })).pixel).toBe(look.ground);
+      expect(near((await capture(PEEK, `${theme}-search`, { x: 3, y: 22 })).pixel, look.ground)).toBe(look.ground);
       await peekPage().locator('#search').fill('');
       // The session that Needs approval leads the list; its thread.
       await peekPage().locator('#sessions .row').first().click();
       await expect.poll(() => peekPage().locator('#thread-title').textContent(), { timeout: 3_000 }).toBe('Review the spike #2 write-up');
       await expect.poll(() => peekPage().locator('#thread').isVisible(), { timeout: 3_000 }).toBe(true);
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
-      expect((await capture(PEEK, `${theme}-thread`, { x: 3, y: 22 })).pixel).toBe(look.ground);
+      expect(near((await capture(PEEK, `${theme}-thread`, { x: 3, y: 22 })).pixel, look.ground)).toBe(look.ground);
       await peekPage().locator('#back').click();
     },
   );
