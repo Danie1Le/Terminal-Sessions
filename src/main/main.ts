@@ -73,6 +73,10 @@ if (process.argv.includes(HOOK_FLAG)) {
     const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()), app);
     if (message) console.error(message);
     app.exit(code);
+  }).catch((error) => {
+    // A throw must still end the process (the uninstaller waits for it): exit 1 with the reason.
+    console.error(error instanceof Error ? error.message : String(error));
+    app.exit(1);
   });
 }
 // One copy at a time (#10): a manual start while the login item's copy runs would add a second
