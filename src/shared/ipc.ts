@@ -77,6 +77,16 @@ export const IPC = {
   answerHooks: 'hooks:answer',
   /** Settings page -> main (invoke): `true` adds the hooks, `false` removes them; answers a HooksStatus. */
   setHooks: 'hooks:set',
+  /** Consent page -> main (invoke): the ConsentQuestions the window asks now (#149). */
+  consentQuestions: 'hooks:questions',
+  /** main -> consent page: the window asks one more question; read ConsentQuestions again (#149). */
+  consentAsked: 'hooks:asked',
+  /** Settings page -> main (invoke): the Codex HooksStatus to show (#149). */
+  codexHooksStatus: 'hooks:codex-status',
+  /** Consent page -> main (invoke): `true` adds the Codex hooks, `false` declines; answers a HooksStatus (#149). */
+  answerCodexHooks: 'hooks:answer-codex',
+  /** Settings page -> main (invoke): `true` adds the Codex hooks, `false` removes them; answers a HooksStatus (#149). */
+  setCodexHooks: 'hooks:set-codex',
   /** main -> each themed page (Indicator, Peek, Settings): the Theme to draw in, whenever the user picks another in Settings (#59). */
   theme: 'app:theme',
   /** Settings page -> main (invoke): a Theme id to use, save and send to every page. */
@@ -159,15 +169,37 @@ export interface HooksStatus {
   problem: string | null;
 }
 
+/** What the consent window asks now, one Provider's hooks each (#149): null for a question it doesn't ask. */
+export interface ConsentQuestions {
+  claude: HooksStatus | null;
+  codex: HooksStatus | null;
+  /**
+   * Codex hooks in its hooks.json that the window shows until closed, saying to trust them in Codex:
+   * added by a yes in it, or updated at start for where the app is now, which Codex runs only once
+   * trusted again; null when it shows neither.
+   */
+  codexTrust: { status: HooksStatus; why: CodexTrustWhy } | null;
+}
+
+/** Why the consent window says to trust the Codex hooks: just added, or rewritten at start (#149). */
+export type CodexTrustWhy = 'added' | 'updated';
+
 /** What the consent window's preload exposes to its page as `window.consent`. */
 export interface ConsentApi {
-  hooksStatus(): Promise<HooksStatus>;
+  questions(): Promise<ConsentQuestions>;
+  /** Told when the open window is asked one more question (#149): read `questions` again. */
+  onAsked(listener: () => void): void;
   /**
-   * Yes adds the hooks; no takes out any of ours (writing nothing if there are none). The window
-   * closes once the choice is saved; if the file can't be changed or the choice can't be saved, it
-   * stays open with `problem` saying why.
+   * Yes adds the Claude Code hooks; no takes out any of ours (writing nothing if there are none).
+   * The window closes once every question it asks is answered and saved; if the file can't be
+   * changed or the choice can't be saved, it stays open with `problem` saying why.
    */
   answer(yes: boolean): Promise<HooksStatus>;
+  /**
+   * The same for the Codex hooks (#149). After a yes the window stays open, saying where to trust
+   * them in Codex, until the user closes it.
+   */
+  answerCodex(yes: boolean): Promise<HooksStatus>;
 }
 
 /** What the Settings window's preload exposes to its page as `window.settings`. */
@@ -176,6 +208,10 @@ export interface SettingsApi {
   hooksStatus(): Promise<HooksStatus>;
   /** Adds (true) or removes (false) exactly Terminal-Sessions' hooks. */
   setHooks(on: boolean): Promise<HooksStatus>;
+  /** The Codex hooks in its hooks.json, as hooksStatus does Claude Code's (#149). */
+  codexHooksStatus(): Promise<HooksStatus>;
+  /** Adds (true) or removes (false) exactly Terminal-Sessions' Codex hooks (#149). */
+  setCodexHooks(on: boolean): Promise<HooksStatus>;
   hotkeyStatus(): Promise<HotkeyStatus>;
   /** Tries `accelerator` (Electron accelerator syntax) as the hotkey; it is saved only if it works. */
   chooseHotkey(accelerator: string): Promise<HotkeyStatus>;

@@ -3,6 +3,11 @@
 
 /* The first-run hooks consent screen (#7): what and why, the exact entries, then the choice. */
 
+/* A question the window doesn't ask, or a choice already made, takes no room. */
+[hidden] {
+  display: none !important;
+}
+
 /* The window may be shrunk to fit a small display: the content scrolls, the choice stays in view. */
 main {
   display: flex;
@@ -122,8 +127,39 @@ pre {
 .actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 8px;
   margin-top: 16px;
+}
+
+/* The Codex question (#149) under the Claude Code one: a rule between, and its own heading. */
+#claude:not([hidden]) + #codex {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ts-ring);
+}
+
+h2.question {
+  margin-bottom: 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ts-text);
+}
+
+/* Which question a choice answers, said only when the footer holds both. */
+.choice .label {
+  display: none;
+  margin-right: auto;
+  color: var(--ts-text-secondary);
+  font-size: 13px;
+}
+
+footer[data-both='true'] .choice .label {
+  display: inline;
+}
+
+.choice + .choice .actions {
+  margin-top: 8px;
 }
 
 /* One quiet button and one filled (the choice that changes something), in the dots' monochrome. */

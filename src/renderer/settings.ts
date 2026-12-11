@@ -67,24 +67,28 @@ void window.settings.hotkeyStatus().then((next) => draw(next));
 // or by --remove-hooks). A change that couldn't be written leaves the file as it was, and the
 // status line says why; so does a failed start-up update (moving the forwarder, taking out an
 // earlier version's http hooks, #65).
-const hooks = byId('hooks') as HTMLButtonElement;
-const hooksStatus = byId('hooks-status');
-
-function drawHooks(next: HooksStatus, saved = false) {
-  hooks.disabled = false;
-  hooks.setAttribute('aria-checked', String(next.on === true));
-  byId('hooks-file').textContent = next.file;
-  drawStatus(hooksStatus, next.problem, saved ? (next.on ? 'Hooks added' : 'Hooks removed') : '');
+// The Codex hooks (#149) work the same, in their own switch; once added, the status line says where
+// to trust them, as Codex runs them only after that.
+/** The hooks switch whose ids start with `prefix`, over `status` and `set`; `added` is what it says once they are in. */
+function hooksSwitch(prefix: string, status: () => Promise<HooksStatus>, set: (on: boolean) => Promise<HooksStatus>, added: string) {
+  const toggle = byId(prefix) as HTMLButtonElement;
+  const line = byId(`${prefix}-status`);
+  const draw = (next: HooksStatus, saved = false) => {
+    toggle.disabled = false;
+    toggle.setAttribute('aria-checked', String(next.on === true));
+    byId(`${prefix}-file`).textContent = next.file;
+    drawStatus(line, next.problem, saved ? (next.on ? added : 'Hooks removed') : '');
+  };
+  toggle.addEventListener('click', () => {
+    toggle.disabled = true; // One change at a time.
+    void set(toggle.getAttribute('aria-checked') !== 'true').then((next) => draw(next, next.problem === null));
+  });
+  const read = () => void status().then((next) => draw(next));
+  window.addEventListener('focus', read);
+  read();
 }
-
-hooks.addEventListener('click', () => {
-  hooks.disabled = true; // One change at a time.
-  void window.settings.setHooks(hooks.getAttribute('aria-checked') !== 'true').then((next) => drawHooks(next, next.problem === null));
-});
-
-const readHooks = () => void window.settings.hooksStatus().then((next) => drawHooks(next));
-window.addEventListener('focus', readHooks);
-readHooks();
+hooksSwitch('hooks', window.settings.hooksStatus, window.settings.setHooks, 'Hooks added');
+hooksSwitch('codex-hooks', window.settings.codexHooksStatus, window.settings.setCodexHooks, 'Hooks added. Now trust them in Codex: Settings > Hooks.');
 
 // The Theme (#59): picking one applies it at once, in every window, and saves it. This page draws
 // in it too, and checks the one in use.

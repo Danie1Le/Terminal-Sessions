@@ -94,7 +94,7 @@ const PEEK = 'Terminal-Sessions Peek';
 
 type MenuItem = { label?: string; click?(): void; submenu?: MenuItem[] };
 /** Launches another copy, in userData folder `dir`, that keeps each tray menu it builds (menu-entry.cjs). */
-const launchCopy = (dir: string) => electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${dir}`], env });
+const launchCopy = (dir: string, extraEnv: Record<string, string> = {}) => electron.launch({ args: [join(import.meta.dirname, 'menu-entry.cjs'), `--user-data-dir=${dir}`], env: { ...env, ...extraEnv } });
 /** Clicks the item at `labels` (a submenu's label, then its item's) in the latest tray menu `copy` built. */
 const clickTrayItem = (copy: ElectronApplication, ...labels: string[]) =>
   copy.evaluate((_electron, labels) => {
@@ -1391,6 +1391,150 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     expect(await card().getAttribute('data-state')).toBe('hidden');
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
+  });
+});
+
+// Sequential: each test goes on from the copy, and the answer, the test before left.
+describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
+  // A fresh install of its own, with its own temp CODEX_HOME holding Codex threads: never ~/.codex.
+  const data = mkdtempSync(join(temp, 'ts-smoke-'));
+  const codexHome = mkdtempSync(join(temp, 'ts-smoke-codex-hooks-'));
+  const hooksFile = join(codexHome, 'hooks.json');
+  // Its own Claude Code settings too, as a Claude Code yes here must not turn the other tests' hooks on.
+  const claudeHome = mkdtempSync(join(temp, 'ts-smoke-codex-claude-'));
+  const ownEnv = { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeHome };
+  const theirs =`${JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done', timeout: 10 }] }] } }, null, 2)}\n`;
+  let copy: ElectronApplication | undefined;
+  const launchWith = async (saved: object | null) => {
+    if (saved) writeFileSync(join(data, 'settings.json'), JSON.stringify(saved));
+    else rmSync(join(data, 'settings.json'), { force: true });
+    copy = await launchCopy(data, ownEnv);
+    return windowOf(copy, 'consent.html', 10_000);
+  };
+  const consentOpen = () => copy!.windows().some((p) => p.url().endsWith('consent.html'));
+  /** Whether main still has the consent window: once it hasn't, its closed handler has run. */
+  const consentInMain = () => copy!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().endsWith('consent.html')));
+  const saved = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')) as Record<string, unknown>;
+  /** Our handlers in the file: one per event, each with its command and commandWindows. */
+  const ours = () => readFileSync(hooksFile, 'utf8').match(/"commandWindows": ".*--terminal-sessions-hook/g) ?? [];
+
+  beforeAll(() => mkdirSync(join(codexHome, 'sessions')));
+  // Killed if its close hangs, as one did on the macOS runner: a copy left running holds the
+  // single-instance lock, and the next test's copy quits at start.
+  afterEach(async () => {
+    if (copy) await closeOrKill(copy);
+    copy = undefined;
+  }, 30_000);
+  afterAll(() => {
+    rmSync(data, { recursive: true, force: true });
+    rmSync(codexHome, { recursive: true, force: true });
+    rmSync(claudeHome, { recursive: true, force: true });
+  });
+
+  it("asks about Codex hooks as their own choice beside Claude Code's, writing nothing first; Don't add writes nothing, and a Claude Code yes nothing of Codex's", async () => {
+    const consent = await launchWith(null);
+
+    await expect.poll(() => consent.locator('#codex-file').textContent()).toBe(hooksFile);
+    expect(await consent.locator('#claude').isVisible()).toBe(true);
+    const json = JSON.parse((await consent.locator('#codex-json').textContent())!);
+    expect(Object.keys(json.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Stop', 'SessionEnd', 'Interrupt']);
+    expect(json.hooks.Interrupt[0].hooks[0]).toMatchObject({ type: 'command', timeout: 3, commandWindows: expect.stringMatching(/"--terminal-sessions-hook" ".*hook-channel" "--provider" "codex"$/) });
+    expect(await consent.locator('#codex-trust').textContent()).toMatch(/trust them under Settings > Hooks/);
+    expect(existsSync(hooksFile)).toBe(false);
+
+    await answerConsent(consent, '#codex-decline');
+
+    await expect.poll(() => consent.locator('#codex-choice').isHidden()).toBe(true);
+    expect(consentOpen()).toBe(true); // The Claude Code question is still open.
+    expect(existsSync(hooksFile)).toBe(false);
+    expect(saved().codexHooks).toBe(false);
+    await answerConsent(consent, '#accept');
+    await expect.poll(consentOpen).toBe(false);
+    // Each choice its own: the Claude Code yes added its hooks and left Codex's no as it was.
+    expect(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).toContain('--terminal-sessions-hook');
+    expect(saved()).toMatchObject({ claudeHooks: true, codexHooks: false });
+    expect(existsSync(hooksFile)).toBe(false);
+  });
+
+  it('adds them beside the user’s hooks on yes, with a backup, says where to trust them, and stays open until closed', async () => {
+    writeFileSync(hooksFile, theirs);
+    const consent = await launchWith({ claudeHooks: false });
+    expect(await consent.locator('#claude').isHidden()).toBe(true); // Only Codex is asked.
+
+    await answerConsent(consent, '#codex-accept');
+
+    await expect.poll(() => consent.locator('#codex-status').textContent()).toMatch(/trust them in Codex: Settings > Hooks/);
+    expect(consentOpen()).toBe(true);
+    expect(ours()).toHaveLength(6);
+    expect(JSON.parse(readFileSync(hooksFile, 'utf8')).hooks.Stop[0]).toEqual(JSON.parse(theirs).hooks.Stop[0]);
+    expect(readFileSync(`${hooksFile}.terminal-sessions-backup`, 'utf8')).toBe(theirs);
+    expect(saved().codexHooks).toBe(true);
+    await answerConsent(consent, '#codex-close');
+    await expect.poll(consentInMain).toBe(false);
+    // Main's closed handler has run, and didn't take the yes back.
+    expect(ours()).toHaveLength(6);
+    expect(saved().codexHooks).toBe(true);
+  });
+
+  it('rewrites ours at start where the app moved, and says to trust them again, as Codex runs them only then', async () => {
+    const current = JSON.parse(readFileSync(hooksFile, 'utf8')) as unknown;
+    const moved = JSON.parse(readFileSync(hooksFile, 'utf8')) as { hooks: Record<string, { hooks: Record<string, unknown>[] }[]> };
+    // Ours as an install elsewhere wrote them: the same words, another program.
+    for (const handler of Object.values(moved.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks))) {
+      if (typeof handler.commandWindows !== 'string') continue;
+      handler.command = String(handler.command).replace(/^'[^']*'/, "'/old/place/Terminal-Sessions'");
+      handler.commandWindows = handler.commandWindows.replace(/^"[^"]*"/, '"C:\\Old place\\Terminal-Sessions.exe"');
+    }
+    writeFileSync(hooksFile, `${JSON.stringify(moved, null, 2)}\n`); // As the app writes it.
+
+    const consent = await launchWith(saved());
+
+    await expect.poll(() => consent.locator('#codex-status').textContent()).toMatch(/^Updated for where Terminal-Sessions is now\. Now trust them again in Codex: Settings > Hooks/);
+    expect(await consent.locator('#title').textContent()).toBe('Trust the updated Codex hooks');
+    expect(await consent.locator('#codex-accept').isHidden()).toBe(true);
+    expect(JSON.parse(readFileSync(hooksFile, 'utf8'))).toEqual(current); // Running the app where it is now.
+    await answerConsent(consent, '#codex-close');
+    await expect.poll(consentInMain).toBe(false);
+    expect(ours()).toHaveLength(6);
+    expect(saved().codexHooks).toBe(true);
+  });
+
+  it('Settings turns them off taking out only ours, and --remove-hooks takes them out too', async () => {
+    copy = await launchCopy(data, ownEnv);
+    await expect.poll(() => copy!.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.length), { timeout: 10_000 }).toBeGreaterThan(0);
+    await openSettings(copy);
+    const settings = await windowOf(copy, 'settings.html');
+    const toggle = settings.locator('#codex-hooks');
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true');
+    expect(await settings.locator('#codex-hooks-file').textContent()).toBe(hooksFile);
+
+    await toggle.click();
+    await expect.poll(() => settings.locator('#codex-hooks-status').textContent()).toBe('Hooks removed');
+    expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
+    await toggle.click();
+    await expect.poll(() => settings.locator('#codex-hooks-status').textContent()).toMatch(/Hooks added\. Now trust them in Codex/);
+    expect(ours()).toHaveLength(6);
+    // Only the Settings page may switch them, and only the consent page may answer.
+    expect(await invokeAs(copy, 'indicator.html', 'hooks:set-codex', false)).toBe('refused');
+    expect(await invokeAs(copy, 'settings.html', 'hooks:answer-codex', false)).toBe('refused');
+    await closeOrKill(copy);
+    copy = undefined;
+
+    const remover = spawn(electronBinary, ['.', '--remove-hooks', `--user-data-dir=${data}`], { stdio: 'ignore', env: { ...env, ...ownEnv } });
+    expect(await new Promise((resolve) => remover.on('exit', resolve))).toBe(0);
+    expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
+    expect(saved().codexHooks).toBeUndefined(); // Forgotten: a reinstall asks again.
+  });
+
+  it('closing the window unanswered adds nothing, and is a no so it is not asked at every start', async () => {
+    const consent = await launchWith({ claudeHooks: false });
+    await expect.poll(() => consent.locator('#codex-accept').isEnabled()).toBe(true);
+
+    await consent.evaluate(() => window.close());
+
+    await expect.poll(consentOpen).toBe(false);
+    await expect.poll(() => saved().codexHooks, { timeout: 5_000 }).toBe(false);
+    expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
   });
 });
 
@@ -3523,7 +3667,7 @@ describe('Claude Code hooks consent (#7)', SEQUENTIAL, () => {
       },
     ]);
     // What the hooks pass on, and that they stay while the app isn't running (#65).
-    const notes = await consent.locator('.notes').textContent();
+    const notes = await consent.locator('#claude .notes').textContent();
     expect(notes).toMatch(/your prompt, each tool’s input and output, and the reply/);
     expect(notes).toMatch(/keeps only the Code session’s id/);
     expect(notes).toMatch(/For an Approval it also sends what the tool would run/);
@@ -3797,12 +3941,14 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     writeFileSync(claudeFile, before62);
     writeFileSync(join(oldData, 'settings.json'), JSON.stringify({ claudeHooks: true }));
   });
+  // Each copy is killed if its close hangs, as one did on the macOS runner (after its consent window
+  // had closed): a copy left running holds the single-instance lock, and the next one quits at start.
   afterAll(async () => {
-    await old?.close();
+    if (old) await closeOrKill(old);
     rmSync(oldData, { recursive: true, force: true });
     if (claudeBefore === null) rmSync(claudeFile, { force: true });
     else writeFileSync(claudeFile, claudeBefore);
-  });
+  }, 30_000);
 
   it('asks about only the new SessionStart and PermissionRequest entries, writing nothing; Not now changes nothing', async () => {
     old = await launchCopy(oldData);
@@ -3825,10 +3971,10 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   });
 
   it('asks again next start; quitting while it asks is no answer, and closing it is Not now', async () => {
-    await old!.close();
+    await closeOrKill(old!);
     old = await launchCopy(oldData);
     await windowOf(old, 'consent.html');
-    await old.close(); // Quit with it open.
+    await closeOrKill(old); // Quit with it open.
     expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
 
     old = await launchCopy(oldData);
@@ -3840,7 +3986,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   });
 
   it('Add adds just SessionStart and PermissionRequest, leaves every other hook as it was, and is not asked again', async () => {
-    await old!.close();
+    await closeOrKill(old!);
     old = await launchCopy(oldData);
     const consent = await windowOf(old, 'consent.html');
     await expect.poll(() => consent.locator('#accept').isEnabled()).toBe(true);
@@ -3855,7 +4001,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     expect(existsSync(`${claudeFile}.terminal-sessions-backup`)).toBe(true);
     expect(saved().claudeHookEvents).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PostToolUse', 'SessionEnd']);
 
-    await old.close();
+    await closeOrKill(old);
     old = await launchCopy(oldData);
     await windowOf(old, 'indicator.html');
     await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -3863,7 +4009,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   });
 
   it('after a yes from #62, asks about PermissionRequest alone (#63); Not now leaves Approvals off and writes nothing', async () => {
-    await old!.close();
+    await closeOrKill(old!);
     const settings = JSON.parse(readFileSync(claudeFile, 'utf8'));
     delete settings.hooks.PermissionRequest;
     const since62 = `${JSON.stringify(settings, null, 2)}\n`;

@@ -37,6 +37,8 @@ export interface HookChoiceDeps {
   save(changes: Partial<Pick<Settings, SavedChoice['on'] | SavedChoice['events']>>): boolean;
   /** Told each time a failed start-up update starts or stops standing (null), so the tray can say so. */
   onStartupProblem?(problem: string | null): void;
+  /** Told when the start-up update rewrote our entries, which Codex then runs only once trusted again (#149). */
+  onUpdated?(): void;
   /** Where a start-up change worth knowing about is logged. */
   log?(message: string): void;
 }
@@ -58,7 +60,7 @@ const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it ap
  * Its status shows what the file holds, read afresh each time, so Settings is right after entries
  * were taken out by hand or by `--remove-hooks` (#47 review).
  */
-export function createHookChoice({ file, installer, keys, saved, savedEvents = null, save, onStartupProblem, log = console.info }: HookChoiceDeps) {
+export function createHookChoice({ file, installer, keys, saved, savedEvents = null, save, onStartupProblem, onUpdated, log = console.info }: HookChoiceDeps) {
   let on = saved;
   let agreed = savedEvents ?? keys.before;
   /**
@@ -178,8 +180,14 @@ export function createHookChoice({ file, installer, keys, saved, savedEvents = n
      */
     refresh(): HooksStatus {
       if (on === true) {
-        const result = changeSettingsFile(file, (text) => installer.update(text));
+        let updated = false;
+        const result = changeSettingsFile(file, (text) => {
+          const change = installer.update(text);
+          updated = change.kind === 'changed';
+          return change;
+        });
         stand(result.ok ? null : result.problem);
+        if (result.ok && updated) onUpdated?.();
         return status();
       }
       let removed = false;
