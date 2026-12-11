@@ -216,7 +216,8 @@ export function createHookChoice({ file, installer, keys, saved, savedEvents = n
  * reasons when a file can't be changed or a choice can't be cleared.
  * With `app` given it also turns launch at login off (#161), so removing the app leaves nothing
  * registered: the OS login item if one is, and the saved choice, so a later start doesn't register
- * it again. A login item that can't be unregistered is reported but is not a failure of the hooks.
+ * it again. A login item that can't be unregistered, or a choice that can't be saved (settings.json isn't a JSON object,
+ * say), is reported but is not a failure of the hooks: the exit code stays 0.
  */
 export function removeHooksAndForget(
   file: string,
@@ -241,7 +242,7 @@ export function removeHooksAndForget(
     } catch (error) {
       notes.push(`Couldn't remove the login item: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (!writeSettings(settingsFile, { launchAtLogin: false })) problems.push(`Couldn't save launch at login as off in ${settingsFile}.`);
+    if (!writeSettings(settingsFile, { launchAtLogin: false })) notes.push(`Couldn't save launch at login as off in ${settingsFile}.`);
   }
   const message = [...problems, ...notes].join('\n');
   return { code: problems.length ? 1 : 0, message: message || null };

@@ -469,16 +469,32 @@ describe('removeHooksAndForget (--remove-hooks)', () => {
       expect(setLoginItemSettings).toHaveBeenCalledOnce();
     });
 
-    it('says so when the choice cannot be saved off (exit 1)', () => {
+    it('notes, without failing the hooks part (exit 0), that the choice cannot be saved off', () => {
       const { host } = app(false);
+      writeFileSync(file, ours);
       writeFileSync(appSettings(), '{"edge": "left"}');
       rename.blocked = appSettings();
       vi.spyOn(console, 'warn').mockImplementation(() => {});
 
       const result = removeHooksAndForget(file, appSettings(), undefined, host);
 
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(0);
       expect(result.message).toMatch(/Couldn't save launch at login as off/);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+    });
+
+    it('keeps exit 0 when settings.json is not a JSON object, leaving it as it was, and says so', () => {
+      const { host } = app(false);
+      writeFileSync(file, ours);
+      writeFileSync(appSettings(), '[1, 2]');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const result = removeHooksAndForget(file, appSettings(), undefined, host);
+
+      expect(result.code).toBe(0);
+      expect(result.message).toMatch(/Couldn't save launch at login as off/);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+      expect(readFileSync(appSettings(), 'utf8')).toBe('[1, 2]');
     });
 
     it('never registers or unregisters a development build, but still saves the choice off', () => {

@@ -68,9 +68,12 @@ const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json'
 if (process.argv.includes(HOOK_FLAG)) {
   void runForwarder(process.argv).finally(() => app.exit(0));
 } else if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
-  const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()), app);
-  if (message) console.error(message);
-  app.exit(code);
+  // After ready: the login item is read and written through `app`, which macOS only answers once the app is ready.
+  void app.whenReady().then(() => {
+    const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()), app);
+    if (message) console.error(message);
+    app.exit(code);
+  });
 }
 // One copy at a time (#10): a manual start while the login item's copy runs would add a second
 // Indicator and tray icon. The second launch quits at once; the running copy carries on.
