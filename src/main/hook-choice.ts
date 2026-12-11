@@ -3,7 +3,8 @@ import { INSTALLED_HOOK_EVENTS } from './hook-adapter';
 import { CODEX_HOOK_EVENTS, removeCodexHooks } from './codex-hooks';
 import { removeHooks, type HookInstaller } from './hook-installer';
 import { changeSettingsFile, readSettingsFile } from './hook-settings-file';
-import { clearSetting, type Settings } from './settings';
+import { syncLoginItem, type LoginItemHost } from './login-item';
+import { clearSetting, writeSettings, type Settings } from './settings';
 
 /** Where one Provider's hooks choice is kept in the app's settings, and what a yes saved with no event list covered. */
 export interface SavedChoice {
@@ -213,8 +214,16 @@ export function createHookChoice({ file, installer, keys, saved, savedEvents = n
  * app's `settingsFile`, so a reinstall asks again. Each file goes on its own: one that can't be
  * changed is left as it was, with its choice, and doesn't stop the other. Exit code 1 and the
  * reasons when a file can't be changed or a choice can't be cleared.
+ * With `app` given it also turns launch at login off (#161), so removing the app leaves nothing
+ * registered: the OS login item if one is, and the saved choice, so a later start doesn't register
+ * it again. A login item that can't be unregistered is reported but is not a failure of the hooks.
  */
-export function removeHooksAndForget(file: string, settingsFile: string, codexFile?: string): { code: 0 | 1; message: string | null } {
+export function removeHooksAndForget(
+  file: string,
+  settingsFile: string,
+  codexFile?: string,
+  app?: LoginItemHost,
+): { code: 0 | 1; message: string | null } {
   const jobs = [
     { file, remove: removeHooks, keys: CLAUDE_CHOICE },
     ...(codexFile === undefined ? [] : [{ file: codexFile, remove: removeCodexHooks, keys: CODEX_CHOICE }]),
@@ -225,5 +234,15 @@ export function removeHooksAndForget(file: string, settingsFile: string, codexFi
     if ([keys.on, keys.events].every((key) => clearSetting(settingsFile, key))) return [];
     return [`Removed the hooks from ${file}, but couldn't clear the saved choice in ${settingsFile}.`];
   });
-  return problems.length ? { code: 1, message: problems.join('\n') } : { code: 0, message: null };
+  const notes: string[] = [];
+  if (app) {
+    try {
+      syncLoginItem(false, app);
+    } catch (error) {
+      notes.push(`Couldn't remove the login item: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!writeSettings(settingsFile, { launchAtLogin: false })) problems.push(`Couldn't save launch at login as off in ${settingsFile}.`);
+  }
+  const message = [...problems, ...notes].join('\n');
+  return { code: problems.length ? 1 : 0, message: message || null };
 }

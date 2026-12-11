@@ -47,7 +47,7 @@ import { createTray, type AppTray } from './tray';
 const POINTER_POLL_MS = 50;
 
 /**
- * Run with this to take Terminal-Sessions' hooks out of the user's Claude Code settings and Codex's hooks.json, and quit
+ * Run with this to take Terminal-Sessions' hooks out of the user's Claude Code settings and Codex's hooks.json, turn launch at login off, and quit
  * (#7, README): what an uninstaller runs, or the user before deleting the app.
  */
 const REMOVE_HOOKS_FLAG = '--remove-hooks';
@@ -68,7 +68,7 @@ const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json'
 if (process.argv.includes(HOOK_FLAG)) {
   void runForwarder(process.argv).finally(() => app.exit(0));
 } else if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
-  const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()));
+  const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()), app);
   if (message) console.error(message);
   app.exit(code);
 }
