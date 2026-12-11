@@ -156,7 +156,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
       // Windows hands focus back to the app underneath on its own; macOS keeps this app active with
       // no window, so hiding the app gives the previous app focus (#11). The overlay stays on screen
       // (see setVisibleOnAllWorkspaces above); not `app.show()` after it, which is `[NSApp unhide:]`
-      // and makes this app active again. Not yet seen on a Mac (checklist D8).
+      // and makes this app active again. Checked on a Mac (checklist M6).
       if (giveBack) app.hide();
     } else if (open && slideTimer === undefined && win.getOpacity() !== opacity) {
       // While sliding, each animation step already fades toward the current opacity.

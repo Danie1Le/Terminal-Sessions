@@ -439,7 +439,7 @@ describe('Indicator window', () => {
     expect(Math.abs(box!.y + box!.height / 2 - height / 2)).toBeLessThanOrEqual(1);
   });
 
-  // isVisibleOnAllWorkspaces reads only "can join all Spaces"; showing over full-screen apps is checked by hand (checklist D10).
+  // isVisibleOnAllWorkspaces reads only "can join all Spaces"; showing over full-screen apps is checked by hand (checklist M7).
   it.runIf(process.platform === 'darwin')('puts the Indicator and the Peek on every Space (#11)', async () => {
     const everySpace = await app.evaluate(({ BrowserWindow }, titles) => titles.map((title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.isVisibleOnAllWorkspaces()), [INDICATOR, PEEK]);
     expect(everySpace).toEqual([true, true]);
