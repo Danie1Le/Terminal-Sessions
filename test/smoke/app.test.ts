@@ -4292,6 +4292,12 @@ describe('Themes (#59)', SEQUENTIAL, () => {
   it('matches the macOS blur to the Theme\'s scheme as Themes are picked, and leaves the system\'s alone elsewhere (#160)', async () => {
     const themeSource = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
     const mac = process.platform === 'darwin';
+    // Start-up: a saved Theme sets it before any pick. Recorded writes, since on Windows and Linux
+    // the value is the system's default either way.
+    await app.close();
+    writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), theme: 'terminal-dark' }));
+    await launch();
+    expect(await app.evaluate(() => (globalThis as { themeSources?: string[] }).themeSources)).toEqual([mac ? 'dark' : 'system']);
     await pick('terminal-dark');
     await expect.poll(themeSource).toBe(mac ? 'dark' : 'system');
     await pick('framed-sheet');
