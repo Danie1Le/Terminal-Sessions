@@ -13,10 +13,13 @@ export interface Clock {
   now(): number;
 }
 
-/** How long the Indicator stays up before hiding itself when nothing is new (spec #1: 3-5 s). */
+/**
+ * How long the Indicator stays up on its own, so it can be noticed: at start-up, when Needs approval
+ * brings it back, and after an edge change (spec #1: 3-5 s).
+ */
 export const AUTO_HIDE_MS = 4_000;
 
-/** How long the Indicator stays up once the pointer has left it and the Peek (Daniel: 1-2 s, not 3-5). */
+/** How long the Indicator stays up once the pointer has left it and the Peek (owner ruling: 1-2 s). */
 export const LEAVE_HIDE_MS = 1_500;
 
 /** How long the pointer must rest on the Indicator before the Peek opens, so a stray pass doesn't (#4). */
