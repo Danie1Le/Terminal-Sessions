@@ -13,8 +13,14 @@ export interface Clock {
   now(): number;
 }
 
-/** How long the Indicator stays up before hiding itself when nothing is new (spec #1: 3-5 s). */
+/**
+ * How long the Indicator stays up on its own, so it can be noticed: at start-up, when Needs approval
+ * brings it back, and after an edge change (spec #1: 3-5 s).
+ */
 export const AUTO_HIDE_MS = 4_000;
+
+/** How long the Indicator stays up once the pointer has left it and the Peek (owner ruling: 1-2 s). */
+export const LEAVE_HIDE_MS = 1_500;
 
 /** How long the pointer must rest on the Indicator before the Peek opens, so a stray pass doesn't (#4). */
 export const PEEK_OPEN_DELAY_MS = 300;
@@ -356,8 +362,8 @@ export function createOverlay(clock: Clock): Overlay {
     summoned = false;
     closeAt = null;
     peekSession = null;
-    // The Indicator stayed up for the open Peek; it now hides on the usual schedule.
-    if (!pointerInHotZone) hideAt = clock.now() + AUTO_HIDE_MS;
+    // The Indicator stayed up for the open Peek; the pointer has gone, so it hides soon after.
+    if (!pointerInHotZone) hideAt = clock.now() + LEAVE_HIDE_MS;
   }
 
   return {
@@ -371,7 +377,7 @@ export function createOverlay(clock: Clock): Overlay {
         case 'hotZoneLeft':
           if (!pointerInHotZone) break;
           pointerInHotZone = false;
-          hideAt = now + AUTO_HIDE_MS;
+          hideAt = now + LEAVE_HIDE_MS;
           break;
         case 'indicatorEntered':
           pointerOnIndicator = true;
