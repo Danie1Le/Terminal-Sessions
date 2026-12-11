@@ -173,7 +173,16 @@ export interface HooksStatus {
 export interface ConsentQuestions {
   claude: HooksStatus | null;
   codex: HooksStatus | null;
+  /**
+   * Codex hooks in its hooks.json that the window shows until closed, saying to trust them in Codex:
+   * added by a yes in it, or updated at start for where the app is now, which Codex runs only once
+   * trusted again; null when it shows neither.
+   */
+  codexTrust: { status: HooksStatus; why: CodexTrustWhy } | null;
 }
+
+/** Why the consent window says to trust the Codex hooks: just added, or rewritten at start (#149). */
+export type CodexTrustWhy = 'added' | 'updated';
 
 /** What the consent window's preload exposes to its page as `window.consent`. */
 export interface ConsentApi {

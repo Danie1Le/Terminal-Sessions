@@ -1,4 +1,4 @@
-import type { ConsentApi, ConsentQuestions, HooksStatus } from '../shared/ipc';
+import type { CodexTrustWhy, ConsentApi, ConsentQuestions, HooksStatus } from '../shared/ipc';
 import { byId, element } from './element';
 import { hookRows, offUntilAdded } from './hook-rows';
 import { CLAUDE_CODE, CODEX, type HookProviderKey } from '../shared/provider-keys';
@@ -100,13 +100,22 @@ function draw(q: Question, next: HooksStatus) {
 /** Names the question each choice answers only while the footer shows both. */
 const labelChoices = () => (claude.choice.parentElement!.dataset.both = String(!claude.choice.hidden && !codex.choice.hidden));
 
-/** After a Codex yes the window stays open (main), saying where to trust the hooks, until the user closes it. */
-function codexAdded() {
+/** What the window says once the Codex hooks are in hooks.json: added by a yes, or updated at start for where the app is now. */
+const TRUST: Record<CodexTrustWhy, string> = {
+  added: 'Added. Now trust them in Codex: Settings > Hooks (or /hooks in the CLI). Codex runs them only once you do.',
+  updated: 'Updated for where Terminal-Sessions is now. Now trust them again in Codex: Settings > Hooks (or /hooks in the CLI). Codex runs them only once you do.',
+};
+/** Whether the Codex choice shows TRUST and Close, not its question. */
+let trusting = false;
+
+/** After a Codex yes, or an update at start, the window stays open (main), saying where to trust the hooks, until the user closes it. */
+function codexAdded(why: CodexTrustWhy) {
+  trusting = true;
   codex.buttons.forEach((button) => (button.hidden = true));
   const close = byId('codex-close');
   close.hidden = false;
   close.focus();
-  drawStatus(codex.status, null, 'Added. Now trust them in Codex: Settings > Hooks (or /hooks in the CLI). Codex runs them only once you do.');
+  drawStatus(codex.status, null, TRUST[why]);
 }
 
 for (const q of [claude, codex]) {
@@ -117,7 +126,7 @@ for (const q of [claude, codex]) {
       void q.answer(yes).then((next) => {
         draw(q, next);
         if (next.problem !== null) return;
-        if (q === codex && yes) codexAdded();
+        if (q === codex && yes) codexAdded('added');
         else q.choice.hidden = true; // Answered; main closes the window once nothing else is asked.
         labelChoices();
       });
@@ -130,10 +139,26 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') window.close();
 });
 
-/** Draws each question the window asks and doesn't show yet: not drawn, or answered and asked again. */
-const drawQuestions = ({ claude: claudeStatus, codex: codexStatus }: ConsentQuestions) => {
+/**
+ * Draws each question the window asks and doesn't show yet (not drawn, or answered and asked again),
+ * and the Codex trust note while main says to show it: put up, or taken down once they are off.
+ */
+const drawQuestions = ({ claude: claudeStatus, codex: codexStatus, codexTrust }: ConsentQuestions) => {
   if (claudeStatus && claude.choice.hidden) draw(claude, claudeStatus);
   if (codexStatus && codex.choice.hidden) draw(codex, codexStatus);
+  if (codexTrust && !trusting) {
+    draw(codex, codexTrust.status);
+    codexAdded(codexTrust.why);
+    if (codexTrust.why === 'updated' && !claudeStatus) {
+      byId('title').textContent = 'Trust the updated Codex hooks';
+      byId('codex-lede').textContent =
+        'Terminal-Sessions moved or was updated, so it changed its Codex hooks to run it where it is now. Codex runs a changed hook only once you trust it again; until then, Codex sessions show the Status their files tell.';
+    }
+  } else if (!codexTrust && !codexStatus && trusting) {
+    trusting = false;
+    codex.choice.hidden = true;
+    labelChoices();
+  }
 };
 const readQuestions = () => void window.consent.questions().then(drawQuestions);
 window.consent.onAsked(readQuestions);
