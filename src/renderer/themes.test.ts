@@ -134,6 +134,35 @@ describe('Themes (#59)', () => {
   });
 });
 
+// macOS blurs what is behind the Peek (#160): peek.css draws the frame and the sheet at
+// --ts-vibrant of their colour, over a backdrop that may be anything from black to white. Text on
+// them must stay AA over either. The search field's edge is drawn round an opaque field, so its
+// contrast doesn't change.
+const peekCss = readFileSync(join(import.meta.dirname, 'peek.css'), 'utf8');
+
+/** `hex` drawn at `share` (0 to 1) over `backdrop`, as the page composites it. */
+function over(hex: string, share: number, backdrop: string): string {
+  const channel = (colour: string, i: number) => parseInt(colour.slice(1 + i, 3 + i), 16);
+  return `#${[0, 2, 4].map((i) => Math.round(channel(hex, i) * share + channel(backdrop, i) * (1 - share)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+describe('Themes over the macOS blur (#160)', () => {
+  const share = Number(/--ts-vibrant:\s*(\d+)%;/.exec(peekCss)?.[1]) / 100;
+  const onBlur = PAIRS.filter(([fg, bg]) => (bg === 'surface' || bg === 'ground') && fg !== 'control-border');
+  const backdrops = ['#000000', '#ffffff'];
+
+  it('lets some of the blur through', () => {
+    expect(share).toBeGreaterThan(0);
+    expect(share).toBeLessThan(1);
+  });
+
+  describe.each([...themes])('%s', (_id, tokens) => {
+    it.each(onBlur.flatMap((pair) => backdrops.map((backdrop) => [...pair, backdrop] as const)))('%s on %s meets %s:1 (%s) over %s', (fg, bg, minimum, _where, backdrop) => {
+      expect(contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop))).toBeGreaterThanOrEqual(minimum);
+    });
+  });
+});
+
 describe('the contrast arithmetic', () => {
   it('matches known WCAG ratios', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5);
