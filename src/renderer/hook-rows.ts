@@ -1,6 +1,8 @@
+import type { CodexHookEvent } from '../main/codex-hooks';
 import type { InstalledHookEvent } from '../main/hook-adapter';
 import type { Status } from '../overlay/overlay';
 import type { HookEntries } from '../shared/ipc';
+import { CLAUDE_CODE, CODEX, type HookProviderKey } from '../shared/provider-keys';
 import { STATUS_LABEL } from './list-state';
 
 /**
@@ -19,6 +21,16 @@ const MEANINGS: Record<InstalledHookEvent, { status: Status; text: string }> = {
   SessionEnd: { status: 'idle', text: 'Code session forgotten' },
 };
 
+/** The same for Codex's events (#149, codex-hooks.ts): its own dialog answers its Approvals. */
+const CODEX_MEANINGS: Record<CodexHookEvent, { status: Status; text: string }> = {
+  SessionStart: { status: 'idle', text: 'Code session open' },
+  UserPromptSubmit: MEANINGS.UserPromptSubmit,
+  PermissionRequest: { status: 'needs-approval', text: `${STATUS_LABEL['needs-approval']}: answer it in Codex` },
+  Stop: MEANINGS.Stop,
+  SessionEnd: MEANINGS.SessionEnd,
+  Interrupt: { status: 'idle', text: 'Turn stopped: no Done' },
+};
+
 /** One row of the consent screen's list: a hook group, the Status it gives, and what it runs. */
 export interface HookRow {
   event: string;
@@ -32,16 +44,18 @@ export interface HookRow {
 }
 
 /** The rows for `entries`, one per group, drawing exactly what each holds (#7 consent screen). */
-export function hookRows(entries: HookEntries): HookRow[] {
+export function hookRows(entries: HookEntries, provider: HookProviderKey = CLAUDE_CODE): HookRow[] {
+  const meanings: Record<string, { status: Status; text: string }> = provider === CODEX ? CODEX_MEANINGS : MEANINGS;
   return Object.entries(entries).flatMap(([event, groups]) => {
-    const { status, text } = Object.hasOwn(MEANINGS, event) ? MEANINGS[event as InstalledHookEvent] : { status: 'idle' as const, text: '' };
+    const { status, text } = Object.hasOwn(meanings, event) ? meanings[event] : { status: 'idle' as const, text: '' };
     return groups.map((group) => ({
       event,
       label: group.matcher ? `${event} (${group.matcher})` : event,
       status,
       meaning: text,
       // Its arguments (the flag and the channel folder) are in the exact JSON.
-      handlers: group.hooks.map((handler) => `runs ${handler.command}, at most ${handler.timeout} s`),
+      // A Codex line's program is its first word, which commandWindows double-quotes (codexCommand refuses a `"` in it).
+      handlers: group.hooks.map((handler) => `runs ${handler.commandWindows?.match(/^"([^"]*)"/)?.[1] ?? handler.command}, at most ${handler.timeout} s`),
     }));
   });
 }

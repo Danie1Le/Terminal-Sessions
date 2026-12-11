@@ -26,6 +26,16 @@
         <p id="hooks-status" class="status" role="status" aria-live="polite"></p>
       </section>
       <section>
+        <div class="switch-row">
+          <div>
+            <h2 id="codex-hooks-label">Codex Status</h2>
+            <p id="codex-hooks-help" class="help">Codex hooks in <code id="codex-hooks-file"></code>. Codex runs them only once you trust them under its Settings &gt; Hooks (or <code>/hooks</code>), and again after Terminal-Sessions moves or updates. Off removes exactly the entries Terminal-Sessions added.</p>
+          </div>
+          <button id="codex-hooks" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="codex-hooks-label" aria-describedby="codex-hooks-help codex-hooks-status" disabled></button>
+        </div>
+        <p id="codex-hooks-status" class="status" role="status" aria-live="polite"></p>
+      </section>
+      <section>
         <h2 id="theme-label">Theme</h2>
         <p id="theme-help" class="help">Colours and type for the Peek, the Done card and Settings. Orange, white and blue mean the same Status in each.</p>
         <!-- Each choice shows a corner of its Theme: its frame, sheet and type, with the Status dots that never change. -->

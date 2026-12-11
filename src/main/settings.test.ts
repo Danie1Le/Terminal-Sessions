@@ -21,7 +21,7 @@ let dir: string;
 let file: string;
 
 /** A fresh install's settings. */
-const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, claudeHookEvents: null, theme: 'ink-ledger', lastFolder: null };
+const defaults: Settings = { edge: 'right', launchAtLogin: true, hotkey: 'CommandOrControl+Shift+Space', claudeHooks: null, claudeHookEvents: null, codexHooks: null, codexHookEvents: null, theme: 'ink-ledger', lastFolder: null };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ts-settings-'));
@@ -92,6 +92,16 @@ describe('reading settings', () => {
   it.each(['"true"', '1', '{}'])('has not asked about Claude Code hooks when the saved choice is %s, not a boolean', (value) => {
     writeFileSync(file, `{"claudeHooks": ${value}}`);
     expect(readSettings(file).claudeHooks).toBeNull();
+  });
+
+  it('reads back the Codex hooks choice and its events (#149), and has not asked for anything else', () => {
+    writeSettings(file, { codexHooks: false });
+    expect(readSettings(file)).toEqual({ ...defaults, codexHooks: false });
+    writeSettings(file, { codexHooks: true, codexHookEvents: ['Stop'] });
+    expect(readSettings(file)).toEqual({ ...defaults, codexHooks: true, codexHookEvents: ['Stop'] });
+
+    writeFileSync(file, '{"codexHooks": "true", "codexHookEvents": [1]}');
+    expect(readSettings(file)).toEqual(defaults);
   });
 
   it('reads back the hook events a yes covered, and none for anything but a list of names (#62)', () => {

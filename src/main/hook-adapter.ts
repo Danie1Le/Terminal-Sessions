@@ -1,5 +1,5 @@
 /**
- * The hook adapter (spec #1): turns one Claude Code hook payload into an Overlay event for the Code
+ * The hook adapter (spec #1): turns one Claude Code or Codex (#149) hook payload into an Overlay event for the Code
  * session it came from, keyed by its `session_id`: a Status event, or the Code session ending. Pure
  * and tolerant: hook payloads can change between Claude Code versions, so unknown events and fields
  * are ignored and anything malformed yields null instead of throwing
@@ -55,6 +55,9 @@ export function eventFromHook(hook: unknown): HookEvent | null {
     case 'StopFailure':
       // The turn ended on an API error (rate limit, expired sign-in) and no Stop follows; there is no reply to announce.
       return report('done');
+    case 'Interrupt':
+      // Codex (#149): the user stopped the turn, so no Stop follows and there is no reply to announce.
+      return report('idle');
     case 'PermissionRequest':
       // An Approval waits now (#63): in `claude -p` no Notification follows, so this is the only sign.
       return report('needs-approval');

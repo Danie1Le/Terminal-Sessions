@@ -1,6 +1,6 @@
 /**
- * The forwarder our Claude Code command hooks run (#65, ADR 0003): the app's own executable started
- * with HOOK_FLAG. Claude Code hands it the whole hook payload on stdin (the prompt, tool input and
+ * The forwarder our Claude Code and Codex (#149) command hooks run (#65, ADR 0003): the app's own executable started
+ * with HOOK_FLAG. The Provider hands it the whole hook payload on stdin (the prompt, tool input and
  * output, the reply); it keeps only what Status needs, seals it, and sends it to the running app
  * over its hook channel (hook-channel.ts). It never fails, and holds up the Code session only
  * briefly: when the app isn't running (Quit deletes the key) it finds no key and is done at once,
@@ -19,9 +19,15 @@ import { alwaysRule, approvalOutput, APPROVAL_WAIT_MS, REASON_MAX, ruleText, too
 import type { ApprovalField, StatusField } from '../shared/hook-fields';
 import { isTerminalEntrypoint } from '../shared/entrypoint';
 import { isObject } from '../shared/is-object';
+import { CLAUDE_CODE } from '../shared/provider-keys';
 
 /** The argument that makes the app's executable act as the forwarder; the channel folder follows it. */
 export const HOOK_FLAG = '--terminal-sessions-hook';
+/**
+ * The argument naming the Provider whose hook entry ran the forwarder (#149); its key follows. Entries
+ * without it are Claude Code's, as every version before Codex hooks installed them.
+ */
+export const PROVIDER_FLAG = '--provider';
 /** How long the forwarder waits for the app's channel to answer the connection. */
 export const CONNECT_TIMEOUT_MS = 500;
 /**
@@ -52,11 +58,14 @@ export function forwarderCommand(execPath: string, entryScript: string | null, d
   return { command: execPath, args: [...(entryScript ? [entryScript] : []), HOOK_FLAG, dir] };
 }
 
-/** The channel folder in a forwarder's command line, or null if it has none. */
-export function channelFolderOf(argv: string[]): string | null {
-  const at = argv.indexOf(HOOK_FLAG);
+/** What follows `flag` in a forwarder's command line, or null if nothing does. */
+function argAfter(argv: string[], flag: string): string | null {
+  const at = argv.indexOf(flag);
   return at >= 0 && at + 1 < argv.length ? argv[at + 1] : null;
 }
+
+/** The channel folder in a forwarder's command line, or null if it has none. */
+export const channelFolderOf = (argv: string[]): string | null => argAfter(argv, HOOK_FLAG);
 
 /**
  * The forwarder's whole run (main.ts calls it for HOOK_FLAG, before anything else starts): reads the
@@ -67,13 +76,15 @@ export function channelFolderOf(argv: string[]): string | null {
  */
 export async function runForwarder(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const dir = channelFolderOf(argv);
+  const provider = argAfter(argv, PROVIDER_FLAG) ?? CLAUDE_CODE;
   const input = readInput();
   const hook = dir && input !== null ? parsed(input) : null;
-  // Only a session run in a terminal is answered from the Peek, so another's is never held (#63 ruling).
+  // Only a Claude Code session run in a terminal is answered from the Peek, so another's is never
+  // held (#63 ruling). Codex's own dialog answers its Approvals (#149): its hook only reports them.
   const entrypoint = env[ENTRYPOINT_ENV];
-  const approval = hook?.hook_event_name === 'PermissionRequest' && (entrypoint === undefined || isTerminalEntrypoint(entrypoint));
+  const approval = provider === CLAUDE_CODE && hook?.hook_event_name === 'PermissionRequest' && (entrypoint === undefined || isTerminalEntrypoint(entrypoint));
   print(approval ? await askApproval(hook, dir!, env) : '{}');
-  if (dir && input !== null && !approval) await forwardHook(input, dir);
+  if (dir && input !== null && !approval) await forwardHook(input, dir, provider);
 }
 
 /** Writes `text` to stdout, for Claude Code to read. */
@@ -130,7 +141,7 @@ const present = <K extends string>(fields: Record<K, string | undefined>) =>
 export function statusFields(hook: unknown, env: NodeJS.ProcessEnv = process.env): Partial<Record<StatusField, string>> | null {
   if (!isObject(hook)) return null;
   const text = (value: unknown) => (typeof value === 'string' ? value.slice(0, FIELD_MAX) : undefined);
-  return present<StatusField>({
+  return present<Exclude<StatusField, 'provider'>>({ // The provider is the command line's (forwardHook).
     session_id: text(hook.session_id),
     hook_event_name: text(hook.hook_event_name),
     notification_type: text(hook.notification_type),
@@ -172,6 +183,7 @@ function approvalFields(hook: Record<string, unknown>, rule: PermissionRule | nu
       entrypoint: typeof entrypoint === 'string' ? entrypoint.slice(0, 64) : undefined,
       nonce,
     }),
+    provider: CLAUDE_CODE, // Only Claude Code's Approvals are asked (runForwarder).
   };
 }
 
@@ -230,7 +242,7 @@ export function askApproval(hook: Record<string, unknown>, dir: string, env: Nod
  * `dir`. Resolves once it is sent, or as soon as it can't be (no app, a malformed payload, a channel
  * that doesn't answer); never rejects.
  */
-export function forwardHook(input: string, dir: string): Promise<void> {
+export function forwardHook(input: string, dir: string, provider = CLAUDE_CODE): Promise<void> {
   const key = readKey(dir); // None: the app has never run with this folder.
   if (!key) return Promise.resolve();
   let fields: Record<string, string> | null;
@@ -256,7 +268,7 @@ export function forwardHook(input: string, dir: string): Promise<void> {
     // of an app that crashed) holds it until the deadline. An error means no app.
     socket.on('connect', () => {
       clearTimeout(connecting);
-      socket.end(seal(key, { hook: fields }), done);
+      socket.end(seal(key, { hook: { ...fields, provider: provider.slice(0, FIELD_MAX) } }), done);
     });
     socket.on('close', done);
     socket.on('error', done);
