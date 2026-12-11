@@ -1211,7 +1211,7 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
   const index = join(codexDir, 'session_index.jsonl');
   const DONE = { id: '0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01', title: 'Invoice webhook retries', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-03-0193f2a0-7c1e-7a10-9b2c-3d4e5f601a01.jsonl') };
   const WORKING = { id: '0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02', title: 'Why does the sync test flake on CI?', file: join(sessions, '2026', '12', '08', 'rollout-2026-12-08T10-40-15-0193f2b4-1d2e-7f30-8a4b-5c6d7e8f9b02.jsonl') };
-  const COLD = { title: 'Summarise the open TODOs in src/', file: join(sessions, '2026', '11', '28', 'rollout-2026-11-28T16-05-44-0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03.jsonl') };
+  const COLD = { id: '0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03', title: 'Summarise the open TODOs in src/', file: join(sessions, '2026', '11', '28', 'rollout-2026-11-28T16-05-44-0193c8e1-5a6b-7c70-9d8e-0f1a2b3c4d03.jsonl') };
   const SUBAGENT = join(sessions, '2026', '12', '08', 'rollout-2026-12-08T09-12-08-0193f2a9-2b3c-7d40-a5b6-c7d8e9f0a104.jsonl');
   const BROKEN = join(sessions, '2026', '12', '09', 'rollout-2026-12-09T08-00-00-0193f300-0000-7000-8000-00000000000e.jsonl.zst');
   /** Each row as the user reads it: mark, title, where, Status and any note. */
@@ -1251,7 +1251,7 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
   afterAll(async () => {
     // Their rows go next, but the overlay would track their Status for 30 minutes: forget it while
     // Codex still lists them, as only Codex's own hooks may speak for its threads (#149).
-    await forgetStatusesOf('codex', WORKING.id, DONE.id);
+    await forgetStatusesOf('codex', WORKING.id, DONE.id, COLD.id);
     rmSync(sessions, { recursive: true, force: true });
     rmSync(index, { force: true });
   });
@@ -1327,6 +1327,9 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     const codexHook = (payload: object, id = DONE.id) => runHook({ session_id: id, turn_id: 'turn-x', cwd: 'C:\\work\\billing-api', model: 'gpt-5', ...payload }, userData, {}, 'codex');
     const statusOf = async (title: string) => (await rows()).find((row) => row.title === title)?.status;
     await hoverIndicatorUntilPeekOpens();
+    // Codex's events count only for threads it lists, so wait for this one to be listed.
+    await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBeDefined();
+    await expect.poll(() => statusOf(COLD.title), { timeout: 5_000 }).toBeDefined();
 
     await codexHook({ hook_event_name: 'UserPromptSubmit', prompt: 'private' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('working');
@@ -1336,22 +1339,46 @@ describe('Codex threads in the Peek (#133)', SEQUENTIAL, () => {
     expect([ask.code, ask.stdout.trim()]).toEqual([0, '{}']);
     expect(ask.ms).toBeLessThan(3_000);
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('needs-approval');
+    await expect.poll(() => indicator().getAttribute('data-status'), { timeout: 2_000 }).toBe('needs-approval');
 
-    // No cross-firing: Codex's entry speaks for no Claude Code session, nor one Codex doesn't list.
+    // No cross-firing, each sent where it would change what shows: Codex's entry speaks for no Claude
+    // Code session, and Claude Code's for no Codex one. Events are heard in order, so once the last
+    // one, for COLD, shows, the two before it were heard too.
     const spike = await statusOf('Review the spike #2 write-up');
-    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Not yours.' }, '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22');
-    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Nobody’s.' }, '0193ffff-0000-7000-8000-00000000dead');
+    expect(spike).not.toBe('working');
+    await codexHook({ hook_event_name: 'UserPromptSubmit' }, '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22');
+    await runHook({ session_id: DONE.id, hook_event_name: 'Stop', cwd: 'C:\\work\\billing-api', last_assistant_message: 'Not Codex’s.' }, userData);
+    await codexHook({ hook_event_name: 'UserPromptSubmit' }, COLD.id);
+    await expect.poll(() => statusOf(COLD.title), { timeout: 5_000 }).toBe('working');
+    expect(await statusOf('Review the spike #2 write-up')).toBe(spike);
+    expect(await statusOf(DONE.title)).toBe('needs-approval');
+
     await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Published v2.' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('done');
-    expect(await statusOf('Review the spike #2 write-up')).toBe(spike);
-
     await codexHook({ hook_event_name: 'UserPromptSubmit' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('working');
     await codexHook({ hook_event_name: 'Interrupt' });
     await expect.poll(() => statusOf(DONE.title), { timeout: 5_000 }).toBe('idle');
     await pressInPeek('Escape');
     await expect.poll(peekVisible, { timeout: 2_000 }).toBe(false);
-    // Any Done card from the Stop goes before the next test looks for none.
+
+    // Nor for a session no Provider lists: its Stop would put up a card of its own before DONE's does.
+    await page.evaluate(() => {
+      const names: string[] = [];
+      const watch = new MutationObserver(() => names.push(document.querySelector('#card .card-name')?.textContent ?? ''));
+      watch.observe(document.querySelector('#card')!, { subtree: true, childList: true, characterData: true, attributes: true });
+      Object.assign(globalThis, { cardNames: names, cardWatch: watch });
+    });
+    await codexHook({ hook_event_name: 'Stop', cwd: 'C:\\work\\nobody', last_assistant_message: 'Nobody’s.' }, '0193ffff-0000-7000-8000-00000000dead');
+    await codexHook({ hook_event_name: 'Stop', last_assistant_message: 'Published v3.' });
+    await expect.poll(() => card().locator('.card-name').textContent(), { timeout: 3_000 }).toBe('billing-api');
+    const seen = await page.evaluate(() => {
+      const { cardNames, cardWatch } = globalThis as unknown as { cardNames: string[]; cardWatch: MutationObserver };
+      cardWatch.disconnect();
+      return cardNames;
+    });
+    expect(seen).not.toContain('nobody');
+    // The card goes before the next test looks for none.
     await expect.poll(() => card().getAttribute('data-state'), { timeout: 10_000 }).toBe('hidden');
   });
 
