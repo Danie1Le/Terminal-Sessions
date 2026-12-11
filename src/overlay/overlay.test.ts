@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AUTO_HIDE_MS,
   CARD_MS,
+  LEAVE_HIDE_MS,
   PEEK_CLOSE_GRACE_MS,
   PEEK_OPEN_DELAY_MS,
   CODE_SESSION_EXPIRY_MS,
@@ -107,17 +108,17 @@ describe('Hot-zone reveal', () => {
     expect(overlay.view().indicator).toBe('visible');
   });
 
-  it('hides the Indicator 3-5 s after the pointer leaves the hot zone', () => {
+  it('hides the Indicator 1-2 s after the pointer leaves the hot zone', () => {
     const { clock, overlay } = hiddenOverlay();
     overlay.dispatch({ type: 'hotZoneEntered' });
     clock.advance(10_000);
     overlay.dispatch({ type: 'hotZoneLeft' });
 
-    clock.advance(2_999);
+    clock.advance(999);
     overlay.dispatch({ type: 'tick' });
     expect(overlay.view().indicator).toBe('visible');
 
-    clock.advance(2_001);
+    clock.advance(1_001);
     overlay.dispatch({ type: 'tick' });
     expect(overlay.view().indicator).toBe('hidden');
   });
@@ -579,14 +580,14 @@ describe('Hotkey (#5)', () => {
     expect(overlay.view().peek).toBe('closed');
   });
 
-  it('closes the Peek when pressed again, and the Indicator hides on the usual schedule', () => {
+  it('closes the Peek when pressed again, and the Indicator hides soon after', () => {
     const { clock, overlay } = hiddenOverlay();
     summon(overlay);
 
     overlay.dispatch({ type: 'hotkeyPressed' });
     expect(overlay.view().peek).toBe('closed');
 
-    clock.advance(AUTO_HIDE_MS - 1);
+    clock.advance(LEAVE_HIDE_MS - 1);
     overlay.dispatch({ type: 'tick' });
     expect(overlay.view().indicator).toBe('visible');
     clock.advance(1);

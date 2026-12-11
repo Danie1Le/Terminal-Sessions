@@ -110,7 +110,7 @@ The main process polls the cursor position for hover; the smoke test feeds it a 
 
 - The Indicator shows at the right edge on a fresh install, vertically centered, then hides after about 4 s.
 - Tray ▸ Position ▸ Left moves it (and the hot zone) to the left edge at once and shows it there; the Peek then opens to its right. Right moves it back, the Peek opening to its left. The choice survives a restart (saved in `settings.json` in the app's userData folder).
-- Touching that screen edge with the mouse brings it back; it hides about 4 s after the mouse moves away.
+- Touching that screen edge with the mouse brings it back; it hides about 1.5 s after the mouse moves away.
 - Clicks anywhere else, including on the edge strip and just inside the dots (toward the screen centre), reach the app underneath.
 - The app you were typing in keeps keyboard focus throughout.
 - No taskbar / Dock entry and nothing in Alt-Tab / Cmd-Tab; the tray / menu-bar icon's Quit closes the app.
@@ -133,7 +133,7 @@ With the hooks set up, in a Code session on this computer:
 - With two Code sessions, one waiting on an Approval and one Done, the dots are blue.
 - In a terminal Code session, ask for something that needs an Approval, then open it in the Peek: its panel shows the tool and input. Allow, Deny or Always in this project answers the terminal; answering in the terminal instead clears the panel.
 - Quit the app and send a prompt: the Code session carries on as usual, with no delay and no hook error. Start the app again: the next prompt colors the dots.
-- When a reply finishes, rest the pointer on its card: the Peek opens on that Code session's thread, which reads its Done. Move away: the Peek closes, the Indicator hides after about 4 s, and touching the edge shows the dots without white; resting on them opens the Peek on the list, not the thread.
+- When a reply finishes, rest the pointer on its card: the Peek opens on that Code session's thread, which reads its Done. Move away: the Peek closes, the Indicator hides after about 1.5 s, and touching the edge shows the dots without white; resting on them opens the Peek on the list, not the thread.
 
 The hotkey (#5), by hand:
 

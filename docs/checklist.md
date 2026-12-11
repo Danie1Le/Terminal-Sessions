@@ -28,7 +28,7 @@ Out of scope: #11's "sign-in persists". The Peek no longer embeds claude.ai (#54
 | # | Behaviour | How to check | Result |
 | --- | --- | --- | --- |
 | I1 | The Indicator sits at the right edge, centred in the work area | Fresh install: the dots are on the right edge, halfway down. | Pass, scripted |
-| I2 | It hides about 4 s after start; the edge brings it back; it hides ~4 s after leaving | Watch it go; touch the right edge; move away and time it. | Pass, scripted (3.9 s) |
+| I2 | It hides about 4 s after start; the edge brings it back; it hides ~1.5 s after leaving | Watch it go; touch the right edge; move away and time it. | Pass, unit-tested (1.5 s after leaving); re-time on a real screen |
 | I3 | A quick pass over the dots doesn't open the Peek; resting ~300 ms does, without taking focus | Sweep across the dots, then rest on them while typing in another app: the Peek opens and your typing still goes to that app. | Pass, scripted with the app's test pointer; the foreground window stayed the same |
 | P1 | The Peek turns fully opaque while hovered | Rest the pointer in the Peek. | Pass, scripted |
 | P2 | Moving out closes the Peek; resting on the dots opens it again on the list | | Pass, scripted |
