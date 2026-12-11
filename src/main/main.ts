@@ -21,7 +21,7 @@ import { folderProblem, normalFolder } from './folder-choice';
 import { createApprovals } from './approvals';
 import { approvalWiring } from './approval-wiring';
 import { codexHooksFile, codexInstaller } from './codex-hooks';
-import { CODEX_CHOICE, createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
+import { CLAUDE_CHOICE, CODEX_CHOICE, createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
 import { claudeInstaller, claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
 import { forwarderCommand, HOOK_FLAG, runForwarder } from './hook-forwarder';
@@ -329,6 +329,7 @@ else app.whenReady().then(() => {
   const hookChoice = createHookChoice({
     file: claudeSettingsFile(process.env, homedir()),
     installer: claudeInstaller(forwarder),
+    keys: CLAUDE_CHOICE,
     saved: settings.claudeHooks,
     savedEvents: settings.claudeHookEvents,
     save: (changes) => writeSettings(settingsFile, changes),

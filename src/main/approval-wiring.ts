@@ -29,7 +29,10 @@ export function approvalWiring({ approvals, listed, providerOf, dispatch }: Appr
    * Whether `hook`'s event may speak for session `id` (#149, no cross-firing): only if the Provider
    * whose entry ran it lists the session, so another tool's Claude-shaped event can't land on the
    * wrong row. A Claude Code event may also come for a session no Provider lists yet: its
-   * SessionStart, and often its first prompt, come before its transcript does (#62).
+   * SessionStart, and often its first prompt, come before its transcript does (#62), and a quick
+   * first turn's Stop can beat the list's next read of it, so every event is kept, not just those two.
+   * The cost: another tool that runs our Claude Code entry (research 0004) can set a Status, and a
+   * Done card, for its own session; never an Approval, which needs a listed terminal session.
    */
   function fromItsProvider(id: string, hook: Record<string, unknown>) {
     const tag = taggedFor(hook);

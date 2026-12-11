@@ -27,14 +27,14 @@ export interface HookChoiceDeps {
   file: string;
   /** What goes in it, running this app as the forwarder (#65): claudeInstaller or codexInstaller. */
   installer: HookInstaller;
-  /** Where the choice is saved; Claude Code's unless given. */
-  keys?: SavedChoice;
+  /** Where the choice is saved: CLAUDE_CHOICE or CODEX_CHOICE, so one Provider's answer never lands on the other's. */
+  keys: SavedChoice;
   /** The choice saved so far; null until the consent screen is answered. */
   saved: boolean | null;
-  /** The hook events the saved yes covered (Settings.claudeHookEvents); null: a yes from before #62 (`keys.before`). */
+  /** The hook events the saved yes covered (the setting at `keys.events`); null: a yes saved with no list (`keys.before`). */
   savedEvents?: string[] | null;
   /** Saves a new choice to the app's settings; false if it couldn't. */
-  save(changes: Partial<Settings>): boolean;
+  save(changes: Partial<Pick<Settings, SavedChoice['on'] | SavedChoice['events']>>): boolean;
   /** Told each time a failed start-up update starts or stops standing (null), so the tray can say so. */
   onStartupProblem?(problem: string | null): void;
   /** Where a start-up change worth knowing about is logged. */
@@ -47,17 +47,18 @@ export interface HookChoiceDeps {
  */
 export type ConsentAsk = 'first-run' | 'new-events' | 'peek';
 
-/** Shown when the Claude Code settings agree with a choice the app's own settings couldn't keep. */
+/** Shown when the Provider's hooks file agrees with a choice the app's own settings couldn't keep. */
 const UNSAVED = "Couldn't save this choice in Terminal-Sessions' settings; it applies until the app quits.";
 
 /**
- * The user's yes or no to Terminal-Sessions' Claude Code hooks (#7), shared by the first-run consent
- * screen and Settings. The choice is saved only once the Claude Code settings file agrees with it,
- * so a file that can't be changed leaves the choice where it was, with the reason in `problem`.
+ * The user's yes or no to one Provider's Terminal-Sessions hooks: Claude Code's (#7) or Codex's
+ * (#149), shared by the first-run consent screen and Settings. The choice is saved only once the
+ * Provider's hooks file agrees with it, so a file that can't be changed leaves the choice where it
+ * was, with the reason in `problem`.
  * Its status shows what the file holds, read afresh each time, so Settings is right after entries
  * were taken out by hand or by `--remove-hooks` (#47 review).
  */
-export function createHookChoice({ file, installer, keys = CLAUDE_CHOICE, saved, savedEvents = null, save, onStartupProblem, log = console.info }: HookChoiceDeps) {
+export function createHookChoice({ file, installer, keys, saved, savedEvents = null, save, onStartupProblem, log = console.info }: HookChoiceDeps) {
   let on = saved;
   let agreed = savedEvents ?? keys.before;
   /**
