@@ -27,8 +27,7 @@ const FRAME_MS = 16;
  * app; only the hotkey (#5) focuses it. What happens in it (focus, Esc) is reported to `dispatch` as
  * Overlay events; main.ts hit-tests the pointer against the same placement. `place` moves it to
  * another edge or display while it is closed (#18, #10). `showSessions` draws the latest list, `showApprovals` the Approvals waiting (#63).
- * `isPage` tells its page's IPC apart from any other page's. Its page starts in `theme` (#59);
- * `matchBlur` matches the macOS blur's material to a Theme picked later (#160).
+ * `isPage` tells its page's IPC apart from any other page's. Its page starts in `theme` (#59).
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void, theme: Theme) {
   let current = initial;
@@ -45,7 +44,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     fullscreenable: false,
     // Windows: a tool window stays out of Alt-Tab (spec #1, story 34).
     ...(process.platform === 'win32' && { type: 'toolbar' }),
-    ...peekVibrancy(process.platform, theme),
+    ...peekVibrancy(process.platform),
     webPreferences: { preload: path.join(__dirname, 'peek-preload.js'), additionalArguments: themeArgs(theme), ...SANDBOXED },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
@@ -189,14 +188,8 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     win.setBounds(placement.peek);
   }
 
-  /** Matches the macOS blur's material to `next`'s scheme (#160); main pins the app's appearance, the page re-themes itself. */
-  function matchBlur(next: Theme) {
-    const { vibrancy } = peekVibrancy(process.platform, next);
-    if (vibrancy && !win.isDestroyed()) win.setVibrancy(vibrancy);
-  }
-
   const isPage = isPageOf(() => win);
 
   // The window itself: the parent the folder dialog opens over (#64).
-  return { window: win, webContents: win.webContents, render, place, focus, showSessions, showApprovals, matchBlur, isPage };
+  return { window: win, webContents: win.webContents, render, place, focus, showSessions, showApprovals, isPage };
 }

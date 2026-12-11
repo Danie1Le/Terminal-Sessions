@@ -106,7 +106,6 @@ else app.whenReady().then(() => {
     indicator.webContents.send(IPC.theme, chosen);
     peek.webContents.send(IPC.theme, chosen);
     nativeTheme.themeSource = appAppearance(process.platform, chosen);
-    peek.matchBlur(chosen);
     settingsWindow.send(IPC.theme, chosen);
     writeSettings(settingsFile, { theme: chosen });
   });

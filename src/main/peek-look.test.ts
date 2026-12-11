@@ -2,20 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { appAppearance, peekOpacity, peekVibrancy } from './peek-look';
 
 describe('the Peek window on macOS blurs what is behind it (#160)', () => {
-  it('asks macOS for a dark material in the dark Theme, a light one in the light Themes, kept on while another app is active', () => {
-    expect(peekVibrancy('darwin', 'terminal-dark')).toEqual({ vibrancy: 'hud', visualEffectState: 'active' });
-    expect(peekVibrancy('darwin', 'ink-ledger')).toEqual({ vibrancy: 'popover', visualEffectState: 'active' });
-    expect(peekVibrancy('darwin', 'framed-sheet')).toEqual({ vibrancy: 'popover', visualEffectState: 'active' });
+  it('asks macOS for the HUD material, kept on while another app is active', () => {
+    expect(peekVibrancy('darwin')).toEqual({ vibrancy: 'hud', visualEffectState: 'active' });
   });
 
   it('asks for none on Windows and Linux', () => {
-    expect(peekVibrancy('win32', 'terminal-dark')).toEqual({});
-    expect(peekVibrancy('linux', 'ink-ledger')).toEqual({});
+    expect(peekVibrancy('win32')).toEqual({});
+    expect(peekVibrancy('linux')).toEqual({});
   });
 });
 
 describe('the app appearance the material follows (#160)', () => {
-  it('is the Theme\'s scheme on macOS, so the material is dark or light with the Theme, not the system', () => {
+  it('is the Theme\'s scheme on macOS, so the HUD material is dark or light with the Theme, not the system', () => {
     expect(appAppearance('darwin', 'terminal-dark')).toBe('dark');
     expect(appAppearance('darwin', 'ink-ledger')).toBe('light');
     expect(appAppearance('darwin', 'framed-sheet')).toBe('light');

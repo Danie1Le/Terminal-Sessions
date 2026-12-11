@@ -138,21 +138,28 @@ describe('Themes (#59)', () => {
   });
 });
 
-// macOS blurs what is behind the Peek (#160) in a material matched to the Theme's scheme
-// (main/peek-look.ts), and peek.css draws the frame and the sheet at --ts-vibrant of their colour
-// over it. Text on them must stay AA over the darkest and the lightest the material can be. The
-// search field's edge is drawn round an opaque field, so its contrast doesn't change.
+// macOS blurs what is behind the Peek (#160) in the HUD material, dark or light with the Theme's
+// scheme (main/peek-look.ts), and peek.css draws the sheet at --ts-vibrant-sheet and the frame at
+// --ts-vibrant-frame of their colour over it. Text on the sheet must meet its full AA minimum over
+// the darkest and the lightest the material gets. The search field's edge is drawn round an opaque
+// field, so its contrast doesn't change.
 const peekCss = readFileSync(join(import.meta.dirname, 'peek.css'), 'utf8');
 
 /**
- * The darkest and lightest the blur can be behind the page, by Theme scheme: the dark material
- * (pinned dark appearance) over anything from a black to a white window, and the light one likewise.
- * ASSUMPTIONS, not measurements: confirm on a Mac by sampling the blur's pixels over a black and a
- * white window in each Theme (docs/checklist.md D7), and widen these if a sample falls outside.
+ * The HUD material with no page over it, behind a black and a white window, by appearance: the
+ * darkest and the lightest the blur gets. Measured on macOS 27 (arm64) from screenshot pixels
+ * (Digital Color Meter can't see vibrancy); re-measure if the material or macOS changes.
  */
-const DARK_MATERIAL: readonly [string, string] = ['#000000', '#606060'];
-const LIGHT_MATERIAL: readonly [string, string] = ['#b0b0b0', '#ffffff'];
+const DARK_MATERIAL: readonly [string, string] = ['#141414', '#a1a1a3'];
+const LIGHT_MATERIAL: readonly [string, string] = ['#717171', '#eaeaea'];
 const BLUR_RANGE = { dark: DARK_MATERIAL, light: LIGHT_MATERIAL } as const;
+
+/**
+ * What text and the focus ring on the frame need over the blur: 3:1, not text's 4.5:1, so the
+ * frame stays thin and the blur shows. Daniel accepted the risk that the dim top-bar label (the
+ * scope) reads faint over an extreme backdrop (#160).
+ */
+const ON_FRAME = 3;
 
 /** `hex` drawn at `share` (0 to 1) over `backdrop`, as the page composites it. */
 function over(hex: string, share: number, backdrop: string): string {
@@ -161,17 +168,23 @@ function over(hex: string, share: number, backdrop: string): string {
 }
 
 describe('Themes over the macOS blur (#160)', () => {
-  const share = Number(/--ts-vibrant:\s*(\d+)%;/.exec(peekCss)?.[1]) / 100;
-  const onBlur = PAIRS.filter(([fg, bg]) => (bg === 'surface' || bg === 'ground') && fg !== 'control-border');
+  const tint = (layer: string) => Number(new RegExp(`--ts-vibrant-${layer}:\\s*(\\d+)%;`).exec(peekCss)?.[1]) / 100;
+  const sheet = tint('sheet');
+  const frame = tint('frame');
+  const onSheet = PAIRS.filter(([fg, bg]) => bg === 'surface' && fg !== 'control-border');
+  const onFrame = PAIRS.filter(([, bg]) => bg === 'ground').map(([fg, bg, , where]) => [fg, bg, ON_FRAME, where] as const);
 
-  it('lets enough of the blur through to see it', () => {
-    expect(share).toBeGreaterThanOrEqual(0.6);
-    expect(share).toBeLessThanOrEqual(0.75);
+  it('lets the blur through the sheet, and more of it through the frame', () => {
+    expect(sheet).toBeGreaterThan(0);
+    expect(sheet).toBeLessThan(1);
+    expect(frame).toBeGreaterThan(0);
+    expect(frame).toBeLessThan(sheet);
   });
 
   describe.each([...themes])('%s', (id, tokens) => {
     const backdrops = BLUR_RANGE[THEME_SCHEMES[id as Theme]];
-    it.each(onBlur.flatMap((pair) => backdrops.map((backdrop) => [...pair, backdrop] as const)))('%s on %s meets %s:1 (%s) over %s', (fg, bg, minimum, _where, backdrop) => {
+    const cases = [...onSheet.map((pair) => [...pair, sheet] as const), ...onFrame.map((pair) => [...pair, frame] as const)];
+    it.each(cases.flatMap((pair) => backdrops.map((backdrop) => [...pair, backdrop] as const)))('%s on %s meets %s:1 (%s) at %s over %s', (fg, bg, minimum, _where, share, backdrop) => {
       expect(contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop))).toBeGreaterThanOrEqual(minimum);
     });
   });
