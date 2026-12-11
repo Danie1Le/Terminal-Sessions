@@ -3941,12 +3941,14 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     writeFileSync(claudeFile, before62);
     writeFileSync(join(oldData, 'settings.json'), JSON.stringify({ claudeHooks: true }));
   });
+  // Each copy is killed if its close hangs, as one did on the macOS runner (after its consent window
+  // had closed): a copy left running holds the single-instance lock, and the next one quits at start.
   afterAll(async () => {
-    await old?.close();
+    if (old) await closeOrKill(old);
     rmSync(oldData, { recursive: true, force: true });
     if (claudeBefore === null) rmSync(claudeFile, { force: true });
     else writeFileSync(claudeFile, claudeBefore);
-  });
+  }, 30_000);
 
   it('asks about only the new SessionStart and PermissionRequest entries, writing nothing; Not now changes nothing', async () => {
     old = await launchCopy(oldData);
@@ -3969,10 +3971,10 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   });
 
   it('asks again next start; quitting while it asks is no answer, and closing it is Not now', async () => {
-    await old!.close();
+    await closeOrKill(old!);
     old = await launchCopy(oldData);
     await windowOf(old, 'consent.html');
-    await old.close(); // Quit with it open.
+    await closeOrKill(old); // Quit with it open.
     expect(readFileSync(claudeFile, 'utf8')).toBe(before62);
 
     old = await launchCopy(oldData);
@@ -3984,7 +3986,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   });
 
   it('Add adds just SessionStart and PermissionRequest, leaves every other hook as it was, and is not asked again', async () => {
-    await old!.close();
+    await closeOrKill(old!);
     old = await launchCopy(oldData);
     const consent = await windowOf(old, 'consent.html');
     await expect.poll(() => consent.locator('#accept').isEnabled()).toBe(true);
@@ -3999,7 +4001,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
     expect(existsSync(`${claudeFile}.terminal-sessions-backup`)).toBe(true);
     expect(saved().claudeHookEvents).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PostToolUse', 'SessionEnd']);
 
-    await old.close();
+    await closeOrKill(old);
     old = await launchCopy(oldData);
     await windowOf(old, 'indicator.html');
     await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -4007,7 +4009,7 @@ describe('Hook events a newer version adds (#62)', SEQUENTIAL, () => {
   });
 
   it('after a yes from #62, asks about PermissionRequest alone (#63); Not now leaves Approvals off and writes nothing', async () => {
-    await old!.close();
+    await closeOrKill(old!);
     const settings = JSON.parse(readFileSync(claudeFile, 'utf8'));
     delete settings.hooks.PermissionRequest;
     const since62 = `${JSON.stringify(settings, null, 2)}\n`;
