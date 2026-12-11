@@ -4300,9 +4300,11 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     await expect.poll(themeSource).toBe(mac ? 'light' : 'system');
   });
 
-  // The sheet's spread shadow paints the frame; it once covered the top bar's text (brand and scope) at
-  // --ts-vibrant-frame of the ground colour. Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing
-  // data-vibrant draws the macOS look on any platform, so this fails on Windows without the fix too.
+  // The sheet's spread shadow paints the frame; it once covered the top bar's text (brand and scope).
+  // Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing data-vibrant draws the macOS
+  // look on any platform, so this fails on Windows without the fix too. The frame is drawn opaque
+  // here: at its thin tint, text under it still shows, and captures differ by platform (macOS
+  // premultiplies the frame's alpha), so only a solid frame tells over from under.
   it.each(['brand', 'scope'])('keeps the top bar\'s %s text above the frame in the macOS look (#160)', async (cls) => {
     await pick('ink-ledger');
     await hoverIndicatorUntilPeekOpens();
@@ -4312,15 +4314,17 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     await cdp.send('Emulation.setEmulatedMedia', { features: [off('prefers-reduced-transparency'), off('prefers-contrast')] });
     const wasVibrant = await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'));
     try {
-      await peekPage().evaluate(() => document.documentElement.setAttribute('data-vibrant', ''));
+      await peekPage().evaluate(() => {
+        document.documentElement.setAttribute('data-vibrant', '');
+        document.documentElement.style.setProperty('--ts-vibrant-frame', '100%');
+      });
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
       const box = await peekPage().evaluate((cls) => {
         const r = document.querySelector(`.${cls}`)!.getBoundingClientRect();
         return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) };
       }, cls);
-      // The most different pixel from the box's corner (the frame). The frame is thin now, so text
-      // under it still shows through: compare with the text pushed under it (the bug's stacking).
-      const reach = () => app.evaluate(async ({ BrowserWindow }, { title, box }) => {
+      // The most different pixel from the box's corner (the frame): text over the frame is far from it, text under it within a few levels.
+      const reach = await app.evaluate(async ({ BrowserWindow }, { title, box }) => {
         const image = await BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.webContents.capturePage(box);
         const bitmap = image.toBitmap();
         let most = 0;
@@ -4329,15 +4333,12 @@ describe('Themes (#59)', SEQUENTIAL, () => {
         }
         return most;
       }, { title: PEEK, box });
-      const above = await reach();
-      await peekPage().evaluate(() => (document.querySelector<HTMLElement>('.topbar')!.style.position = 'static'));
-      await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
-      const under = await reach();
-      await peekPage().evaluate(() => document.querySelector<HTMLElement>('.topbar')!.style.removeProperty('position'));
-      // Over the frame it stands about twice as far off as under it (Windows: 153 vs 70 for the scope); the same when broken.
-      expect(above / Math.max(under, 1), `the ${cls} text stands ${above} levels off the frame, ${under} under it`).toBeGreaterThan(1.5);
+      expect(reach, `the ${cls} text stands ${reach} levels off the frame`).toBeGreaterThan(80);
     } finally {
-      await peekPage().evaluate((was) => document.documentElement.toggleAttribute('data-vibrant', was), wasVibrant);
+      await peekPage().evaluate((was) => {
+        document.documentElement.toggleAttribute('data-vibrant', was);
+        document.documentElement.style.removeProperty('--ts-vibrant-frame');
+      }, wasVibrant);
       await cdp.send('Emulation.setEmulatedMedia', { features: [] });
       await cdp.detach();
     }
