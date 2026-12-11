@@ -133,10 +133,11 @@ export interface HotkeyStatus {
 }
 
 /**
- * Claude Code hook entries by event, in the shape of the `hooks` object of its settings (#7): exec-form
- * command hooks that run the forwarder (#65).
+ * Hook entries by event, in the shape of the `hooks` object of a Provider's hooks file: Claude Code's
+ * settings (#7), exec-form command hooks that run the forwarder (#65), or Codex's hooks.json (#149),
+ * whose command lines a shell runs: `command` through `sh`, `commandWindows` through cmd.exe.
  */
-export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'command'; command: string; args: string[]; timeout: number }[] }[]>;
+export type HookEntries = Record<string, { matcher?: string; hooks: { type: 'command'; command: string; args?: string[]; commandWindows?: string; timeout: number }[] }[]>;
 
 /** Terminal-Sessions' hooks in the user's Claude Code settings, as the consent screen and Settings show them (#7). */
 export interface HooksStatus {
