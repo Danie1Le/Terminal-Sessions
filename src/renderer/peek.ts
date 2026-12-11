@@ -46,6 +46,8 @@ const EMPTY_TAB: Record<Tab, string> = {
 list.tabIndex = -1; // Focus rests here between opens, never by Tab.
 search.maxLength = MAX_QUERY;
 window.peek.onTheme(drawTheme);
+// macOS blurs what is behind the window (main/peek-look.ts); peek.css lets it through (#160).
+document.documentElement.toggleAttribute('data-vibrant', isMac);
 search.title = `Search all sessions (${isMac ? '⌘F' : 'Ctrl+F'})`;
 search.setAttribute('aria-keyshortcuts', isMac ? 'Meta+F' : 'Control+F');
 

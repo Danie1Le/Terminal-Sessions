@@ -4254,6 +4254,72 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     expect(await settings.getByRole('radio', { name: 'Terminal dark' }).isChecked()).toBe(true);
   });
 
+  // macOS: the window blurs what is behind it (vibrancy) and the page lets some of it through; Windows
+  // and Linux stay as they were (#160). The runner has Reduce transparency or Increase contrast on,
+  // so the test turns both off in the page, as a Mac with neither draws it. Opaque with them on is
+  // what the pixel checks above see.
+  it('lets the blur behind the Peek through on macOS only, never stacked on a see-through window (#160)', async () => {
+    await pick('ink-ledger');
+    await hoverIndicatorUntilPeekOpens();
+    await peekPage().waitForTimeout(400); // The slide-in.
+    const cdp = await app.context().newCDPSession(peekPage());
+    const off = (name: string) => ({ name, value: 'no-preference' });
+    await cdp.send('Emulation.setEmulatedMedia', { features: [off('prefers-reduced-transparency'), off('prefers-contrast')] });
+    try {
+      const mac = process.platform === 'darwin';
+      expect(await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'))).toBe(mac);
+      await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      const width = await peekPage().evaluate(() => window.innerWidth);
+      // 92 % of the frame's and the sheet's colours (peek.css --ts-vibrant), or opaque.
+      const alpha = mac ? Math.round(0.92 * 255) : 255;
+      const frame = await capture(PEEK, null, { x: 3, y: 22 });
+      const sheet = await capture(PEEK, null, { x: width - 20, y: 60 });
+      expect([Math.abs(frame.alpha - alpha) <= 2, Math.abs(sheet.alpha - alpha) <= 2], `alphas ${frame.alpha}, ${sheet.alpha}`).toEqual([true, true]);
+      // The window itself: opaque on macOS, 88 % idle elsewhere (spec #1), the pointer on the dots.
+      const opacity = () => app.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getOpacity(), PEEK);
+      await expect.poll(opacity).toBeCloseTo(mac ? 1 : 0.88, 2);
+    } finally {
+      await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+      await cdp.detach();
+    }
+  });
+
+  // The sheet's spread shadow paints the frame; it once covered the top bar's text (brand and scope) at
+  // 92 % of the ground colour. Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing
+  // data-vibrant draws the macOS look on any platform, so this fails on Windows without the fix too.
+  it.each(['brand', 'scope'])('keeps the top bar\'s %s text above the frame in the macOS look (#160)', async (cls) => {
+    await pick('ink-ledger');
+    await hoverIndicatorUntilPeekOpens();
+    await peekPage().waitForTimeout(400); // The slide-in.
+    const cdp = await app.context().newCDPSession(peekPage());
+    const off = (name: string) => ({ name, value: 'no-preference' });
+    await cdp.send('Emulation.setEmulatedMedia', { features: [off('prefers-reduced-transparency'), off('prefers-contrast')] });
+    const wasVibrant = await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'));
+    try {
+      await peekPage().evaluate(() => document.documentElement.setAttribute('data-vibrant', ''));
+      await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      const box = await peekPage().evaluate((cls) => {
+        const r = document.querySelector(`.${cls}`)!.getBoundingClientRect();
+        return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) };
+      }, cls);
+      // The most different pixel from the box's corner (the frame): text over the frame is far from it, text under it within a few levels.
+      const reach = await app.evaluate(async ({ BrowserWindow }, { title, box }) => {
+        const image = await BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.webContents.capturePage(box);
+        const bitmap = image.toBitmap();
+        let most = 0;
+        for (let i = 0; i < bitmap.length; i += 4) {
+          for (let c = 0; c < 3; c++) most = Math.max(most, Math.abs(bitmap[i + c]! - bitmap[c]!));
+        }
+        return most;
+      }, { title: PEEK, box });
+      expect(reach, `the ${cls} text stands ${reach} levels off the frame`).toBeGreaterThan(80);
+    } finally {
+      await peekPage().evaluate((was) => document.documentElement.toggleAttribute('data-vibrant', was), wasVibrant);
+      await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+      await cdp.detach();
+    }
+  });
+
   it('marks the chosen Theme with a check, and in forced colours with a system-colour edge too, never by a shadow alone', async () => {
     await pick('framed-sheet');
     const settings = settingsPage();

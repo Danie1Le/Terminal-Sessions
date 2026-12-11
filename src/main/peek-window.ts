@@ -7,11 +7,10 @@ import { IPC } from '../shared/ipc';
 import { themeArgs, type Theme } from '../shared/themes';
 import { createFocusHandBack } from './focus-hand-back';
 import { onSignalFrom } from './ipc-input';
+import { peekOpacity, peekVibrancy } from './peek-look';
 import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
 import type { Approval } from '../shared/approval';
-/** Window opacity: spec #1 asks for 85-90% opaque when idle, fully opaque while hovered or typed in. */
-const OPACITY = { idle: 0.88, active: 1 } as const;
 /**
  * Slide-out from the Indicator. The main process can't read tokens.css, so the distance mirrors
  * `--ts-slide`, the duration `--ts-duration-base`, and the ease-out approximates `--ts-ease`.
@@ -45,6 +44,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     fullscreenable: false,
     // Windows: a tool window stays out of Alt-Tab (spec #1, story 34).
     ...(process.platform === 'win32' && { type: 'toolbar' }),
+    ...peekVibrancy(process.platform),
     webPreferences: { preload: path.join(__dirname, 'peek-preload.js'), additionalArguments: themeArgs(theme), ...SANDBOXED },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
@@ -103,7 +103,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
   // on the list it reports Esc here to close the Peek.
   onSignalFrom(IPC.escape, win.webContents, () => dispatch({ type: 'escPressed' }));
 
-  let opacity: number = OPACITY.idle;
+  let opacity = peekOpacity(process.platform, false, 'idle');
   /**
    * Whether this shows the Peek. Not `win.isVisible()`: on macOS that also reads the window's
    * occlusion, which can say an open Peek isn't visible, and then render would slide it in again (#11).
@@ -143,8 +143,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     if (win.isDestroyed()) return; // While the app quits, the pointer poll may still render.
     view = next;
     sendView();
-    // Reduce transparency (Windows and macOS accessibility setting) keeps it fully opaque.
-    opacity = nativeTheme.prefersReducedTransparency ? OPACITY.active : OPACITY[view.peekOpacity];
+    opacity = peekOpacity(process.platform, nativeTheme.prefersReducedTransparency, view.peekOpacity);
     const open = view.peek !== 'closed';
     if (open && !shown) {
       slideIn();
