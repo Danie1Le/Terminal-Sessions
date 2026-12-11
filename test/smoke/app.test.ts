@@ -4284,6 +4284,42 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     }
   });
 
+  // The sheet's spread shadow paints the frame; it once covered the top bar's text (brand and scope) at
+  // 92 % of the ground colour. Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing
+  // data-vibrant draws the macOS look on any platform, so this fails on Windows without the fix too.
+  it.each(['brand', 'scope'])('keeps the top bar\'s %s text above the frame in the macOS look (#160)', async (cls) => {
+    await pick('ink-ledger');
+    await hoverIndicatorUntilPeekOpens();
+    await peekPage().waitForTimeout(400); // The slide-in.
+    const cdp = await app.context().newCDPSession(peekPage());
+    const off = (name: string) => ({ name, value: 'no-preference' });
+    await cdp.send('Emulation.setEmulatedMedia', { features: [off('prefers-reduced-transparency'), off('prefers-contrast')] });
+    const wasVibrant = await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'));
+    try {
+      await peekPage().evaluate(() => document.documentElement.setAttribute('data-vibrant', ''));
+      await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      const box = await peekPage().evaluate((cls) => {
+        const r = document.querySelector(`.${cls}`)!.getBoundingClientRect();
+        return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) };
+      }, cls);
+      // The most different pixel from the box's corner (the frame): text over the frame is far from it, text under it within a few levels.
+      const reach = await app.evaluate(async ({ BrowserWindow }, { title, box }) => {
+        const image = await BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.webContents.capturePage(box);
+        const bitmap = image.toBitmap();
+        let most = 0;
+        for (let i = 0; i < bitmap.length; i += 4) {
+          for (let c = 0; c < 3; c++) most = Math.max(most, Math.abs(bitmap[i + c]! - bitmap[c]!));
+        }
+        return most;
+      }, { title: PEEK, box });
+      expect(reach, `the ${cls} text stands ${reach} levels off the frame`).toBeGreaterThan(80);
+    } finally {
+      await peekPage().evaluate((was) => document.documentElement.toggleAttribute('data-vibrant', was), wasVibrant);
+      await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+      await cdp.detach();
+    }
+  });
+
   it('marks the chosen Theme with a check, and in forced colours with a system-colour edge too, never by a shadow alone', async () => {
     await pick('framed-sheet');
     const settings = settingsPage();
