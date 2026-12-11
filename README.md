@@ -86,7 +86,7 @@ Settings… also has a Theme choice: Ink ledger (the default), Framed sheet or T
 
 ## Run
 
-Requires Node 22.
+Requires Node 22.15 or later (the tests read zstd-compressed Codex files with Node's zlib, added in 22.15).
 
 ```sh
 npm install
