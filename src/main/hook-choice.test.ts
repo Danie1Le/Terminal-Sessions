@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexInstaller } from './codex-hooks';
 import { CLAUDE_CHOICE, CODEX_CHOICE, createHookChoice, removeHooksAndForget } from './hook-choice';
 import { claudeInstaller } from './hook-installer';
+import type { LoginItemHost } from './login-item';
 
 /** Set to a path to make the next rename onto it fail, as Windows does (EPERM) while something holds it open. */
 const rename = vi.hoisted(() => ({ blocked: '' }));
@@ -416,6 +417,94 @@ describe('removeHooksAndForget (--remove-hooks)', () => {
     expect(result.code).toBe(1);
     expect(result.message).toMatch(/couldn't clear the saved choice/);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+  });
+
+  describe('launch at login (#161)', () => {
+    /** An app whose OS login item is `registered`, recording what it is told; `fails` makes unregistering throw. */
+    const app = (registered: boolean, { isPackaged = true, fails = false } = {}) => {
+      const setLoginItemSettings = vi.fn(() => {
+        if (fails) throw new Error('registry is locked');
+      });
+      const host: LoginItemHost = { isPackaged, getLoginItemSettings: () => ({ openAtLogin: registered }), setLoginItemSettings };
+      return { host, setLoginItemSettings };
+    };
+
+    it('unregisters the login item and saves launchAtLogin off, so a later start does not register it again', () => {
+      const { host, setLoginItemSettings } = app(true);
+      writeFileSync(appSettings(), '{"edge": "left"}');
+
+      expect(removeHooksAndForget(file, appSettings(), undefined, host)).toEqual({ code: 0, message: null });
+
+      expect(setLoginItemSettings.mock.calls).toEqual([[{ openAtLogin: false }]]);
+      expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({ edge: 'left', launchAtLogin: false });
+    });
+
+    it('does not touch the login item when none is registered, but still saves the choice off', () => {
+      const { host, setLoginItemSettings } = app(false);
+
+      expect(removeHooksAndForget(file, appSettings(), undefined, host)).toEqual({ code: 0, message: null });
+
+      expect(setLoginItemSettings).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({ launchAtLogin: false });
+    });
+
+    it('reports a login item it cannot unregister without failing the hooks part (exit 0), and still saves the choice off', () => {
+      const { host } = app(true, { fails: true });
+      writeFileSync(file, ours);
+
+      const result = removeHooksAndForget(file, appSettings(), undefined, host);
+
+      expect(result.code).toBe(0);
+      expect(result.message).toMatch(/login item.*registry is locked/);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+      expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({ launchAtLogin: false });
+    });
+
+    it('takes the login item out even when the hooks could not come out (exit 1)', () => {
+      const { host, setLoginItemSettings } = app(true);
+      writeFileSync(file, '{ // mine\n}');
+
+      expect(removeHooksAndForget(file, appSettings(), undefined, host).code).toBe(1);
+
+      expect(setLoginItemSettings).toHaveBeenCalledOnce();
+    });
+
+    it('notes, without failing the hooks part (exit 0), that the choice cannot be saved off', () => {
+      const { host } = app(false);
+      writeFileSync(file, ours);
+      writeFileSync(appSettings(), '{"edge": "left"}');
+      rename.blocked = appSettings();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const result = removeHooksAndForget(file, appSettings(), undefined, host);
+
+      expect(result.code).toBe(0);
+      expect(result.message).toMatch(/Couldn't save launch at login as off/);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+    });
+
+    it('keeps exit 0 when settings.json is not a JSON object, leaving it as it was, and says so', () => {
+      const { host } = app(false);
+      writeFileSync(file, ours);
+      writeFileSync(appSettings(), '[1, 2]');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const result = removeHooksAndForget(file, appSettings(), undefined, host);
+
+      expect(result.code).toBe(0);
+      expect(result.message).toMatch(/Couldn't save launch at login as off/);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: 'opus' });
+      expect(readFileSync(appSettings(), 'utf8')).toBe('[1, 2]');
+    });
+
+    it('never registers or unregisters a development build, but still saves the choice off', () => {
+      const { host, setLoginItemSettings } = app(true, { isPackaged: false });
+
+      removeHooksAndForget(file, appSettings(), undefined, host);
+
+      expect(setLoginItemSettings).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(appSettings(), 'utf8'))).toEqual({ launchAtLogin: false });
+    });
   });
 });
 

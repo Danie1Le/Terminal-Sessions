@@ -47,7 +47,7 @@ import { createTray, type AppTray } from './tray';
 const POINTER_POLL_MS = 50;
 
 /**
- * Run with this to take Terminal-Sessions' hooks out of the user's Claude Code settings and Codex's hooks.json, and quit
+ * Run with this to take Terminal-Sessions' hooks out of the user's Claude Code settings and Codex's hooks.json, turn launch at login off, and quit
  * (#7, README): what an uninstaller runs, or the user before deleting the app.
  */
 const REMOVE_HOOKS_FLAG = '--remove-hooks';
@@ -68,9 +68,16 @@ const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json'
 if (process.argv.includes(HOOK_FLAG)) {
   void runForwarder(process.argv).finally(() => app.exit(0));
 } else if (process.argv.includes(REMOVE_HOOKS_FLAG)) {
-  const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()));
-  if (message) console.error(message);
-  app.exit(code);
+  // After ready: the login item is read and written through `app`, which macOS only answers once the app is ready.
+  void app.whenReady().then(() => {
+    const { code, message } = removeHooksAndForget(claudeSettingsFile(process.env, homedir()), appSettingsFile(), codexHooksFile(process.env, homedir()), app);
+    if (message) console.error(message);
+    app.exit(code);
+  }).catch((error) => {
+    // A throw must still end the process (the uninstaller waits for it): exit 1 with the reason.
+    console.error(error instanceof Error ? error.message : String(error));
+    app.exit(1);
+  });
 }
 // One copy at a time (#10): a manual start while the login item's copy runs would add a second
 // Indicator and tray icon. The second launch quits at once; the running copy carries on.
