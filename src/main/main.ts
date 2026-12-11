@@ -61,7 +61,7 @@ let tray: AppTray | undefined;
 
 const appSettingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 
-// A Claude Code hook ran this executable as the forwarder (#65, ADR 0003): pass the event on and
+// A Claude Code or Codex hook ran this executable as the forwarder (#65, #149, ADR 0003): pass the event on and
 // exit 0, before anything else starts (no lock, no windows, no tray).
 if (process.argv.includes(HOOK_FLAG)) {
   void runForwarder(process.argv).finally(() => app.exit(0));
@@ -222,7 +222,7 @@ else app.whenReady().then(() => {
   // session run in a terminal sent, held while its forwarder waits. The page gets the list each time
   // it changes, and sends back an answer only from a click; each one-time id takes one answer.
   const approvals = createApprovals({ onChange: () => !quitting && peek.showApprovals(approvals.list()) });
-  const approvalHooks = approvalWiring({ approvals, listed: () => listed, dispatch });
+  const approvalHooks = approvalWiring({ approvals, listed: () => listed, providerOf: providers.providerOf, dispatch });
   handleFrom(IPC.answer, peek.isPage, isApprovalChoice, approvalHooks.answer);
 
   /** Feeds one event to the state machine and draws the result. */

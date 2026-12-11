@@ -145,6 +145,12 @@ describe('hook adapter', () => {
     expect(eventFromHook(payload)).toMatchObject({ status: 'working' });
   });
 
+  it('turns a Codex Interrupt into Idle with no reply (#149): a stopped turn is not Done, and no Stop follows it', () => {
+    const payload = { session_id: '019b0000-0000-7000-8000-000000000001', turn_id: 't1', cwd: '/home/me/app', model: 'gpt-5', permission_mode: 'default', transcript_path: null, hook_event_name: 'Interrupt' };
+
+    expect(eventFromHook(payload)).toEqual({ type: 'status', id: payload.session_id, name: 'app', status: 'idle', preview: null });
+  });
+
   it('turns PostToolUse back into Working, so an answered Approval stops showing blue', () => {
     const payload = {
       ...common,

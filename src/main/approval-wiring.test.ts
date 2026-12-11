@@ -8,11 +8,11 @@ const SESSION = '11111111-2222-4333-8444-555555555555';
 const ask = { session_id: SESSION, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: 'npm test', rule: 'Bash(npm test)', tool_call: 'aaaaaaaaaaaaaaaa' };
 const status = { type: 'status', id: SESSION, status: 'working' } as HookEvent;
 
-function setup(listed: { id: string; canAnswer: boolean }[] = []) {
+function setup(listed: { id: string; canAnswer: boolean }[] = [], listedBy: Record<string, string> = {}) {
   const changed = vi.fn();
   const approvals = createApprovals({ onChange: changed });
   const dispatch = vi.fn();
-  const wiring = approvalWiring({ approvals, listed: () => listed, dispatch });
+  const wiring = approvalWiring({ approvals, listed: () => listed, providerOf: (id) => listedBy[id], dispatch });
   /** A forwarder's reply as the channel gives it: what it was told, and its going. */
   const reply = () => {
     const told: (ApprovalAnswer | null)[] = [];
@@ -61,5 +61,39 @@ describe('approvalWiring: the channel, the held Approvals and the Peek (#63)', (
     expect(ran.told).toEqual([null]);
     expect(approvals.list()).toEqual([]);
     expect(dispatch).toHaveBeenCalledWith(status);
+  });
+
+  it("drops an event its Provider doesn't list (#149): a Codex event for a session Codex hasn't listed, or one another Provider lists", () => {
+    const CODEX_ID = '019b0000-0000-7000-8000-000000000001';
+    const { approvals, wiring, dispatch, reply } = setup([{ id: SESSION, canAnswer: true }], { [SESSION]: 'claude-code', [CODEX_ID]: 'codex' });
+    const held = reply();
+    wiring.onApproval(ask, held.reply);
+    const event = (id: string) => ({ ...status, id }) as HookEvent;
+
+    // A Claude-shaped event Codex's entry ran, for Claude Code's session: neither shown nor settling its Approval.
+    wiring.onEvent(event(SESSION), { hook_event_name: 'Stop', provider: 'codex' });
+    wiring.onEvent(event('019b0000-0000-7000-8000-00000000ffff'), { hook_event_name: 'Stop', provider: 'codex' });
+    wiring.onEvent(event(CODEX_ID), { hook_event_name: 'Stop', provider: 'claude-code' });
+    wiring.onEvent(event(CODEX_ID), { hook_event_name: 'Stop', provider: 'grok' });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(approvals.list()).toHaveLength(1);
+
+    wiring.onEvent(event(CODEX_ID), { hook_event_name: 'Stop', provider: 'codex' });
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(event(CODEX_ID));
+  });
+
+  it('keeps a Claude Code event for a session no Provider lists yet: its SessionStart comes before its transcript (#62)', () => {
+    const { wiring, dispatch } = setup();
+    wiring.onEvent(status, { hook_event_name: 'SessionStart', provider: 'claude-code' });
+    wiring.onEvent(status, { hook_event_name: 'UserPromptSubmit' }); // Untagged: Claude Code's, as the forwarder's own default.
+    expect(dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('never holds an Approval tagged for another Provider: Codex answers its own (#149)', () => {
+    const { approvals, wiring, reply } = setup([{ id: SESSION, canAnswer: true }], { [SESSION]: 'codex' });
+    const forwarder = reply();
+    wiring.onApproval({ ...ask, provider: 'codex' }, forwarder.reply);
+    expect(forwarder.told).toEqual([null]);
+    expect(approvals.list()).toEqual([]);
   });
 });

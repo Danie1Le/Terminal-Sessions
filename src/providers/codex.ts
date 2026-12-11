@@ -22,6 +22,7 @@ import { createZstdDecompress } from 'node:zlib';
 import { folderName } from '../shared/folder-name';
 import { oneLine, parse, text } from './entries';
 import { isSubagent, newestReply, payloadOf, threadItems, turnInterrupted, turnOpen, userTexts } from './codex-entries';
+import { CODEX } from '../shared/provider-keys';
 import { GONE, type Provider, type SessionSummary, type Thread } from './provider';
 import { last, noThread, plainFile, pollWatch, readEnds, readThread, TAIL_BYTES, THREAD_WINDOW, TITLE_MAX, UNREADABLE, UNTITLED, type TranscriptBytes } from './transcript-file';
 
@@ -145,7 +146,7 @@ export function createCodexProvider(home: string): Provider {
   }
 
   // No send yet (research 0004, ticket 4): the guard Codex's writer lock gives is for that ticket to rely on.
-  return { key: 'codex', guardsResume: false, list: () => (listing = listing.then(readAll, readAll)), thread, watch };
+  return { key: CODEX, guardsResume: false, list: () => (listing = listing.then(readAll, readAll)), thread, watch };
 }
 
 /**

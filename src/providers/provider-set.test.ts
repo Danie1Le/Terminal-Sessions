@@ -103,6 +103,15 @@ describe('Provider set: one Provider per session', () => {
     expect(claudeCode.send).not.toHaveBeenCalled();
   });
 
+  it('names the Provider that listed a session by its key, for the hooks to check theirs against (#149)', async () => {
+    const set = createProviderSet([fake('claude-code', [row('claude-code', 'a', 30)]), fake('codex', [row('codex', 'b', 20), row('codex', 'a', 10)])], { log: () => {} });
+    expect(set.providerOf('a')).toBeUndefined(); // Before any list.
+
+    await set.list();
+
+    expect([set.providerOf('a'), set.providerOf('b'), set.providerOf('nope')]).toEqual(['claude-code', 'codex', undefined]);
+  });
+
   it('forgets a session once its Provider stops listing it', async () => {
     let rows = [row('claude-code', 'a', 30)];
     const set = createProviderSet([fake('claude-code', [], { list: async () => rows })]);
