@@ -4318,8 +4318,9 @@ describe('Themes (#59)', SEQUENTIAL, () => {
         const r = document.querySelector(`.${cls}`)!.getBoundingClientRect();
         return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) };
       }, cls);
-      // The most different pixel from the box's corner (the frame): text over the frame is far from it, text under it within a few levels.
-      const reach = await app.evaluate(async ({ BrowserWindow }, { title, box }) => {
+      // The most different pixel from the box's corner (the frame). The frame is thin now, so text
+      // under it still shows through: compare with the text pushed under it (the bug's stacking).
+      const reach = () => app.evaluate(async ({ BrowserWindow }, { title, box }) => {
         const image = await BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.webContents.capturePage(box);
         const bitmap = image.toBitmap();
         let most = 0;
@@ -4328,7 +4329,13 @@ describe('Themes (#59)', SEQUENTIAL, () => {
         }
         return most;
       }, { title: PEEK, box });
-      expect(reach, `the ${cls} text stands ${reach} levels off the frame`).toBeGreaterThan(80);
+      const above = await reach();
+      await peekPage().evaluate(() => (document.querySelector<HTMLElement>('.topbar')!.style.position = 'static'));
+      await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      const under = await reach();
+      await peekPage().evaluate(() => document.querySelector<HTMLElement>('.topbar')!.style.removeProperty('position'));
+      // Over the frame it stands about twice as far off as under it (Windows: 153 vs 70 for the scope); the same when broken.
+      expect(above / Math.max(under, 1), `the ${cls} text stands ${above} levels off the frame, ${under} under it`).toBeGreaterThan(1.5);
     } finally {
       await peekPage().evaluate((was) => document.documentElement.toggleAttribute('data-vibrant', was), wasVibrant);
       await cdp.send('Emulation.setEmulatedMedia', { features: [] });
