@@ -1387,10 +1387,12 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
   const ours = () => readFileSync(hooksFile, 'utf8').match(/"commandWindows": ".*--terminal-sessions-hook/g) ?? [];
 
   beforeAll(() => mkdirSync(join(codexHome, 'sessions')));
+  // Killed if its close hangs, as one did on the macOS runner: a copy left running holds the
+  // single-instance lock, and the next test's copy quits at start.
   afterEach(async () => {
-    await copy?.close();
+    if (copy) await closeOrKill(copy);
     copy = undefined;
-  });
+  }, 30_000);
   afterAll(() => {
     rmSync(data, { recursive: true, force: true });
     rmSync(codexHome, { recursive: true, force: true });
@@ -1438,7 +1440,7 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
 
   it('Settings turns them off taking out only ours, and --remove-hooks takes them out too', async () => {
     copy = await launchCopy(data, { CODEX_HOME: codexHome });
-    await expect.poll(() => copy!.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.length), { timeout: 5_000 }).toBeGreaterThan(0);
+    await expect.poll(() => copy!.evaluate(() => (globalThis as unknown as { trayMenus: MenuItem[][] }).trayMenus.length), { timeout: 10_000 }).toBeGreaterThan(0);
     await openSettings(copy);
     const settings = await windowOf(copy, 'settings.html');
     const toggle = settings.locator('#codex-hooks');
@@ -1454,7 +1456,7 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     // Only the Settings page may switch them, and only the consent page may answer.
     expect(await invokeAs(copy, 'indicator.html', 'hooks:set-codex', false)).toBe('refused');
     expect(await invokeAs(copy, 'settings.html', 'hooks:answer-codex', false)).toBe('refused');
-    await copy.close();
+    await closeOrKill(copy);
     copy = undefined;
 
     const remover = spawn(electronBinary, ['.', '--remove-hooks', `--user-data-dir=${data}`], { stdio: 'ignore', env: { ...env, CODEX_HOME: codexHome } });
@@ -1470,7 +1472,7 @@ describe('Codex hooks consent (#149)', SEQUENTIAL, () => {
     await consent.evaluate(() => window.close());
 
     await expect.poll(consentOpen).toBe(false);
-    await expect.poll(() => saved().codexHooks).toBe(false);
+    await expect.poll(() => saved().codexHooks, { timeout: 5_000 }).toBe(false);
     expect(readFileSync(hooksFile, 'utf8')).toBe(theirs);
   });
 });
