@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { THEMES, THEME_SCHEMES } from '../shared/themes';
+import { THEMES, THEME_SCHEMES, type Theme } from '../shared/themes';
 
 // Every Theme's text and controls meet WCAG 2.2 AA (#59): 4.5:1 for text (1.4.3), 3:1 for the
 // edges of controls and the keyboard focus ring (1.4.11). The ratios are computed from themes.css
@@ -169,8 +169,8 @@ describe('Themes over the macOS blur (#160)', () => {
     expect(share).toBeLessThanOrEqual(0.75);
   });
 
-  describe.each([...themes])('%s', (_id, tokens) => {
-    const backdrops = BLUR_RANGE[tokens.scheme as keyof typeof BLUR_RANGE];
+  describe.each([...themes])('%s', (id, tokens) => {
+    const backdrops = BLUR_RANGE[THEME_SCHEMES[id as Theme]];
     it.each(onBlur.flatMap((pair) => backdrops.map((backdrop) => [...pair, backdrop] as const)))('%s on %s meets %s:1 (%s) over %s', (fg, bg, minimum, _where, backdrop) => {
       expect(contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop))).toBeGreaterThanOrEqual(minimum);
     });

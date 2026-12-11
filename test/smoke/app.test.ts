@@ -4270,8 +4270,10 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'))).toBe(mac);
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
       const width = await peekPage().evaluate(() => window.innerWidth);
-      // 72 % of the frame's and the sheet's colours (peek.css --ts-vibrant), or opaque.
-      const alpha = mac ? Math.round(0.72 * 255) : 255;
+      // --ts-vibrant of the frame's and the sheet's colours (peek.css, 60-75 %), or opaque.
+      const share = parseFloat(await peekPage().evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ts-vibrant'))) / 100;
+      if (mac) expect(share).toBeGreaterThanOrEqual(0.6);
+      const alpha = mac ? Math.round(share * 255) : 255;
       const frame = await capture(PEEK, null, { x: 3, y: 22 });
       const sheet = await capture(PEEK, null, { x: width - 20, y: 60 });
       expect([Math.abs(frame.alpha - alpha) <= 2, Math.abs(sheet.alpha - alpha) <= 2], `alphas ${frame.alpha}, ${sheet.alpha}`).toEqual([true, true]);
