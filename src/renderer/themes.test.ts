@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { THEMES } from '../shared/themes';
+import { THEMES, THEME_SCHEMES, type Theme } from '../shared/themes';
 
 // Every Theme's text and controls meet WCAG 2.2 AA (#59): 4.5:1 for text (1.4.3), 3:1 for the
 // edges of controls and the keyboard focus ring (1.4.11). The ratios are computed from themes.css
@@ -115,6 +115,10 @@ describe('Themes (#59)', () => {
     for (const names of rest) expect(names).toEqual(first);
   });
 
+  it('gives main the scheme each Theme sets here, for the macOS blur (#160)', () => {
+    expect(Object.fromEntries([...themes].map(([id, tokens]) => [id, tokens.scheme]))).toEqual(THEME_SCHEMES);
+  });
+
   it('offers every Theme in Settings, in order, and nothing else', () => {
     const settings = readFileSync(join(import.meta.dirname, 'settings.html'), 'utf8');
     const offered = [...settings.matchAll(/name="theme" value="([^"]+)"/g)].map(([, id]) => id);
@@ -134,11 +138,28 @@ describe('Themes (#59)', () => {
   });
 });
 
-// macOS blurs what is behind the Peek (#160): peek.css draws the frame and the sheet at
-// --ts-vibrant of their colour, over a backdrop that may be anything from black to white. Text on
-// them must stay AA over either. The search field's edge is drawn round an opaque field, so its
-// contrast doesn't change.
+// macOS blurs what is behind the Peek (#160) in the HUD material, dark or light with the Theme's
+// scheme (main/peek-look.ts), and peek.css draws the sheet at --ts-vibrant-sheet and the frame at
+// --ts-vibrant-frame of their colour over it. Text on the sheet must meet its full AA minimum over
+// the darkest and the lightest the material gets. The search field's edge is drawn round an opaque
+// field, so its contrast doesn't change.
 const peekCss = readFileSync(join(import.meta.dirname, 'peek.css'), 'utf8');
+
+/**
+ * The HUD material with no page over it, behind a black and a white window, by appearance: the
+ * darkest and the lightest the blur gets. Measured on macOS 27 (arm64) from screenshot pixels
+ * (Digital Color Meter can't see vibrancy); re-measure if the material or macOS changes.
+ */
+const DARK_MATERIAL: readonly [string, string] = ['#141414', '#a1a1a3'];
+const LIGHT_MATERIAL: readonly [string, string] = ['#717171', '#eaeaea'];
+const BLUR_RANGE = { dark: DARK_MATERIAL, light: LIGHT_MATERIAL } as const;
+
+/**
+ * What text and the focus ring on the frame need over the blur: 3:1, not text's 4.5:1, so the
+ * frame stays thin and the blur shows. Daniel accepted the risk that the dim top-bar label (the
+ * scope) reads faint over an extreme backdrop (#160).
+ */
+const ON_FRAME = 3;
 
 /** `hex` drawn at `share` (0 to 1) over `backdrop`, as the page composites it. */
 function over(hex: string, share: number, backdrop: string): string {
@@ -147,19 +168,36 @@ function over(hex: string, share: number, backdrop: string): string {
 }
 
 describe('Themes over the macOS blur (#160)', () => {
-  const share = Number(/--ts-vibrant:\s*(\d+)%;/.exec(peekCss)?.[1]) / 100;
-  const onBlur = PAIRS.filter(([fg, bg]) => (bg === 'surface' || bg === 'ground') && fg !== 'control-border');
-  const backdrops = ['#000000', '#ffffff'];
+  const tint = (layer: string) => Number(new RegExp(`--ts-vibrant-${layer}:\\s*(\\d+)%;`).exec(peekCss)?.[1]) / 100;
+  const sheet = tint('sheet');
+  const frame = tint('frame');
+  const onSheet = PAIRS.filter(([fg, bg]) => bg === 'surface' && fg !== 'control-border');
+  const onFrame = PAIRS.filter(([, bg]) => bg === 'ground').map(([fg, bg, , where]) => [fg, bg, ON_FRAME, where] as const);
 
-  it('lets some of the blur through', () => {
-    expect(share).toBeGreaterThan(0);
-    expect(share).toBeLessThan(1);
+  it('lets the blur through the sheet, and more of it through the frame', () => {
+    expect(sheet).toBeGreaterThan(0);
+    expect(sheet).toBeLessThan(1);
+    expect(frame).toBeGreaterThan(0);
+    expect(frame).toBeLessThan(sheet);
   });
 
-  describe.each([...themes])('%s', (_id, tokens) => {
-    it.each(onBlur.flatMap((pair) => backdrops.map((backdrop) => [...pair, backdrop] as const)))('%s on %s meets %s:1 (%s) over %s', (fg, bg, minimum, _where, backdrop) => {
+  /** Each Theme's pairs on the blur at the given tints, with the backdrop each is drawn over. */
+  const blurCases = (id: string, sheetShare: number, frameShare: number) =>
+    [...onSheet.map((pair) => [...pair, sheetShare] as const), ...onFrame.map((pair) => [...pair, frameShare] as const)]
+      .flatMap((pair) => BLUR_RANGE[THEME_SCHEMES[id as Theme]].map((backdrop) => [...pair, backdrop] as const));
+  const passes = (tokens: Record<string, string>) => ([fg, bg, minimum, , share, backdrop]: ReturnType<typeof blurCases>[number]) =>
+    contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop)) >= minimum;
+
+  describe.each([...themes])('%s', (id, tokens) => {
+    it.each(blurCases(id, sheet, frame))('%s on %s meets %s:1 (%s) at %s over %s', (fg, bg, minimum, _where, share, backdrop) => {
       expect(contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop))).toBeGreaterThanOrEqual(minimum);
     });
+  });
+
+  it('uses the thinnest tints that do: one point less fails some Theme', () => {
+    const allPass = (sheetShare: number, frameShare: number) => [...themes].every(([id, tokens]) => blurCases(id, sheetShare, frameShare).every(passes(tokens)));
+    expect(allPass(sheet - 0.01, frame)).toBe(false);
+    expect(allPass(sheet, frame - 0.01)).toBe(false);
   });
 });
 

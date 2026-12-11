@@ -1,14 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { peekOpacity, peekVibrancy } from './peek-look';
+import { appAppearance, peekOpacity, peekVibrancy } from './peek-look';
 
 describe('the Peek window on macOS blurs what is behind it (#160)', () => {
-  it('asks macOS for a vibrancy material that stays on while another app is active', () => {
-    expect(peekVibrancy('darwin')).toEqual({ vibrancy: 'popover', visualEffectState: 'active' });
+  it('asks macOS for the HUD material, kept on while another app is active', () => {
+    expect(peekVibrancy('darwin')).toEqual({ vibrancy: 'hud', visualEffectState: 'active' });
   });
 
   it('asks for none on Windows and Linux', () => {
     expect(peekVibrancy('win32')).toEqual({});
     expect(peekVibrancy('linux')).toEqual({});
+  });
+});
+
+describe('the app appearance the material follows (#160)', () => {
+  it('is the Theme\'s scheme on macOS, so the HUD material is dark or light with the Theme, not the system', () => {
+    expect(appAppearance('darwin', 'terminal-dark')).toBe('dark');
+    expect(appAppearance('darwin', 'ink-ledger')).toBe('light');
+    expect(appAppearance('darwin', 'framed-sheet')).toBe('light');
+  });
+
+  it('follows the system on Windows and Linux, as before', () => {
+    expect(appAppearance('win32', 'terminal-dark')).toBe('system');
+    expect(appAppearance('linux', 'ink-ledger')).toBe('system');
   });
 });
 

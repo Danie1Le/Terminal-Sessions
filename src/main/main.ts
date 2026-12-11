@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { app, dialog, globalShortcut, screen, shell } from 'electron';
+import { app, dialog, globalShortcut, nativeTheme, screen, shell } from 'electron';
 import { createOverlay, transcriptStatus, type OverlayEvent } from '../overlay/overlay';
 import { claudeConfigDir, createClaudeCodeProvider } from '../providers/claude-code';
 import { codexHome, createCodexProvider } from '../providers/codex';
@@ -31,6 +31,7 @@ import { handleFrom, isBoolean, isNewSession, isReply, isUndefined, onRectFrom, 
 import { createLocalWindow } from './local-window';
 import { syncLoginItem } from './login-item';
 import { removeOldClaudeData } from './old-claude-data';
+import { appAppearance } from './peek-look';
 import { createPeekRuns } from './peek-runs';
 import { createPeekWindow } from './peek-window';
 import { placement, type Edge } from './placement';
@@ -92,6 +93,8 @@ else app.whenReady().then(() => {
   // The Theme the Peek, the Done card and Settings draw in (#59): each window starts in it, and a
   // pick in Settings goes to each of them at once (not the consent window), and is saved.
   let theme = settings.theme;
+  // macOS: the Peek's blur follows the app's appearance, so the app takes the Theme's scheme (#160).
+  nativeTheme.themeSource = appAppearance(process.platform, theme);
   // Closing Settings mid-recording gives the hotkey back its chord.
   const settingsWindow = createLocalWindow(
     { page: 'settings.html', preload: 'settings-preload.js', title: 'Terminal-Sessions Settings', width: 420, height: 680, theme: () => theme },
@@ -102,6 +105,7 @@ else app.whenReady().then(() => {
     // Created below; a pick can only come once Settings is open, after they are.
     indicator.webContents.send(IPC.theme, chosen);
     peek.webContents.send(IPC.theme, chosen);
+    nativeTheme.themeSource = appAppearance(process.platform, chosen);
     settingsWindow.send(IPC.theme, chosen);
     writeSettings(settingsFile, { theme: chosen });
   });

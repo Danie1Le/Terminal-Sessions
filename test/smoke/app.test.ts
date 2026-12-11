@@ -4270,11 +4270,13 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'))).toBe(mac);
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
       const width = await peekPage().evaluate(() => window.innerWidth);
-      // 92 % of the frame's and the sheet's colours (peek.css --ts-vibrant), or opaque.
-      const alpha = mac ? Math.round(0.92 * 255) : 255;
+      // The frame at --ts-vibrant-frame of its colour and the sheet at --ts-vibrant-sheet (peek.css), or both opaque.
+      const tint = (layer: string) => peekPage().evaluate((name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) / 100, `--ts-vibrant-${layer}`);
+      const [frameShare, sheetShare] = mac ? [await tint('frame'), await tint('sheet')] : [1, 1];
       const frame = await capture(PEEK, null, { x: 3, y: 22 });
       const sheet = await capture(PEEK, null, { x: width - 20, y: 60 });
-      expect([Math.abs(frame.alpha - alpha) <= 2, Math.abs(sheet.alpha - alpha) <= 2], `alphas ${frame.alpha}, ${sheet.alpha}`).toEqual([true, true]);
+      const [frameAlpha, sheetAlpha] = [Math.round(frameShare * 255), Math.round(sheetShare * 255)];
+      expect([Math.abs(frame.alpha - frameAlpha) <= 2, Math.abs(sheet.alpha - sheetAlpha) <= 2], `alphas ${frame.alpha}, ${sheet.alpha}`).toEqual([true, true]);
       // The window itself: opaque on macOS, 88 % idle elsewhere (spec #1), the pointer on the dots.
       const opacity = () => app.evaluate(({ BrowserWindow }, title) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === title)!.getOpacity(), PEEK);
       await expect.poll(opacity).toBeCloseTo(mac ? 1 : 0.88, 2);
@@ -4284,9 +4286,31 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     }
   });
 
-  // The sheet's spread shadow paints the frame; it once covered the top bar's text (brand and scope) at
-  // 92 % of the ground colour. Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing
-  // data-vibrant draws the macOS look on any platform, so this fails on Windows without the fix too.
+  // macOS: the HUD material follows the app's appearance, so the app takes the Theme's scheme and
+  // the blur is dark under Terminal dark, light under the others, whatever the system's mode (#160).
+  // Windows and Linux keep following the system.
+  it('matches the macOS blur to the Theme\'s scheme as Themes are picked, and leaves the system\'s alone elsewhere (#160)', async () => {
+    const themeSource = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
+    const mac = process.platform === 'darwin';
+    // Start-up: a saved Theme sets it before any pick. Recorded writes, since on Windows and Linux
+    // the value is the system's default either way.
+    await app.close();
+    writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), theme: 'terminal-dark' }));
+    await launch();
+    expect(await app.evaluate(() => (globalThis as { themeSources?: string[] }).themeSources)).toEqual([mac ? 'dark' : 'system']);
+    await pick('terminal-dark');
+    await expect.poll(themeSource).toBe(mac ? 'dark' : 'system');
+    await pick('framed-sheet');
+    await expect.poll(themeSource).toBe(mac ? 'light' : 'system');
+    await pick('ink-ledger');
+    await expect.poll(themeSource).toBe(mac ? 'light' : 'system');
+  });
+
+  // The sheet's spread shadow paints the frame; it once covered the top bar's text (brand and scope).
+  // Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing data-vibrant draws the macOS
+  // look on any platform, so this fails on Windows without the fix too. The frame is drawn opaque
+  // here: at its thin tint, text under it still shows, and captures differ by platform (macOS
+  // premultiplies the frame's alpha), so only a solid frame tells over from under.
   it.each(['brand', 'scope'])('keeps the top bar\'s %s text above the frame in the macOS look (#160)', async (cls) => {
     await pick('ink-ledger');
     await hoverIndicatorUntilPeekOpens();
@@ -4296,7 +4320,10 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     await cdp.send('Emulation.setEmulatedMedia', { features: [off('prefers-reduced-transparency'), off('prefers-contrast')] });
     const wasVibrant = await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'));
     try {
-      await peekPage().evaluate(() => document.documentElement.setAttribute('data-vibrant', ''));
+      await peekPage().evaluate(() => {
+        document.documentElement.setAttribute('data-vibrant', '');
+        document.documentElement.style.setProperty('--ts-vibrant-frame', '100%');
+      });
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
       const box = await peekPage().evaluate((cls) => {
         const r = document.querySelector(`.${cls}`)!.getBoundingClientRect();
@@ -4314,7 +4341,10 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       }, { title: PEEK, box });
       expect(reach, `the ${cls} text stands ${reach} levels off the frame`).toBeGreaterThan(80);
     } finally {
-      await peekPage().evaluate((was) => document.documentElement.toggleAttribute('data-vibrant', was), wasVibrant);
+      await peekPage().evaluate((was) => {
+        document.documentElement.toggleAttribute('data-vibrant', was);
+        document.documentElement.style.removeProperty('--ts-vibrant-frame');
+      }, wasVibrant);
       await cdp.send('Emulation.setEmulatedMedia', { features: [] });
       await cdp.detach();
     }

@@ -91,15 +91,17 @@ body {
 }
 
 /*
- * macOS blurs what is behind the window (vibrancy, main/peek-look.ts, #160), and peek.ts marks the
- * page `data-vibrant` there: the frame and the sheet let a little of the blur through, little enough
- * that every Theme's text stays AA over any backdrop (themes.test.ts). The frame is painted round
- * the sheet, not under it, so the sheet shows the blur too. Reduce transparency or Increase
- * contrast keeps both opaque, as on Windows and Linux.
+ * macOS blurs what is behind the window (vibrancy, main/peek-look.ts, #160) in the HUD material,
+ * dark or light with the Theme, and peek.ts marks the page `data-vibrant` there. Thin edges: the
+ * frame lets most of the blur through, the sheet less, as little as keeps every Theme's text on it
+ * AA over the darkest and lightest the material gets (themes.test.ts, measured on a Mac); text on
+ * the frame keeps 3:1. The frame is painted round the sheet, not under it, so the sheet shows the
+ * blur too. Reduce transparency or Increase contrast keeps both opaque, as on Windows and Linux.
  */
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
   :root[data-vibrant] {
-    --ts-vibrant: 92%;
+    --ts-vibrant-frame: 57%;
+    --ts-vibrant-sheet: 85%;
   }
 
   :root[data-vibrant] body {
@@ -112,8 +114,8 @@ body {
   }
 
   :root[data-vibrant] .sheet {
-    background: color-mix(in srgb, var(--ts-theme-surface) var(--ts-vibrant), transparent);
-    box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--ts-theme-ground) var(--ts-vibrant), transparent);
+    background: color-mix(in srgb, var(--ts-theme-surface) var(--ts-vibrant-sheet), transparent);
+    box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--ts-theme-ground) var(--ts-vibrant-frame), transparent);
   }
 }
 

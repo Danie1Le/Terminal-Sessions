@@ -20,3 +20,9 @@ export const THEME_SWITCH = '--ts-theme=';
 
 /** A themed window's `webPreferences.additionalArguments`: the Theme its page starts in. */
 export const themeArgs = (theme: Theme) => [`${THEME_SWITCH}${theme}`];
+
+/**
+ * Each Theme's colour scheme, as themes.css's `--ts-theme-scheme` (themes.test.ts keeps the two the
+ * same): main reads it to pick the macOS blur's material and appearance (main/peek-look.ts, #160).
+ */
+export const THEME_SCHEMES: Record<Theme, 'light' | 'dark'> = { 'ink-ledger': 'light', 'framed-sheet': 'light', 'terminal-dark': 'dark' };
