@@ -19,7 +19,7 @@ import { moveOverlay, replaceOverlay } from './edge-move';
 import { folderProblem, normalFolder } from './folder-choice';
 import { createApprovals } from './approvals';
 import { approvalWiring } from './approval-wiring';
-import { createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
+import { CLAUDE_CHOICE, createHookChoice, removeHooksAndForget, type ConsentAsk } from './hook-choice';
 import { codexHooksFile } from './codex-hooks';
 import { claudeInstaller, claudeSettingsFile } from './hook-installer';
 import { startHookChannel, type HookChannel } from './hook-channel';
@@ -327,6 +327,7 @@ else app.whenReady().then(() => {
   const hookChoice = createHookChoice({
     file: claudeSettingsFile(process.env, homedir()),
     installer: claudeInstaller(forwarderCommand(process.execPath, process.defaultApp ? __filename : null, channelFolder)),
+    keys: CLAUDE_CHOICE,
     saved: settings.claudeHooks,
     savedEvents: settings.claudeHookEvents,
     save: (changes) => writeSettings(settingsFile, changes),
