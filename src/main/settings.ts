@@ -43,6 +43,10 @@ export interface Settings {
    * ones. Null when none were saved: a yes from before #62, which covered every event but SessionStart.
    */
   claudeHookEvents: string[] | null;
+  /** Whether the user agreed to Terminal-Sessions' hooks in Codex's hooks.json (#149): null until asked, as claudeHooks. */
+  codexHooks: boolean | null;
+  /** The Codex hook events that yes covered, as claudeHookEvents. */
+  codexHookEvents: string[] | null;
   /** The Theme the Peek, the Done card and Settings draw in, chosen in Settings (#59). */
   theme: Theme;
   /**
@@ -69,17 +73,22 @@ function readSaved(file: string): Record<string, unknown> | null {
   }
 }
 
+/** A saved list of hook event names, or null for anything else. */
+const eventNames = (value: unknown) => (Array.isArray(value) && value.every((event) => typeof event === 'string') ? value : null);
+
 /** Reads the settings at `file`, using the default for anything missing or not understood. */
 export function readSettings(file: string, platform: NodeJS.Platform = process.platform): Settings {
   // Keys an earlier version saved and nothing reads now (#8's `lastPage`, #6's `hookPort`) are
   // left in the file, unread, until a write carries them along with any other unknown key (#61).
-  const { edge, launchAtLogin, hotkey, claudeHooks, claudeHookEvents, theme, lastFolder } = readSaved(file) ?? {};
+  const { edge, launchAtLogin, hotkey, claudeHooks, claudeHookEvents, codexHooks, codexHookEvents, theme, lastFolder } = readSaved(file) ?? {};
   return {
     edge: edge === 'left' || edge === 'right' ? edge : DEFAULT_EDGE,
     launchAtLogin: launchAtLogin !== false,
     hotkey: isHotkeyText(hotkey, platform) ? hotkey : DEFAULT_HOTKEY,
     claudeHooks: typeof claudeHooks === 'boolean' ? claudeHooks : null,
-    claudeHookEvents: Array.isArray(claudeHookEvents) && claudeHookEvents.every((event) => typeof event === 'string') ? claudeHookEvents : null,
+    claudeHookEvents: eventNames(claudeHookEvents),
+    codexHooks: typeof codexHooks === 'boolean' ? codexHooks : null,
+    codexHookEvents: eventNames(codexHookEvents),
     theme: isTheme(theme) ? theme : DEFAULT_THEME,
     lastFolder: typeof lastFolder === 'string' && lastFolder !== '' && lastFolder.length <= MAX_PATH ? lastFolder : null,
   };
