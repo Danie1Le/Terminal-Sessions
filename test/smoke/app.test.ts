@@ -4270,8 +4270,8 @@ describe('Themes (#59)', SEQUENTIAL, () => {
       expect(await peekPage().evaluate(() => document.documentElement.hasAttribute('data-vibrant'))).toBe(mac);
       await peekPage().evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
       const width = await peekPage().evaluate(() => window.innerWidth);
-      // 92 % of the frame's and the sheet's colours (peek.css --ts-vibrant), or opaque.
-      const alpha = mac ? Math.round(0.92 * 255) : 255;
+      // 72 % of the frame's and the sheet's colours (peek.css --ts-vibrant), or opaque.
+      const alpha = mac ? Math.round(0.72 * 255) : 255;
       const frame = await capture(PEEK, null, { x: 3, y: 22 });
       const sheet = await capture(PEEK, null, { x: width - 20, y: 60 });
       expect([Math.abs(frame.alpha - alpha) <= 2, Math.abs(sheet.alpha - alpha) <= 2], `alphas ${frame.alpha}, ${sheet.alpha}`).toEqual([true, true]);
@@ -4284,8 +4284,22 @@ describe('Themes (#59)', SEQUENTIAL, () => {
     }
   });
 
+  // macOS: the blur's material follows the app's appearance, so the app takes the Theme's scheme and
+  // the blur is dark under Terminal dark, light under the others, whatever the system's mode (#160).
+  // Windows and Linux keep following the system.
+  it('matches the macOS blur to the Theme\'s scheme as Themes are picked, and leaves the system\'s alone elsewhere (#160)', async () => {
+    const themeSource = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
+    const mac = process.platform === 'darwin';
+    await pick('terminal-dark');
+    await expect.poll(themeSource).toBe(mac ? 'dark' : 'system');
+    await pick('framed-sheet');
+    await expect.poll(themeSource).toBe(mac ? 'light' : 'system');
+    await pick('ink-ledger');
+    await expect.poll(themeSource).toBe(mac ? 'light' : 'system');
+  });
+
   // The sheet's spread shadow paints the frame; it once covered the top bar's text (brand and scope) at
-  // 92 % of the ground colour. Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing
+  // --ts-vibrant of the ground colour. Pixels, not elementFromPoint: a shadow is never hit-tested. Forcing
   // data-vibrant draws the macOS look on any platform, so this fails on Windows without the fix too.
   it.each(['brand', 'scope'])('keeps the top bar\'s %s text above the frame in the macOS look (#160)', async (cls) => {
     await pick('ink-ledger');

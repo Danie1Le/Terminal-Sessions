@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { THEMES } from '../shared/themes';
+import { THEMES, THEME_SCHEMES } from '../shared/themes';
 
 // Every Theme's text and controls meet WCAG 2.2 AA (#59): 4.5:1 for text (1.4.3), 3:1 for the
 // edges of controls and the keyboard focus ring (1.4.11). The ratios are computed from themes.css
@@ -115,6 +115,10 @@ describe('Themes (#59)', () => {
     for (const names of rest) expect(names).toEqual(first);
   });
 
+  it('gives main the scheme each Theme sets here, for the macOS blur (#160)', () => {
+    expect(Object.fromEntries([...themes].map(([id, tokens]) => [id, tokens.scheme]))).toEqual(THEME_SCHEMES);
+  });
+
   it('offers every Theme in Settings, in order, and nothing else', () => {
     const settings = readFileSync(join(import.meta.dirname, 'settings.html'), 'utf8');
     const offered = [...settings.matchAll(/name="theme" value="([^"]+)"/g)].map(([, id]) => id);
@@ -134,11 +138,21 @@ describe('Themes (#59)', () => {
   });
 });
 
-// macOS blurs what is behind the Peek (#160): peek.css draws the frame and the sheet at
-// --ts-vibrant of their colour, over a backdrop that may be anything from black to white. Text on
-// them must stay AA over either. The search field's edge is drawn round an opaque field, so its
-// contrast doesn't change.
+// macOS blurs what is behind the Peek (#160) in a material matched to the Theme's scheme
+// (main/peek-look.ts), and peek.css draws the frame and the sheet at --ts-vibrant of their colour
+// over it. Text on them must stay AA over the darkest and the lightest the material can be. The
+// search field's edge is drawn round an opaque field, so its contrast doesn't change.
 const peekCss = readFileSync(join(import.meta.dirname, 'peek.css'), 'utf8');
+
+/**
+ * The darkest and lightest the blur can be behind the page, by Theme scheme: the dark material
+ * (pinned dark appearance) over anything from a black to a white window, and the light one likewise.
+ * ASSUMPTIONS, not measurements: confirm on a Mac by sampling the blur's pixels over a black and a
+ * white window in each Theme (docs/checklist.md D7), and widen these if a sample falls outside.
+ */
+const DARK_MATERIAL: readonly [string, string] = ['#000000', '#606060'];
+const LIGHT_MATERIAL: readonly [string, string] = ['#b0b0b0', '#ffffff'];
+const BLUR_RANGE = { dark: DARK_MATERIAL, light: LIGHT_MATERIAL } as const;
 
 /** `hex` drawn at `share` (0 to 1) over `backdrop`, as the page composites it. */
 function over(hex: string, share: number, backdrop: string): string {
@@ -149,14 +163,14 @@ function over(hex: string, share: number, backdrop: string): string {
 describe('Themes over the macOS blur (#160)', () => {
   const share = Number(/--ts-vibrant:\s*(\d+)%;/.exec(peekCss)?.[1]) / 100;
   const onBlur = PAIRS.filter(([fg, bg]) => (bg === 'surface' || bg === 'ground') && fg !== 'control-border');
-  const backdrops = ['#000000', '#ffffff'];
 
-  it('lets some of the blur through', () => {
-    expect(share).toBeGreaterThan(0);
-    expect(share).toBeLessThan(1);
+  it('lets enough of the blur through to see it', () => {
+    expect(share).toBeGreaterThanOrEqual(0.6);
+    expect(share).toBeLessThanOrEqual(0.75);
   });
 
   describe.each([...themes])('%s', (_id, tokens) => {
+    const backdrops = BLUR_RANGE[tokens.scheme as keyof typeof BLUR_RANGE];
     it.each(onBlur.flatMap((pair) => backdrops.map((backdrop) => [...pair, backdrop] as const)))('%s on %s meets %s:1 (%s) over %s', (fg, bg, minimum, _where, backdrop) => {
       expect(contrast(tokens[fg]!, over(tokens[bg]!, share, backdrop))).toBeGreaterThanOrEqual(minimum);
     });

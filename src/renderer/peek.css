@@ -91,15 +91,16 @@ body {
 }
 
 /*
- * macOS blurs what is behind the window (vibrancy, main/peek-look.ts, #160), and peek.ts marks the
- * page `data-vibrant` there: the frame and the sheet let a little of the blur through, little enough
- * that every Theme's text stays AA over any backdrop (themes.test.ts). The frame is painted round
- * the sheet, not under it, so the sheet shows the blur too. Reduce transparency or Increase
+ * macOS blurs what is behind the window (vibrancy, main/peek-look.ts, #160) in a material dark or
+ * light with the Theme, and peek.ts marks the page `data-vibrant` there: the frame and the sheet
+ * let the blur through, as much as keeps every Theme's text AA over the darkest and lightest that
+ * material can be (themes.test.ts, whose ranges are still to be sampled on a Mac). The frame is
+ * painted round the sheet, not under it, so the sheet shows the blur too. Reduce transparency or Increase
  * contrast keeps both opaque, as on Windows and Linux.
  */
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
   :root[data-vibrant] {
-    --ts-vibrant: 92%;
+    --ts-vibrant: 72%;
   }
 
   :root[data-vibrant] body {

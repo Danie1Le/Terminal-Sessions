@@ -102,6 +102,7 @@ else app.whenReady().then(() => {
     // Created below; a pick can only come once Settings is open, after they are.
     indicator.webContents.send(IPC.theme, chosen);
     peek.webContents.send(IPC.theme, chosen);
+    peek.useTheme(chosen);
     settingsWindow.send(IPC.theme, chosen);
     writeSettings(settingsFile, { theme: chosen });
   });

@@ -7,7 +7,7 @@ import { IPC } from '../shared/ipc';
 import { themeArgs, type Theme } from '../shared/themes';
 import { createFocusHandBack } from './focus-hand-back';
 import { onSignalFrom } from './ipc-input';
-import { peekOpacity, peekVibrancy } from './peek-look';
+import { appAppearance, peekOpacity, peekVibrancy } from './peek-look';
 import { SANDBOXED, isPageOf, lockDownLocalPage } from './lock-down';
 import type { Placement } from './placement';
 import type { Approval } from '../shared/approval';
@@ -27,11 +27,13 @@ const FRAME_MS = 16;
  * app; only the hotkey (#5) focuses it. What happens in it (focus, Esc) is reported to `dispatch` as
  * Overlay events; main.ts hit-tests the pointer against the same placement. `place` moves it to
  * another edge or display while it is closed (#18, #10). `showSessions` draws the latest list, `showApprovals` the Approvals waiting (#63).
- * `isPage` tells its page's IPC apart from any other page's. Its page starts in `theme` (#59).
+ * `isPage` tells its page's IPC apart from any other page's. Its page starts in `theme` (#59);
+ * `useTheme` matches the macOS blur to a Theme picked later (#160).
  */
 export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEvent) => void, theme: Theme) {
   let current = initial;
 
+  nativeTheme.themeSource = appAppearance(process.platform, theme);
   const win = new BrowserWindow({
     ...initial.peek,
     frame: false,
@@ -44,7 +46,7 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     fullscreenable: false,
     // Windows: a tool window stays out of Alt-Tab (spec #1, story 34).
     ...(process.platform === 'win32' && { type: 'toolbar' }),
-    ...peekVibrancy(process.platform),
+    ...peekVibrancy(process.platform, theme),
     webPreferences: { preload: path.join(__dirname, 'peek-preload.js'), additionalArguments: themeArgs(theme), ...SANDBOXED },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
@@ -188,8 +190,15 @@ export function createPeekWindow(initial: Placement, dispatch: (event: OverlayEv
     win.setBounds(placement.peek);
   }
 
+  /** Matches the macOS blur's material and the app's appearance to `next`'s scheme (#160); the page re-themes itself. */
+  function useTheme(next: Theme) {
+    nativeTheme.themeSource = appAppearance(process.platform, next);
+    const { vibrancy } = peekVibrancy(process.platform, next);
+    if (vibrancy && !win.isDestroyed()) win.setVibrancy(vibrancy);
+  }
+
   const isPage = isPageOf(() => win);
 
   // The window itself: the parent the folder dialog opens over (#64).
-  return { window: win, webContents: win.webContents, render, place, focus, showSessions, showApprovals, isPage };
+  return { window: win, webContents: win.webContents, render, place, focus, showSessions, showApprovals, useTheme, isPage };
 }
