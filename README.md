@@ -1,8 +1,31 @@
 # Terminal-Sessions
 
-A small always-available overlay for Windows and macOS. A strip of dots (the Indicator) sits at the right (or left) edge of the screen and shows whether a Code session on this computer is Working, Done or waiting on an Approval; hovering it will open the Peek, a compact panel listing this computer's Code sessions, so you can see them without switching apps. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary and [docs/adr](docs/adr) for key decisions.
+<a href="docs/media/brag.mp4"><img src="docs/media/brag.gif" alt="Terminal-Sessions in 20 seconds: the dots at the screen edge turn orange while Claude works, a Done card slides out when it finishes, hovering the edge opens the Peek with every session, and an Approval is allowed from the Peek" width="100%"></a>
 
-Current state: the app starts with a tray / menu-bar icon (click it for Position ▸ Left / Right, Launch at login, Settings… and Quit) and draws the Indicator at the chosen edge of the primary display (right on a fresh install), which hides itself after 4 s and comes back when the pointer touches that screen edge. Resting the pointer on the Indicator for 300 ms slides out the Peek with the Session list (below). With the Claude Code hooks below added, Code sessions on this computer color the dots: orange while an Agent is Working (seen when you touch the edge; it never pops up for that), white with a 5 s Done card naming the Code session and previewing the reply's first sentences when it is Done, and blue when it Needs approval. Needs approval beats Done, Done beats Working. Each row of the Session list shows its Status in words beside a dot of the same colour, and a Done row previews the reply. A Done stays until you open that Code session in the Peek; hovering or clicking the Done card opens it. A Code session no hook reports (started before the hooks were added, or with them off) gets its Status from its transcript file: Working while its newest turn has no reply (for at most 30 minutes after its last line), then Done when the reply ends the turn.
+<sub>The 20-second tour above loops without sound. [Watch it with sound (MP4)](docs/media/brag.mp4).</sub>
+
+I kept Alt-Tabbing to the Claude app just to see whether a session had finished. Terminal-Sessions puts that answer at the edge of the screen instead: a small strip of dots (the Indicator) that shows what the Claude Code and Codex sessions on this computer are doing. It runs on Windows and macOS.
+
+- Orange dots mean an Agent is Working, white means Done, and blue means it Needs approval.
+- When a reply is done, a card beside the dots names the Code session and shows how the reply starts.
+- Rest the pointer on the dots, or press Ctrl+Shift+Space, to open the Peek: a small panel listing this computer's Code sessions, grouped by what needs you.
+- From the Peek you can read a session's thread, answer an Approval, reply to a session run in a terminal, or start a new one.
+
+To try it, take an installer from [Install](#install) or run it from source ([Run](#run)). [GLOSSARY.md](GLOSSARY.md) has the vocabulary, and [docs/adr](docs/adr) has the main decisions.
+
+## How it behaves
+
+The app starts with a tray (menu-bar on macOS) icon. Click it for Position ▸ Left / Right, Launch at login, Settings… and Quit. The Indicator sits at the chosen edge of the primary display (the right on a fresh install), hides itself after 4 s, and comes back when the pointer touches that edge. Resting the pointer on it for 300 ms slides out the Peek with the Session list (below).
+
+Once the Claude Code hooks below are added, Code sessions on this computer color the dots:
+
+- Orange while an Agent is Working. You see it when you touch the edge; it never pops up for that.
+- White when it is Done, with a 5 s Done card that names the Code session and previews the reply's first sentences.
+- Blue when it Needs approval.
+
+Needs approval beats Done, and Done beats Working. Each row of the Session list shows its Status in words beside a dot of the same colour, and a Done row previews the reply. A Done stays until you open that Code session in the Peek; hovering or clicking the Done card opens it.
+
+A Code session no hook reports (one started before the hooks were added, or with them off) gets its Status from its transcript file. It is Working while its newest turn has no reply, for at most 30 minutes after its last line, and Done when the reply ends the turn.
 
 ## Claude Code hooks
 
