@@ -45,9 +45,12 @@
     nav.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-current', j === i ? 'page' : 'false'));
     messages.textContent = '';
   }
+  // A test's cue for another window to take the focus mid-reply (main.cjs, FAKE_CHAT_STEAL).
+  const steal = new URLSearchParams(location.search).get('steal');
   composer.addEventListener('input', () => {
     draft = composer.innerText.replace(/\n$/, '');
     send.disabled = draft.trim() === '';
+    if (steal && draft.includes(steal)) window.fakeChat.steal();
   });
   function submit() {
     if (draft.trim() === '') return;

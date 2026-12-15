@@ -2740,12 +2740,16 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
 describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
   // A desktop-app session's reply is typed into the app's own message box (app-typing.ts). Here
   // the "app" is a stand-in (fixtures/fake-chat-app) that logs each message it takes, found by its
-  // own process and window names, so the real Claude app is never reached.
+  // own process and window names, so the real Claude app is never reached. The keystrokes go to
+  // the window in front, and the script stops when that is not the stand-in's box, so leave the
+  // desktop alone while this runs: a click elsewhere fails a case rather than typing there.
   const windows = process.platform === 'win32';
   const DESKTOP = { id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', title: 'Move the contact form to its own route' };
   const appData = join(home, 'claude-app-data');
   const records = join(appData, 'claude-code-sessions', 'account', 'org');
   const chatLog = join(home, 'fake-chat.jsonl');
+  /** Text that makes the stand-in's other window take the focus (FAKE_CHAT_STEAL). */
+  const STEAL = 'Steal-the-focus-now';
   let fake: ElectronApplication | null = null;
   let fakePage: Page;
 
@@ -2754,7 +2758,7 @@ describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
   const sentToApp = (): { chat: string; text: string }[] => (existsSync(chatLog) ? readFileSync(chatLog, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
   const replyNote = () => peekPage().locator('#reply-text').textContent();
   const fakeWindow = <T>(fn: (win: Electron.BrowserWindow) => T) =>
-    fake!.evaluate(({ BrowserWindow }, body) => new Function('win', `return (${body})(win)`)(BrowserWindow.getAllWindows()[0]), fn.toString()) as Promise<T>;
+    fake!.evaluate(({ BrowserWindow }, body) => new Function('win', `return (${body})(win)`)(BrowserWindow.getAllWindows().find((win) => win.getTitle() === 'Fake Chat')), fn.toString()) as Promise<T>;
 
   async function openDesktopThread() {
     if (!(await peekVisible())) await hoverIndicatorUntilPeekOpens();
@@ -2776,7 +2780,7 @@ describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
     mkdirSync(records, { recursive: true });
     appTitle('Beta chat');
     // Its own profile, not the test's temp one: Electron started with a temp USERPROFILE crashes (see hookEnv).
-    fake = await electron.launch({ args: [join(fixtures, 'fake-chat-app', 'main.cjs')], env: { ...process.env, FAKE_CHAT_LOG: chatLog } as Record<string, string> });
+    fake = await electron.launch({ args: [join(fixtures, 'fake-chat-app', 'main.cjs')], env: { ...process.env, FAKE_CHAT_LOG: chatLog, FAKE_CHAT_STEAL: STEAL } as Record<string, string> });
     fakePage = await fake.firstWindow();
     await fakePage.waitForLoadState();
     await closeOrKill(app);
@@ -2843,11 +2847,31 @@ describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
     await fakeWindow((win) => win.restore());
   });
 
+  it.runIf(windows)('stops at once when another window takes the focus mid-reply, presses nothing more and says what may have gone there', async () => {
+    const before = sentToApp().length;
+
+    await reply(`Start ${STEAL} ${'and the rest of a long reply that keeps going. '.repeat(40)}end`);
+
+    expect(await replyNote()).toBe(
+      'Another window took the focus while the reply was typed into the Claude app, so it wasn’t sent. Part of it may have been typed into that window: check it',
+    );
+    expect(sentToApp()).toHaveLength(before);
+    const other = () => fake!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.getTitle() === 'Fake Other')!.isFocused());
+    expect(await other()).toBe(true); // Left with the window that took it.
+    expect(await fakePage.locator('#composer').textContent()).not.toContain('end');
+    await fake!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.getTitle() === 'Fake Other')!.hide());
+    await fakePage.evaluate(() => {
+      document.querySelector('#composer')!.textContent = '';
+      document.querySelector('#composer')!.dispatchEvent(new Event('input'));
+    });
+    await peekPage().locator('#reply').fill('');
+  });
+
   it.runIf(windows)('types nothing when the title names two sessions in the app, or none, or the session is not in its list', async () => {
     const before = sentToApp().length;
     for (const [title, note] of [
-      ['Twin chat', 'More than one Claude app session has this name. Rename one in the Claude app to reply from here'],
-      ['Gone chat', 'Couldn’t find this session in the Claude app’s sidebar'],
+      ['Twin chat', 'Another Claude app session has the same name. Rename one in the Claude app to reply from here'],
+      ['Gone chat', 'The Claude app’s records list this session, but its sidebar doesn’t show it'],
     ]) {
       appTitle(title);
       await peekPage().locator('#reply').fill('');
