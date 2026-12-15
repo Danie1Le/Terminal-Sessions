@@ -14,8 +14,7 @@ import { isApprovalChoice } from '../shared/approval';
 import { isSessionId } from '../shared/session-id';
 import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
-import { claudeAppDataFolders, findAppChat } from './claude-app-sessions';
-import { claudeAppTarget, typeIntoApp } from './app-typing';
+import { APP_BUSY, replyInClaudeApp, typingIntoApp } from './app-typing';
 import { watchDisplays } from './display-events';
 import { quitOnStopSignal } from './stop-signals';
 import { moveOverlay, replaceOverlay } from './edge-move';
@@ -150,6 +149,8 @@ else app.whenReady().then(() => {
   // The Provider set (#132) sends each session's thread, reply and start to the Provider that owns it.
   const stopReplies = new AbortController();
   // Codex (#133) only lists its Code sessions and shows their Threads: no reply, start or Approval yet (ADR 0004).
+  // TS_APP_TYPING=0 turns off typing into the Claude app (app-typing.ts): the smoke runs set it, so
+  // only their stand-in app is ever typed into, never the real Claude app.
   const providers = createProviderSet([
     createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal, typesIntoApp: process.platform === 'win32' && process.env.TS_APP_TYPING !== '0' }),
     createCodexProvider(codexHome(process.env, homedir())),
@@ -194,19 +195,15 @@ else app.whenReady().then(() => {
       if (!quitting) dispatch({ type: 'replyEnded', id, held });
     },
   });
-  /** The sessions a reply is being typed into the Claude app for now (app-typing.ts). */
-  const typing = new Set<string>();
   handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
     checkStartHook();
-    if (replying.running(id) || typing.has(id)) return updateRun(id, 'failed', [], BUSY);
-    // A session the Claude app runs: typed into the app's message box, never sent beside it.
+    if (replying.running(id)) return updateRun(id, 'failed', [], BUSY);
+    // A session the Claude app runs: typed into the app's message box, never sent beside it. One
+    // at a time across all sessions, as the app has one window.
     if (listed.find((session) => session.id === id)?.appReply) {
-      typing.add(id);
+      if (typingIntoApp()) return updateRun(id, 'failed', [], APP_BUSY);
       updateRun(id, 'working');
-      void replyInClaudeApp(id, text).then((problem) => {
-        typing.delete(id);
-        updateRun(id, problem === null ? 'done' : 'failed', [], problem);
-      });
+      void replyInClaudeApp(id, text).then((problem) => updateRun(id, problem === null ? 'done' : 'failed', [], problem));
       return;
     }
     if (providers.held(id, overlay.view().released)) return updateRun(id, 'failed', [], HELD);
@@ -525,10 +522,3 @@ else app.whenReady().then(() => {
     events.forEach(dispatch);
   }, POINTER_POLL_MS);
 });
-
-/** Types `text` into the Claude app's own session for Claude Code session `id`; null once sent, else why not. */
-async function replyInClaudeApp(id: string, text: string): Promise<string | null> {
-  const chat = await findAppChat(await claudeAppDataFolders(process.env), id);
-  if ('problem' in chat) return chat.problem;
-  return typeIntoApp({ ...claudeAppTarget(process.env), chat: chat.title, text });
-}
