@@ -187,7 +187,7 @@ For Code sessions run in a terminal (CLI):
   - replying to any held session, mid-turn or idle
   - replying to a session with unknown hold state
   - Approvals when the Peek missed the `PermissionRequest` (for example, the app started while one was already waiting)
-  - everything for desktop-app-run sessions, until the run below says otherwise
+  - Approvals for desktop-app-run sessions, until the run below says otherwise (replies: see below)
 
 ## Desktop-app-run sessions: pending Daniel's run
 
@@ -209,6 +209,18 @@ What the agent observes meanwhile:
 - whether the app's own prompt and the hook race (a double answer)
 - in the session's jsonl (found by the id in the hook log): line counts before and after each step, forks (any uuid with more than one child), duplicate uuids, and which branch the resume attaches to
 - afterwards: delete that session's jsonl, `session-env` and `file-history` entries, and re-check the settings hashes
+
+## Desktop-app-run sessions: replies (2026-12-14)
+
+The reply half of the run above was done without Daniel's clicks, by running the same `claude` process the app runs for each open session, with the app's own flags (`--input-format stream-json --output-format stream-json --verbose`, `--resume`), in a throwaway folder. Three Haiku calls.
+
+- The app keeps one such process per session it has shown, and stops none while idle: one had run more than 5 hours after its session's last line.
+- While that process was alive, `claude -p --resume <id>` sent "The secret word is PINEAPPLE" into the same file. The open process, asked next for the secret word, answered NONE.
+- In the file, the outside reply and the open process's next message both had the same parent: the session forked, and the app kept its own branch.
+
+So a reply sent beside the app never reaches the session the app shows. The Peek types it into the app's message box instead (`src/main/app-typing.ts`): Windows UI Automation opens the session in the app's sidebar by its title (from the app's own session records), checks the box is empty, types the text as keystrokes and presses Enter. Text set through UI Automation's ValuePattern appears in the box but fires no input event, so an editor like the app's never sends it; keystrokes are needed. Tested against a stand-in Electron app (`test/fixtures/fake-chat-app`); the check against the real Claude app is Daniel's.
+
+The Approval half above (does the app's Claude Code fire `PermissionRequest` to project hooks) is still not run.
 
 ## Housekeeping
 
