@@ -58,12 +58,18 @@ export async function findAppChat(folders: string[], cliId: string): Promise<App
       }
     }
   }
-  const mine = records.find(
-    (record) => record.cliSessionId === cliId || (Array.isArray(record.priorCliSessionIds) && record.priorCliSessionIds.includes(cliId)),
-  );
+  // A record whose current Claude Code session is cliId wins over one that only lists it as earlier,
+  // whatever folder order found them in.
+  const mine =
+    records.find((record) => record.cliSessionId === cliId) ??
+    records.find((record) => Array.isArray(record.priorCliSessionIds) && record.priorCliSessionIds.includes(cliId));
   if (mine === undefined || typeof mine.title !== 'string' || mine.title.trim() === '') return { problem: NOT_IN_APP };
   if (mine.isArchived === true) return { problem: ARCHIVED_IN_APP };
-  if (records.some((record) => record !== mine && record.isArchived !== true && record.title === mine.title)) return { problem: SHARED_TITLE };
+  // The same session's record in two data folders (installer and Store build) is one session, not a twin.
+  const twin = records.some(
+    (record) => record !== mine && (typeof mine.cliSessionId !== 'string' || record.cliSessionId !== mine.cliSessionId) && record.isArchived !== true && record.title === mine.title,
+  );
+  if (twin) return { problem: SHARED_TITLE };
   return { title: mine.title };
 }
 

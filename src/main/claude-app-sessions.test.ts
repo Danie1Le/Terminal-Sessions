@@ -11,8 +11,8 @@ beforeEach(() => {
 afterEach(() => rmSync(data, { recursive: true, force: true }));
 
 /** Writes one app session record, as the Claude app keeps it. */
-function record(name: string, fields: object) {
-  const folder = path.join(data, 'claude-code-sessions', 'account', 'org');
+function record(name: string, fields: object, root = data) {
+  const folder = path.join(root, 'claude-code-sessions', 'account', 'org');
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, `local_${name}.json`), JSON.stringify(fields));
 }
@@ -48,6 +48,20 @@ describe('findAppChat', () => {
     record('a', { title: 'Same name', cliSessionId: 'cli-now' });
     record('b', { title: 'Same name', cliSessionId: 'cli-other', isArchived: true });
     expect(await findAppChat([data], 'cli-now')).toEqual({ title: 'Same name' });
+  });
+
+  it('counts the same session recorded in two data folders as one, not as a twin', async () => {
+    const store = path.join(data, 'store');
+    record('a', { title: 'Same name', cliSessionId: 'cli-now' });
+    record('a', { title: 'Same name', cliSessionId: 'cli-now' }, store);
+    expect(await findAppChat([data, store], 'cli-now')).toEqual({ title: 'Same name' });
+  });
+
+  it("prefers the record whose current session is the id over one that only lists it as earlier", async () => {
+    const store = path.join(data, 'store');
+    record('old', { title: 'Old name', cliSessionId: 'cli-gone', priorCliSessionIds: ['cli-now'] });
+    record('new', { title: 'New name', cliSessionId: 'cli-now' }, store);
+    expect(await findAppChat([data, store], 'cli-now')).toEqual({ title: 'New name' });
   });
 
   it('skips a record that is not JSON', async () => {
