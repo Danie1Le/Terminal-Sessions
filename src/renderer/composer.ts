@@ -1,7 +1,7 @@
 import type { SessionSummary, Thread, ThreadItem } from '../providers/provider';
 import { MAX_REPLY_CHARS, type PeekApi, type ReplyUpdate } from '../shared/ipc';
 import { byId, submitOnEnter } from './element';
-import { composerShown, sentShown } from './thread-state';
+import { canSendNow, composerShown, sentShown } from './thread-state';
 
 /** The page elements the composer draws in (peek.html). */
 export interface ComposerElements {
@@ -30,6 +30,11 @@ type Sent = ReplyUpdate & { text: string; streaming: boolean };
 /** What it says while a reply runs, and once it is done. */
 const WORKING = 'Working…';
 const DONE = 'Done';
+/** The same for a reply typed into the Claude app (appReply), whose answer the app runs. */
+const TYPING = 'Typing it into the Claude app…';
+const TYPED = 'Sent in the Claude app';
+/** What the note says under the box of a session the Claude app runs. */
+const APP_HINT = 'Typed into this session in the Claude app';
 /** What it says when main could not take the reply at all. */
 const NOT_SENT = 'Couldn’t send this reply';
 /** How many updates for ids this page doesn't know yet are kept: a start's, heard before its id was answered (#64). */
@@ -83,12 +88,12 @@ export function createComposer(
 
   /**
    * Whether the box's text can be sent now, by the Send button or Enter: there is some, no reply
-   * is under way, and the session no process holds was run in a terminal. A failure stays in view
-   * on a held session, but only a released one can be sent to.
+   * is under way, and the session can take one (canSendNow). A failure stays in view on a held
+   * session, but only one that can take a reply can be sent to.
    */
   function sendable(): boolean {
     if (shown === null || box.value.trim() === '' || sent.get(shown.id)?.state === 'working') return false;
-    return shown.canReply && released.includes(shown.id);
+    return canSendNow(shown, released);
   }
 
   /** The composer or Open Claude, the note and the Send button, for the shown session. */
@@ -102,7 +107,8 @@ export function createComposer(
     const status = working ? 'working' : reply?.state === 'done' ? 'done' : null;
     note.dataset.status = status ?? (reply?.state === 'failed' ? 'problem' : '');
     note.querySelector<HTMLElement>('.status-dot')!.dataset.status = status ?? 'idle';
-    noteText.textContent = working ? WORKING : reply?.state === 'done' ? DONE : (reply?.problem ?? hint);
+    const app = shown.appReply;
+    noteText.textContent = working ? (app ? TYPING : WORKING) : reply?.state === 'done' ? (app ? TYPED : DONE) : (reply?.problem ?? (app ? APP_HINT : hint));
     hold();
   }
 

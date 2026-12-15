@@ -64,7 +64,7 @@ describe('followsNewest', () => {
 });
 
 describe('composerShown (#62)', () => {
-  const session = { id: 's', canReply: true };
+  const session = { id: 's', canReply: true, appReply: false };
   const working = { id: 's', state: 'working' as const, items: [], problem: null };
 
   it('shows the composer for a terminal-run session no process holds', () => {
@@ -74,7 +74,11 @@ describe('composerShown (#62)', () => {
   it('shows Open Claude instead for a session held, unheard of, or not run in a terminal', () => {
     expect(composerShown(session, [], null)).toBe(false);
     expect(composerShown(session, ['x'], null)).toBe(false);
-    expect(composerShown({ id: 's', canReply: false }, ['s'], null)).toBe(false);
+    expect(composerShown({ id: 's', canReply: false, appReply: false }, ['s'], null)).toBe(false);
+  });
+
+  it('shows the composer for a session the Claude app runs, held as it always is: the reply is typed into the app', () => {
+    expect(composerShown({ id: 's', canReply: false, appReply: true }, [], null)).toBe(true);
   });
 
   it('keeps the composer while its own reply runs, as that reply holds the session', () => {
@@ -84,7 +88,7 @@ describe('composerShown (#62)', () => {
 
   it('keeps it after its reply failed, held or not, so the note says why and the reply is there to send again', () => {
     expect(composerShown(session, [], { ...working, state: 'failed', problem: 'No answer in time, so the reply was stopped' })).toBe(true);
-    expect(composerShown({ id: 's', canReply: false }, [], { ...working, state: 'failed' })).toBe(true);
+    expect(composerShown({ id: 's', canReply: false, appReply: false }, [], { ...working, state: 'failed' })).toBe(true);
   });
 });
 

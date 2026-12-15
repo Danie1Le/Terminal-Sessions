@@ -34,12 +34,20 @@ const FOLLOW_PX = 24;
 export const followsNewest = (scrollHeight: number, scrollTop: number, clientHeight: number) => scrollHeight - scrollTop - clientHeight <= FOLLOW_PX;
 
 /**
- * Whether the thread shows the composer rather than Open Claude (#62 ruling): for a session the
- * Provider can reply to that no process holds (`released`, from the hooks), and while its own reply
- * from here runs, which holds the session itself.
+ * Whether the thread shows the composer rather than Open Claude (#62 ruling): for a session a
+ * reply can go to now (canSendNow), and while its own reply from here runs, which holds the
+ * session itself.
  */
-export function composerShown(session: Pick<SessionSummary, 'id' | 'canReply'>, released: readonly string[], reply: ReplyUpdate | null): boolean {
-  return reply?.state === 'working' || reply?.state === 'failed' || (session.canReply && released.includes(session.id));
+export function composerShown(session: Pick<SessionSummary, 'id' | 'canReply' | 'appReply'>, released: readonly string[], reply: ReplyUpdate | null): boolean {
+  return reply?.state === 'working' || reply?.state === 'failed' || canSendNow(session, released);
+}
+
+/**
+ * Whether a reply can go to `session` now (#62): one the Claude app runs is typed into the app
+ * (appReply), which holds it; any other only once no process holds it (`released`).
+ */
+export function canSendNow(session: Pick<SessionSummary, 'id' | 'canReply' | 'appReply'>, released: readonly string[]): boolean {
+  return session.appReply || (session.canReply && released.includes(session.id));
 }
 
 /**
