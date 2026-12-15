@@ -56,6 +56,7 @@ describe('Claude Code Provider: list', () => {
         canReply: true,
         canAnswer: true,
         claudeApp: true,
+        appReply: false,
         interrupted: false,
       },
       {
@@ -71,6 +72,7 @@ describe('Claude Code Provider: list', () => {
         canReply: false,
         canAnswer: false,
         claudeApp: true,
+        appReply: false,
         interrupted: false,
       },
       {
@@ -88,9 +90,21 @@ describe('Claude Code Provider: list', () => {
         canReply: true,
         canAnswer: true,
         claudeApp: true,
+        appReply: false,
         interrupted: false,
       },
     ]);
+  });
+
+  it('marks the session the Claude app last ran as replied to through the app, once main can type into it', async () => {
+    const byId = (sessions: { id: string; appReply: boolean }[]) => Object.fromEntries(sessions.map((s) => [s.id, s.appReply]));
+    expect(byId(await createClaudeCodeProvider(configDir, { typesIntoApp: true }).list())).toEqual({
+      '2b7d4e10-8c3f-4a5b-9d6e-7f8a9b0c1d22': false,
+      '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11': true, // Run in the desktop app.
+      '3c9e5f21-9d4a-4b6c-8e7f-0a1b2c3d4e33': false,
+    });
+    // Where main can't type into the app (not Windows), no session is.
+    expect(Object.values(byId(await createClaudeCodeProvider(configDir).list()))).not.toContain(true);
   });
 
   it('reads only the ends of a huge file: the first prompt from the start, the newest title, folder and activity from the end', async () => {

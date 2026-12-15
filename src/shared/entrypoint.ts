@@ -11,3 +11,6 @@ export const isTerminalEntrypoint = (entrypoint: unknown): entrypoint is string 
 
 /** Whether at least one entrypoint is named and every one is a terminal: the rule canReply and canAnswer rest on (#62). */
 export const allTerminal = (entrypoints: string[]) => entrypoints.length > 0 && entrypoints.every(isTerminalEntrypoint);
+
+/** What the Claude desktop app stamps the lines of a Code session it runs with. */
+export const APP_ENTRYPOINT = 'claude-desktop';
