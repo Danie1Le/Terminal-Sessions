@@ -18,8 +18,8 @@ export async function claudeAppDataFolders(env: NodeJS.ProcessEnv): Promise<stri
   return folders;
 }
 
-/** A Code session as the Claude app's sidebar names it. */
-export interface AppChat {
+/** A Code session the Claude app runs, as the app's sidebar names it. */
+export interface AppSession {
   title: string;
 }
 
@@ -29,7 +29,7 @@ export const ARCHIVED_IN_APP = 'This session is archived in the Claude app';
 export const SHARED_TITLE = 'Another Claude app session has the same name. Rename one in the Claude app to reply from here';
 
 /** One record the app keeps per Code session (`claude-code-sessions/<account>/<org>/local_<id>.json`). */
-interface Record {
+interface AppSessionRecord {
   title?: unknown;
   cliSessionId?: unknown;
   priorCliSessionIds?: unknown;
@@ -42,8 +42,8 @@ interface Record {
  * none, it is archived, or another listed session has the same title, so a reply typed by title
  * could land in the wrong one. Never rejects: unreadable records are skipped.
  */
-export async function findAppChat(folders: string[], cliId: string): Promise<AppChat | { problem: string }> {
-  const records: Record[] = [];
+export async function findAppSession(folders: string[], cliId: string): Promise<AppSession | { problem: string }> {
+  const records: AppSessionRecord[] = [];
   for (const folder of folders) {
     const root = path.join(folder, 'claude-code-sessions');
     for (const account of await dirs(root)) {
@@ -51,7 +51,7 @@ export async function findAppChat(folders: string[], cliId: string): Promise<App
         const names = (await readdir(org).catch(() => [])).filter((name) => name.startsWith('local_') && name.endsWith('.json'));
         for (const name of names) {
           const record = await readFile(path.join(org, name), 'utf8')
-            .then((raw) => JSON.parse(raw) as Record)
+            .then((raw) => JSON.parse(raw) as AppSessionRecord)
             .catch(() => null);
           if (record !== null && typeof record === 'object') records.push(record);
         }
