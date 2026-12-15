@@ -63,10 +63,8 @@ export async function findAppChat(folders: string[], cliId: string): Promise<App
   );
   if (mine === undefined || typeof mine.title !== 'string' || mine.title.trim() === '') return { problem: NOT_IN_APP };
   if (mine.isArchived === true) return { problem: ARCHIVED_IN_APP };
-  const title = mine.title;
-  const twins = records.filter((record) => record !== mine && record.isArchived !== true && record.title === title);
-  if (twins.length > 0) return { problem: SHARED_TITLE };
-  return { title };
+  if (records.some((record) => record !== mine && record.isArchived !== true && record.title === mine.title)) return { problem: SHARED_TITLE };
+  return { title: mine.title };
 }
 
 /** The folders directly in `folder`, as full paths; none when it can't be read. */
