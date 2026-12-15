@@ -1,7 +1,10 @@
 import type { execFile } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
-import { claudeAppTarget, MAYBE_SENT, PROBLEMS, typeIntoApp, typingProblem } from './app-typing';
-import { SHARED_TITLE } from './claude-app-sessions';
+import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { APP_BUSY, claudeAppTarget, MAYBE_SENT, PROBLEMS, replyInClaudeApp, typeIntoApp, typingProblem, type AppTyping } from './app-typing';
+import { NOT_IN_APP, SHARED_TITLE } from './claude-app-sessions';
 
 describe('typingProblem', () => {
   it('is null once the app took the reply', () => {
@@ -93,5 +96,51 @@ describe('typeIntoApp', () => {
     const typing = { process: 'claude', window: 'Claude', session: 'x', text: 'y' };
     expect(await typeIntoApp(typing, runWith('STAGE:typing\nRESULT:draft\n'))).toBe(PROBLEMS.draft);
     expect(await typeIntoApp(typing, runWith('STAGE:typing\nSTAGE:sent\n'))).toBe(MAYBE_SENT);
+  });
+});
+
+describe('replyInClaudeApp', () => {
+  function appData(records: object[]): string {
+    const data = mkdtempSync(path.join(tmpdir(), 'ts-app-typing-'));
+    const folder = path.join(data, 'claude-code-sessions', 'account', 'org');
+    mkdirSync(folder, { recursive: true });
+    records.forEach((record, i) => writeFileSync(path.join(folder, `local_${i}.json`), JSON.stringify(record)));
+    return data;
+  }
+
+  it("types into the app's session named in its records, at the app the environment names", async () => {
+    const data = appData([{ title: 'Fix it', cliSessionId: 'cli-a' }]);
+    const type = vi.fn(async (_typing: AppTyping) => null);
+    expect(await replyInClaudeApp('cli-a', 'hello', { TS_CLAUDE_APP_DATA: data, TS_CLAUDE_APP_PROCESS: 'electron', TS_CLAUDE_APP_WINDOW: 'Fake' }, type)).toBeNull();
+    expect(type).toHaveBeenCalledWith({ process: 'electron', window: 'Fake', session: 'Fix it', text: 'hello' });
+    rmSync(data, { recursive: true, force: true });
+  });
+
+  it('starts no PowerShell when the records refuse', async () => {
+    const data = appData([]);
+    const type = vi.fn(async (_typing: AppTyping) => null);
+    expect(await replyInClaudeApp('cli-a', 'hello', { TS_CLAUDE_APP_DATA: data }, type)).toBe(NOT_IN_APP);
+    expect(type).not.toHaveBeenCalled();
+    rmSync(data, { recursive: true, force: true });
+  });
+
+  it('types one reply at a time across all sessions: another meanwhile is refused, and the next after it runs', async () => {
+    const data = appData([
+      { title: 'A', cliSessionId: 'cli-a' },
+      { title: 'B', cliSessionId: 'cli-b' },
+    ]);
+    const env = { TS_CLAUDE_APP_DATA: data };
+    let finish: (problem: string | null) => void = () => {};
+    const slow = vi.fn((_typing: AppTyping) => new Promise<string | null>((resolve) => (finish = resolve)));
+    const first = replyInClaudeApp('cli-a', 'one', env, slow);
+    const type = vi.fn(async (_typing: AppTyping) => null);
+    expect(await replyInClaudeApp('cli-b', 'two', env, type)).toBe(APP_BUSY);
+    expect(await replyInClaudeApp('cli-a', 'again', env, type)).toBe(APP_BUSY);
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    finish(null);
+    expect(await first).toBeNull();
+    expect(await replyInClaudeApp('cli-b', 'two', env, type)).toBeNull();
+    expect(type).toHaveBeenCalledTimes(1);
+    rmSync(data, { recursive: true, force: true });
   });
 });

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
-import { SHARED_TITLE } from './claude-app-sessions';
+import { claudeAppDataFolders, findAppSession, SHARED_TITLE } from './claude-app-sessions';
 
 /**
  * Replies into a session the Claude desktop app runs (Windows): the app holds each open session in
@@ -92,6 +92,31 @@ export function typeIntoApp(typing: AppTyping, run: typeof execFile = execFile):
     // The text goes on stdin, never on the command line, as base64 so no encoding mangles it.
     child.stdin?.end(Buffer.from(JSON.stringify(typing), 'utf8').toString('base64') + '\n');
   });
+}
+
+/** Said when a reply comes while another is being typed into the Claude app. */
+export const APP_BUSY = 'Another reply is being typed into the Claude app. Send this one once it’s done';
+/** Whether a reply is being typed into the Claude app now, for any session. */
+let appBusy = false;
+
+/**
+ * Types `text` into the Claude app's own session for Claude Code session `id` (found in the app's
+ * records, then typed by its title); null once sent, else why not. One reply at a time across all
+ * sessions: the app has one window, and a second run clicking another session while the first
+ * types or presses Enter would send into the wrong one. Never rejects.
+ */
+export async function replyInClaudeApp(id: string, text: string, env: NodeJS.ProcessEnv = process.env, type = typeIntoApp): Promise<string | null> {
+  if (appBusy) return APP_BUSY;
+  appBusy = true;
+  try {
+    const found = await findAppSession(await claudeAppDataFolders(env), id);
+    if ('problem' in found) return found.problem;
+    return await type({ ...claudeAppTarget(env), session: found.title, text });
+  } catch {
+    return FAILED;
+  } finally {
+    appBusy = false;
+  }
 }
 
 /**
