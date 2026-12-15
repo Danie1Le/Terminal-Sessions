@@ -98,6 +98,8 @@ export function typeIntoApp(typing: AppTyping, run: typeof execFile = execFile):
 export const APP_BUSY = 'Another reply is being typed into the Claude app. Send this one once it’s done';
 /** Whether a reply is being typed into the Claude app now, for any session. */
 let appBusy = false;
+/** Whether a reply is being typed into the Claude app now, so another can be refused before it starts. */
+export const typingIntoApp = (): boolean => appBusy;
 
 /**
  * Types `text` into the Claude app's own session for Claude Code session `id` (found in the app's
