@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { APP_BUSY, claudeAppTarget, MAYBE_SENT, PROBLEMS, replyInClaudeApp, typeIntoApp, typingProblem, type AppTyping } from './app-typing';
+import { APP_BUSY, claudeAppTarget, MAYBE_SENT, PROBLEMS, replyInClaudeApp, typeIntoApp, typingIntoApp, typingProblem, type AppTyping } from './app-typing';
 import { NOT_IN_APP, SHARED_TITLE } from './claude-app-sessions';
 
 describe('typingProblem', () => {
@@ -133,12 +133,14 @@ describe('replyInClaudeApp', () => {
     let finish: (problem: string | null) => void = () => {};
     const slow = vi.fn((_typing: AppTyping) => new Promise<string | null>((resolve) => (finish = resolve)));
     const first = replyInClaudeApp('cli-a', 'one', env, slow);
+    expect(typingIntoApp()).toBe(true);
     const type = vi.fn(async (_typing: AppTyping) => null);
     expect(await replyInClaudeApp('cli-b', 'two', env, type)).toBe(APP_BUSY);
     expect(await replyInClaudeApp('cli-a', 'again', env, type)).toBe(APP_BUSY);
     await vi.waitFor(() => expect(slow).toHaveBeenCalled());
     finish(null);
     expect(await first).toBeNull();
+    expect(typingIntoApp()).toBe(false);
     expect(await replyInClaudeApp('cli-b', 'two', env, type)).toBeNull();
     expect(type).toHaveBeenCalledTimes(1);
     rmSync(data, { recursive: true, force: true });
