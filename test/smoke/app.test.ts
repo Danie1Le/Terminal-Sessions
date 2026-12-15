@@ -317,12 +317,12 @@ async function peekSlideOnOpen(edge: Edge) {
 /** Whether the app under test has quit, as a test that restarts it can leave it if it fails midway. */
 let appClosed = true;
 
+/** The extra environment of the latest launch, which a restart after a failed test keeps. */
+let launchEnv: Record<string, string> = {};
 /**
  * Starts the app, its requests and tray menus recorded (menu-entry.cjs), with the test's userData
  * folder and waits for the Indicator to show.
  */
-/** The extra environment of the latest launch, which a restart after a failed test keeps. */
-let launchEnv: Record<string, string> = {};
 async function launch(extraEnv: Record<string, string> = launchEnv) {
   launchEnv = extraEnv;
   app = await launchCopy(userData, extraEnv);
@@ -2737,7 +2737,6 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
   });
 });
 
-// Sequential: the folder picked in one test is the one the next starts in, as the app remembers it.
 describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
   // A desktop-app session's reply is typed into the app's own message box (app-typing.ts). Here
   // the "app" is a stand-in (fixtures/fake-chat-app) that logs each message it takes, found by its
@@ -2756,13 +2755,6 @@ describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
   const replyNote = () => peekPage().locator('#reply-text').textContent();
   const fakeWindow = <T>(fn: (win: Electron.BrowserWindow) => T) =>
     fake!.evaluate(({ BrowserWindow }, body) => new Function('win', `return (${body})(win)`)(BrowserWindow.getAllWindows()[0]), fn.toString()) as Promise<T>;
-
-  async function startFake() {
-    // Its own profile, not the test's temp one: Electron started with a temp USERPROFILE crashes (see hookEnv).
-    fake = await electron.launch({ args: [join(fixtures, 'fake-chat-app', 'main.cjs')], env: { ...process.env, FAKE_CHAT_LOG: chatLog } as Record<string, string> });
-    fakePage = await fake.firstWindow();
-    await fakePage.waitForLoadState();
-  }
 
   async function openDesktopThread() {
     if (!(await peekVisible())) await hoverIndicatorUntilPeekOpens();
@@ -2783,7 +2775,10 @@ describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
     if (!windows) return;
     mkdirSync(records, { recursive: true });
     appTitle('Beta chat');
-    await startFake();
+    // Its own profile, not the test's temp one: Electron started with a temp USERPROFILE crashes (see hookEnv).
+    fake = await electron.launch({ args: [join(fixtures, 'fake-chat-app', 'main.cjs')], env: { ...process.env, FAKE_CHAT_LOG: chatLog } as Record<string, string> });
+    fakePage = await fake.firstWindow();
+    await fakePage.waitForLoadState();
     await closeOrKill(app);
     await launch({ TS_APP_TYPING: '1', TS_CLAUDE_APP_DATA: appData, TS_CLAUDE_APP_PROCESS: 'electron', TS_CLAUDE_APP_WINDOW: 'Fake Chat' });
   }, 60_000);
@@ -2881,6 +2876,7 @@ describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
   });
 });
 
+// Sequential: the folder picked in one test is the one the next starts in, as the app remembers it.
 describe('New session from the Peek (#64)', SEQUENTIAL, () => {
   const projects = join(claudeDir, 'projects');
   /** Real folders to start in, with the names a user's folders can have. */
