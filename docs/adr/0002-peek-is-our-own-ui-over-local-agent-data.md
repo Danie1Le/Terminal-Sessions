@@ -10,7 +10,7 @@ The Peek no longer embeds claude.ai (ADR 0001). It is our own UI, drawn from wha
 ## Considered Options
 
 - **Keep claude.ai embedded** (ADR 0001): Chats and remote Code sessions included, but it can only ever look like Claude, holds one LLM, and lists every Chat and Code session ever had.
-- **Claude Agent SDK signed in with the user's subscription**: not an allowed use of a subscription sign-in; replies go through the unmodified `claude` program instead (spec #54).
+- **Claude Agent SDK signed in with the user's subscription**: not an allowed use of a subscription sign-in; replies go through the unmodified `claude` program instead (spec #54), or, for a Code session the Claude desktop app runs, are typed into the app (ADR 0005).
 - **claude.ai's internal endpoints**: undocumented and outside supported use, as before.
 
 ## Consequences

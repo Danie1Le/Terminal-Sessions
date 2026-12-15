@@ -214,11 +214,11 @@ What the agent observes meanwhile:
 
 The reply half of the run above was done without Daniel's clicks, by running the same `claude` process the app runs for each open session, with the app's own flags (`--input-format stream-json --output-format stream-json --verbose`, `--resume`), in a throwaway folder. Three Haiku calls.
 
-- The app keeps one such process per session it has shown, and stops none while idle: one had run more than 5 hours after its session's last line.
+- The app keeps one such process per session it has opened, and stops none while idle: one had run more than 5 hours after its session's last line.
 - While that process was alive, `claude -p --resume <id>` sent "The secret word is PINEAPPLE" into the same file. The open process, asked next for the secret word, answered NONE.
 - In the file, the outside reply and the open process's next message both had the same parent: the session forked, and the app kept its own branch.
 
-So a reply sent beside the app never reaches the session the app shows. The Peek types it into the app's message box instead (`src/main/app-typing.ts`): Windows UI Automation opens the session in the app's sidebar by its title (from the app's own session records), checks the box is empty, types the text as keystrokes and presses Enter. Text set through UI Automation's ValuePattern appears in the box but fires no input event, so an editor like the app's never sends it; keystrokes are needed. Tested against a stand-in Electron app (`test/fixtures/fake-chat-app`); the check against the real Claude app is Daniel's.
+So a reply sent beside the app never reaches the session the app shows. The Peek types it into the app's message box instead (`src/main/app-typing.ts`): Windows UI Automation opens the session in the app's sidebar by its title (from the app's own session records), checks the box is empty, types the text as keystrokes in short chunks while the box keeps the focus, and presses Enter only then. It refuses, typing nothing, when the title is shared or missing, the session doesn't open, or the box holds a draft; it stops when another window takes the focus; and it gives the focus back and minimizes a minimized app again however it ends. The app is left on the session replied to. ADR 0005 records the decision. Text set through UI Automation's ValuePattern appears in the box but fires no input event, so an editor like the app's never sends it; keystrokes are needed. Tested against a stand-in Electron app (`test/fixtures/fake-chat-app`); the check against the real Claude app is Daniel's.
 
 The Approval half above (does the app's Claude Code fire `PermissionRequest` to project hooks) is still not run.
 
