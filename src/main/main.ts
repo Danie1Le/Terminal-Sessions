@@ -14,6 +14,7 @@ import { isApprovalChoice } from '../shared/approval';
 import { isSessionId } from '../shared/session-id';
 import { isTheme } from '../shared/themes';
 import { openClaudeApp } from './claude-app';
+import { APP_BUSY, replyInClaudeApp, typingIntoApp } from './app-typing';
 import { watchDisplays } from './display-events';
 import { quitOnStopSignal } from './stop-signals';
 import { moveOverlay, replaceOverlay } from './edge-move';
@@ -148,8 +149,10 @@ else app.whenReady().then(() => {
   // The Provider set (#132) sends each session's thread, reply and start to the Provider that owns it.
   const stopReplies = new AbortController();
   // Codex (#133) only lists its Code sessions and shows their Threads: no reply, start or Approval yet (ADR 0004).
+  // TS_APP_TYPING=0 turns off typing into the Claude app (app-typing.ts): the smoke runs set it, so
+  // only their stand-in app is ever typed into, never the real Claude app.
   const providers = createProviderSet([
-    createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal }),
+    createClaudeCodeProvider(claudeConfigDir(process.env, homedir()), { signal: stopReplies.signal, typesIntoApp: process.platform === 'win32' && process.env.TS_APP_TYPING !== '0' }),
     createCodexProvider(codexHome(process.env, homedir())),
   ]);
   /** The Session list as last drawn. */
@@ -175,7 +178,8 @@ else app.whenReady().then(() => {
   // event was SessionEnd), which its Provider sends (Claude Code: `claude -p --resume`), one at a
   // time. Main's check lets a Provider whose tool refuses a held session itself (guardsResume)
   // skip the SessionEnd (#132); the page's composer still waits for Released until such a Provider
-  // can reply (research 0004, ticket 4).
+  // can reply (research 0004, ticket 4). A session the Claude app runs is typed into the app
+  // instead (app-typing.ts, Windows): the app holds it for as long as it is open.
   // The page hears each step as it streams, then Done or Failed. A draft holds the Peek open.
   /** The sessions a reply or a start runs for now, and whether another process opened one meanwhile. */
   const replying = createReplyHolds();
@@ -194,6 +198,14 @@ else app.whenReady().then(() => {
   handleFrom(IPC.send, peek.isPage, isReply, ({ id, text }) => {
     checkStartHook();
     if (replying.running(id)) return updateRun(id, 'failed', [], BUSY);
+    // A session the Claude app runs: typed into the app's message box, never sent beside it. One
+    // at a time across all sessions, as the app has one window.
+    if (listed.find((session) => session.id === id)?.appReply) {
+      if (typingIntoApp()) return updateRun(id, 'failed', [], APP_BUSY);
+      updateRun(id, 'working');
+      void replyInClaudeApp(id, text).then((problem) => updateRun(id, problem === null ? 'done' : 'failed', [], problem));
+      return;
+    }
     if (providers.held(id, overlay.view().released)) return updateRun(id, 'failed', [], HELD);
     void runs.reply(id, (onSteps, marker) => providers.send(id, text, onSteps, marker));
   });

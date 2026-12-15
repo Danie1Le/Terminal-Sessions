@@ -73,6 +73,9 @@ const env = {
   // started with the temp USERPROFILE crashes at start (see hookEnv).
   FAKE_HOOK_ENV: JSON.stringify({ HOME: process.env.HOME ?? '', USERPROFILE: process.env.USERPROFILE ?? '' }),
   NETWORK_LOG: networkLog,
+  // Replies to desktop-app sessions are typed into the Claude app on Windows; off for every test but
+  // the ones that type into a stand-in app (Reply into the Claude app), so none reaches the real one.
+  TS_APP_TYPING: '0',
 };
 /** Saved by a copy that has answered the first-run hooks question (no), so only the overlay's windows open. */
 const answered = { claudeHooks: false };
@@ -314,12 +317,15 @@ async function peekSlideOnOpen(edge: Edge) {
 /** Whether the app under test has quit, as a test that restarts it can leave it if it fails midway. */
 let appClosed = true;
 
+/** The extra environment of the latest launch, which a restart after a failed test keeps. */
+let launchEnv: Record<string, string> = {};
 /**
  * Starts the app, its requests and tray menus recorded (menu-entry.cjs), with the test's userData
  * folder and waits for the Indicator to show.
  */
-async function launch() {
-  app = await launchCopy(userData);
+async function launch(extraEnv: Record<string, string> = launchEnv) {
+  launchEnv = extraEnv;
+  app = await launchCopy(userData, extraEnv);
   appClosed = false;
   const launched = app;
   launched.once('close', () => {
@@ -2728,6 +2734,169 @@ describe('Reply from the Peek (#62)', SEQUENTIAL, () => {
     await invokeAs(app, 'peek.html', 'peek:send', { id: REPLY.id, text: 'hi' });
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(calls()).toEqual([]);
+  });
+});
+
+describe('Reply into the Claude app (Windows)', SEQUENTIAL, () => {
+  // A desktop-app session's reply is typed into the app's own message box (app-typing.ts). Here
+  // the "app" is a stand-in (fixtures/fake-chat-app) that logs each message it takes, found by its
+  // own process and window names, so the real Claude app is never reached. The keystrokes go to
+  // the window in front, and the script stops when that is not the stand-in's box, so leave the
+  // desktop alone while this runs: a click elsewhere fails a case rather than typing there.
+  const windows = process.platform === 'win32';
+  const DESKTOP = { id: '1f0c6a52-3a6e-4c7e-9b1e-5d2a4f0e8a11', title: 'Move the contact form to its own route' };
+  const appData = join(home, 'claude-app-data');
+  const records = join(appData, 'claude-code-sessions', 'account', 'org');
+  const chatLog = join(home, 'fake-chat.jsonl');
+  /** Text that makes the stand-in's other window take the focus (FAKE_CHAT_STEAL). */
+  const STEAL = 'Steal-the-focus-now';
+  let fake: ElectronApplication | null = null;
+  let fakePage: Page;
+
+  /** Says which of the stand-in's chats the app keeps for the desktop session. */
+  const appTitle = (title: string) => writeFileSync(join(records, 'local_desktop.json'), JSON.stringify({ title, cliSessionId: DESKTOP.id }));
+  const sentToApp = (): { chat: string; text: string }[] => (existsSync(chatLog) ? readFileSync(chatLog, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  const replyNote = () => peekPage().locator('#reply-text').textContent();
+  const fakeWindow = <T>(fn: (win: Electron.BrowserWindow) => T) =>
+    fake!.evaluate(({ BrowserWindow }, body) => new Function('win', `return (${body})(win)`)(BrowserWindow.getAllWindows().find((win) => win.getTitle() === 'Fake Chat')), fn.toString()) as Promise<T>;
+
+  async function openDesktopThread() {
+    if (!(await peekVisible())) await hoverIndicatorUntilPeekOpens();
+    if (await peekPage().locator('#thread').isVisible()) await peekPage().locator('#back').click();
+    await peekPage().locator('#sessions .row', { hasText: DESKTOP.title }).click();
+    await expect.poll(() => peekPage().locator('#thread-title').textContent()).toBe(DESKTOP.title);
+  }
+
+  /** Types `text` in the Peek's composer and sends it, then waits until the reply is no longer under way. */
+  async function reply(text: string) {
+    if (!(await peekVisible()) || !(await peekPage().locator('#thread').isVisible())) await openDesktopThread();
+    await peekPage().locator('#reply').fill(text);
+    await peekPage().locator('#send').click();
+    await expect.poll(replyNote, { timeout: 30_000 }).not.toBe('Typing it into the Claude app…');
+  }
+
+  beforeAll(async () => {
+    if (!windows) return;
+    mkdirSync(records, { recursive: true });
+    appTitle('Beta chat');
+    // Its own profile, not the test's temp one: Electron started with a temp USERPROFILE crashes (see hookEnv).
+    fake = await electron.launch({ args: [join(fixtures, 'fake-chat-app', 'main.cjs')], env: { ...process.env, FAKE_CHAT_LOG: chatLog, FAKE_CHAT_STEAL: STEAL } as Record<string, string> });
+    fakePage = await fake.firstWindow();
+    await fakePage.waitForLoadState();
+    await closeOrKill(app);
+    await launch({ TS_APP_TYPING: '1', TS_CLAUDE_APP_DATA: appData, TS_CLAUDE_APP_PROCESS: 'electron', TS_CLAUDE_APP_WINDOW: 'Fake Chat' });
+  }, 60_000);
+  afterAll(async () => {
+    if (!windows) return;
+    await fake?.close().catch(() => {});
+    await closeOrKill(app);
+    await launch({});
+    rmSync(appData, { recursive: true, force: true });
+    rmSync(chatLog, { force: true });
+  }, 60_000);
+
+  it.runIf(windows)('shows the composer, not Open Claude, for a session the Claude app runs, and types the reply into that session there', async () => {
+    await openDesktopThread();
+    expect(await peekPage().locator('#composer').isVisible()).toBe(true);
+    expect(await peekPage().locator('#open-foot').isVisible()).toBe(false);
+    expect(await replyNote()).toBe('Typed into this session in the Claude app');
+    await fakeWindow((win) => win.blur()); // The user is elsewhere, as when they reply from the Peek.
+    await expect.poll(() => fakeWindow((win) => win.isFocused())).toBe(false);
+
+    await reply('Hello from the Peek ✓ émoji 🎉\nand a second line');
+
+    expect(await replyNote()).toBe('Sent in the Claude app');
+    expect(sentToApp()).toEqual([{ chat: 'Beta chat', text: 'Hello from the Peek ✓ émoji 🎉\nand a second line' }]);
+    expect(await fakePage.locator('#title').textContent()).toBe('Beta chat');
+    expect(await fakeWindow((win) => win.isFocused())).toBe(false); // Focus went back.
+  });
+
+  it.runIf(windows)('types a long reply whole, with symbols a shell or a form would mangle', async () => {
+    const long = `${'Line with "quotes", $dollars, `backticks`, <tags> & 100% ünïcødé. '.repeat(30)}end`;
+    await reply(long);
+    expect(await replyNote()).toBe('Sent in the Claude app');
+    expect(sentToApp().at(-1)).toEqual({ chat: 'Beta chat', text: long });
+  });
+
+  it.runIf(windows)("never touches the user's unsent text in the app: it refuses, and the reply goes back in the box", async () => {
+    await fakePage.locator('#composer').click();
+    await fakePage.keyboard.type('my own draft');
+    const before = sentToApp().length;
+
+    await reply('Should not go');
+
+    expect(await replyNote()).toBe('The Claude app has unsent text in this session’s message box. Send or clear it there first');
+    expect(await peekPage().locator('#reply').inputValue()).toBe('Should not go');
+    expect(sentToApp()).toHaveLength(before);
+    expect(await fakePage.locator('#composer').textContent()).toBe('my own draft');
+    await fakePage.evaluate(() => {
+      document.querySelector('#composer')!.textContent = '';
+      document.querySelector('#composer')!.dispatchEvent(new Event('input'));
+    });
+  });
+
+  it.runIf(windows)('reaches a minimized app and minimizes it again', async () => {
+    await fakeWindow((win) => win.minimize());
+    await expect.poll(() => fakeWindow((win) => win.isMinimized())).toBe(true);
+
+    await reply('While minimized');
+
+    expect(await replyNote()).toBe('Sent in the Claude app');
+    expect(sentToApp().at(-1)).toEqual({ chat: 'Beta chat', text: 'While minimized' });
+    expect(await fakeWindow((win) => win.isMinimized())).toBe(true);
+    await fakeWindow((win) => win.restore());
+  });
+
+  it.runIf(windows)('stops at once when another window takes the focus mid-reply, presses nothing more and says what may have gone there', async () => {
+    const before = sentToApp().length;
+
+    await reply(`Start ${STEAL} ${'and the rest of a long reply that keeps going. '.repeat(40)}end`);
+
+    expect(await replyNote()).toBe(
+      'Another window took the focus while the reply was typed into the Claude app, so it wasn’t sent. Part of it may have been typed into that window: check it',
+    );
+    expect(sentToApp()).toHaveLength(before);
+    const other = () => fake!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.getTitle() === 'Fake Other')!.isFocused());
+    expect(await other()).toBe(true); // Left with the window that took it.
+    expect(await fakePage.locator('#composer').textContent()).not.toContain('end');
+    await fake!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.getTitle() === 'Fake Other')!.hide());
+    await fakePage.evaluate(() => {
+      document.querySelector('#composer')!.textContent = '';
+      document.querySelector('#composer')!.dispatchEvent(new Event('input'));
+    });
+    await peekPage().locator('#reply').fill('');
+  });
+
+  it.runIf(windows)('types nothing when the title names two sessions in the app, or none, or the session is not in its list', async () => {
+    const before = sentToApp().length;
+    for (const [title, note] of [
+      ['Twin chat', 'Another Claude app session has the same name. Rename one in the Claude app to reply from here'],
+      ['Gone chat', 'The Claude app’s records list this session, but its sidebar doesn’t show it'],
+    ]) {
+      appTitle(title);
+      await peekPage().locator('#reply').fill('');
+      await reply('Wrong place?');
+      expect(await replyNote()).toBe(note);
+    }
+    rmSync(join(records, 'local_desktop.json'));
+    await peekPage().locator('#reply').fill('');
+    await reply('Wrong place?');
+    expect(await replyNote()).toBe('This session isn’t in the Claude app’s list');
+    expect(sentToApp()).toHaveLength(before);
+    appTitle('Beta chat');
+    await peekPage().locator('#reply').fill('');
+  });
+
+  it.runIf(windows)('says the app is closed when it is, and keeps the reply', async () => {
+    await fake!.close();
+    fake = null;
+    await reply('Nobody home');
+    expect(await replyNote()).toBe('The Claude app isn’t open. Open it, then send again');
+    expect(await peekPage().locator('#reply').inputValue()).toBe('Nobody home');
+    await peekPage().locator('#reply').fill('');
+    await pressInPeek('Escape');
+    await pressInPeek('Escape');
+    await moveCursorAway();
   });
 });
 
