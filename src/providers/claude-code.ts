@@ -16,7 +16,7 @@
 import { readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { allTerminal } from '../shared/entrypoint';
+import { allTerminal, APP_ENTRYPOINT } from '../shared/entrypoint';
 import { NOT_STARTED } from '../shared/start-problem';
 import { FOLDER_GONE } from '../shared/folder';
 import { folderName } from '../shared/folder-name';
@@ -53,6 +53,11 @@ export interface ClaudeCodeOptions {
   signal?: AbortSignal;
   /** Where the deletion of a failed start's transcript is told (dropFailedStart): the console by default. */
   log(message: string): void;
+  /**
+   * Whether a reply to a session the Claude desktop app runs can be typed into the app
+   * (SessionSummary.appReply): main's to say, true on Windows. False by default.
+   */
+  typesIntoApp: boolean;
 }
 
 
@@ -70,7 +75,7 @@ interface Seen extends TranscriptFile, Summarized {}
 /** The Claude Code Provider over the config folder `configDir` (claudeConfigDir), sending replies as `options` say. */
 export function createClaudeCodeProvider(configDir: string, options: Partial<ClaudeCodeOptions> = {}): Provider & Required<Pick<Provider, 'send' | 'start'>> {
   const env = options.env ?? process.env;
-  const { timeoutMs = REPLY_TIMEOUT_MS, signal, log = console.info } = options;
+  const { timeoutMs = REPLY_TIMEOUT_MS, signal, log = console.info, typesIntoApp = false } = options;
   const claude =
     options.claude ??
     (() => {
@@ -90,7 +95,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     for (const found of files) {
       let seen = cache.get(found.file);
       if (!seen || seen.size !== found.size || seen.mtimeMs !== found.mtimeMs) {
-        seen = { ...found, ...(await summarize(found)) };
+        seen = { ...found, ...(await summarize(found, typesIntoApp)) };
         cache.set(found.file, seen);
       }
       sessions.push(seen.summary);
@@ -159,7 +164,7 @@ export function createClaudeCodeProvider(configDir: string, options: Partial<Cla
     const command = claude();
     if (command === null) return NOT_INSTALLED;
     // Our own `claude -p` runs it (sdk-cli): its Approvals can be answered from the Peek (#63).
-    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, interrupted: false, preview: null, problem: null, canReply: false, canAnswer: true, claudeApp: true });
+    starting.set(id, { id, provider: NAME, mark: MARK, title: oneLine(text, TITLE_MAX), project: folderName(folder), lastActivity: Date.now(), replying: true, interrupted: false, preview: null, problem: null, canReply: false, canAnswer: true, claudeApp: true, appReply: false });
     try {
       const spawned = Date.now();
       const problem = await runClaude({ claude: command, args: startArgs(id), cwd: folder, text, env, marker, timeoutMs, signal, onSteps });
@@ -232,9 +237,9 @@ interface Summarized {
 }
 
 /** Reads one transcript's ends into its row; a file that can't be read gets the UNREADABLE note. */
-async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summarized> {
+async function summarize({ file, size, mtimeMs }: TranscriptFile, typesIntoApp: boolean): Promise<Summarized> {
   const row = { id: basename(file, '.jsonl'), provider: NAME, mark: MARK, claudeApp: true, interrupted: false };
-  const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false, canAnswer: false } };
+  const unreadable = { cwd: null, summary: { ...row, title: UNTITLED, project: null, lastActivity: mtimeMs, replying: null, preview: null, problem: UNREADABLE, canReply: false, canAnswer: false, appReply: false } };
   let ends: Ends;
   try {
     ends = await readEnds(plainFile(file, size));
@@ -267,6 +272,8 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summa
     problem: null,
     canReply: cwd !== null && runInTerminal(entries),
     canAnswer: runInTerminal(entries),
+    // The newest line that names who ran it: the app holds the session it last ran.
+    appReply: typesIntoApp && last(entries, (e) => text(e.entrypoint)) === APP_ENTRYPOINT,
   };
   return { summary, cwd };
 }
@@ -274,7 +281,8 @@ async function summarize({ file, size, mtimeMs }: TranscriptFile): Promise<Summa
 /**
  * Whether only a terminal ever ran this session, as far as the lines read say: at least one line
  * names who ran it, and every one that does is a terminal. Replies go only to those (#62 ruling):
- * whether a reply into a session the desktop app runs is safe is still open (research 0003).
+ * the desktop app holds each session it runs, so a reply sent beside it forks it (research 0003);
+ * the Peek types those into the app instead (appReply).
  */
 function runInTerminal(entries: Entry[]): boolean {
   return allTerminal(entries.flatMap((entry) => (typeof entry.entrypoint === 'string' ? [entry.entrypoint] : [])));

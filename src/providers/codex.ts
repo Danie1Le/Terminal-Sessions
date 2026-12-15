@@ -252,7 +252,7 @@ async function safeStat(root: string | null, file: string) {
  * that can't be read gets the UNREADABLE note, or TOO_LARGE.
  */
 async function summarize(rollout: Rollout, bytes: typeof bytesOf): Promise<SessionSummary | null> {
-  const row = { id: rollout.id, provider: NAME, mark: MARK, canReply: false, canAnswer: false, claudeApp: false };
+  const row = { id: rollout.id, provider: NAME, mark: MARK, canReply: false, canAnswer: false, claudeApp: false, appReply: false };
   const unreadable = (problem: string) => ({ ...row, title: UNTITLED, project: null, lastActivity: rollout.mtimeMs, replying: null, interrupted: false, preview: null, problem });
   let ends;
   try {

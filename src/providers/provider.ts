@@ -50,6 +50,12 @@ export interface SessionSummary {
    * Claude Code's sessions only, never another Provider's (#133).
    */
   claudeApp: boolean;
+  /**
+   * Whether the Claude desktop app runs this session, so a reply from the Peek is typed into the
+   * app's own message box (app-typing.ts, Windows only): the app holds the session, so `send`
+   * would fork it. False everywhere the Peek can't type into the app.
+   */
+  appReply: boolean;
 }
 
 /** How many lines a file edit added and removed, as a diff counts them. */
